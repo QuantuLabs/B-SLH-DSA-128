@@ -93,6 +93,12 @@ fn rank(v: &mut [f64], p: f64) -> f64 {
     v[((p * v.len() as f64).ceil() as usize).max(1) - 1]
 }
 
+/// CPU time of this process in seconds, from `ps`.
+fn cpu_s() -> f64 {
+    let out = std::process::Command::new("ps").args(["-o", "time=", "-p", &std::process::id().to_string()]).output().expect("ps");
+    String::from_utf8_lossy(&out.stdout).trim().split(':').fold(0.0, |t, x| t * 60.0 + x.parse::<f64>().expect("ps time"))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let elf_path = args.get(1).expect("usage: slh-dsa-fv-bench <ELF> [COUNT [SET ...]]");
@@ -124,9 +130,10 @@ fn main() {
             continue;
         }
         let id = id as u8;
-        let t = Instant::now();
+        let (t, cpu) = (Instant::now(), cpu_s());
         let signer = keygen_pool.install(|| FvSigner::new(p, [id + 1; 16], [id + 0x11; 16], [id + 0x21; 16]));
         let keygen_ms = t.elapsed().as_secs_f64() * 1e3;
+        let keygen_cpu_s = cpu_s() - cpu;
         let pk = signer.public_key();
         let hash_calls = p.hash_calls();
         let mut record = |v: Value| writeln!(out, "{v}").expect("write");
@@ -196,19 +203,20 @@ fn main() {
         let sign1_median = median(&mut sign1_ms);
         let summary = json!({"set": name, "summary": true, "count": count, "cu_min": cu_min, "cu_median": cu_median,
             "cu_max": cu_max, "tx_bytes": tx_bytes, "sig_bytes": sig.len(), "staged": staged_set, "hash_calls": hash_calls,
-            "keygen_ms": keygen_ms, "threads": threads, "sign_ms": sign_ms_median, "sign_p95_ms": sign_p95, "sign_max_ms": sign_max,
+            "keygen_ms": keygen_ms, "keygen_cpu_s": keygen_cpu_s, "threads": threads, "sign_ms": sign_ms_median, "sign_p95_ms": sign_p95, "sign_max_ms": sign_max,
             "sign1_ms": sign1_median, "sign1_count": sign1_ms.len(), "elf_bytes": elf.len(), "elf_sha256": elf_sha256});
         record(row(summary));
         rows.push((name, [cu_min, cu_median, cu_max, tx_bytes as u64, sig.len() as u64, hash_calls as u64], staged_set,
-            [keygen_ms / 1e3, sign_ms_median, sign_p95, sign_max, sign1_median]));
+            [keygen_ms / 1e3, keygen_cpu_s, sign_ms_median, sign_p95, sign_max, sign1_median]));
     }
 
     println!("ELF {} bytes, sha256 {elf_sha256}; signing on {threads} threads, sign1 on one", elf.len());
-    println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9} {:>9} {:>9} {:>9} {:>9}",
-        "set", "cu_min", "cu_med", "cu_max", "tx_B", "sig_B", "staged", "hash", "keygen_s", "sign_ms", "p95_ms", "max_ms", "sign1_ms");
+    println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9} {:>9} {:>9} {:>9} {:>9} {:>9}",
+        "set", "cu_min", "cu_med", "cu_max", "tx_B", "sig_B", "staged", "hash", "keygen_s", "kg_cpu_s", "sign_ms", "p95_ms", "max_ms",
+        "sign1_ms");
     for (name, n, staged, t) in rows {
-        println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9.1} {:>9.1} {:>9.1} {:>9.1} {:>9.1}",
-            name, n[0], n[1], n[2], n[3], n[4], staged, n[5], t[0], t[1], t[2], t[3], t[4]);
+        println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9.1} {:>9.0} {:>9.1} {:>9.1} {:>9.1} {:>9.1}",
+            name, n[0], n[1], n[2], n[3], n[4], staged, n[5], t[0], t[1], t[2], t[3], t[4], t[5]);
     }
     if failures > 0 {
         eprintln!("{failures} expectation(s) failed");
