@@ -9,7 +9,7 @@ use pinocchio::{
     error::ProgramError,
     ProgramResult,
 };
-use slh_dsa_fv::{verify, FV_128_4K, FV_128_8K};
+use slh_dsa_fv::{sets::*, verify, FV_128_4K, FV_128_8K};
 
 #[cfg(target_os = "solana")]
 mod entry {
@@ -47,6 +47,11 @@ pub fn process(mut context: InstructionContext) -> ProgramResult {
     let ok = match data[0] {
         0 => verify(&FV_128_4K, pk, b"", msg, sig),
         1 => verify(&FV_128_8K, pk, b"", msg, sig),
+        2 => verify(&Q28_B, pk, b"", msg, sig),
+        3 => verify(&Q28_C, pk, b"", msg, sig),
+        4 => verify(&Q24_A, pk, b"", msg, sig),
+        5 => verify(&Q24_B, pk, b"", msg, sig),
+        6 => verify(&Q24_C, pk, b"", msg, sig),
         _ => return Err(ProgramError::InvalidInstructionData),
     };
     if ok {

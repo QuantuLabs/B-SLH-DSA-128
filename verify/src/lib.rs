@@ -2,6 +2,7 @@
 #![no_std]
 
 pub mod hash;
+pub mod sets;
 
 #[cfg(feature = "count")]
 pub use hash::CALLS;

@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-use slh_dsa_fv::{Params, FV_128_4K, FV_128_8K};
+use slh_dsa_fv::Params;
 use slh_dsa_fv_sign::Signer;
 
 pub const TOY_A: Params = toy(&[3, 3], 1, 3, 4, 1, 4, 4, 32, 240);
@@ -8,7 +8,7 @@ pub const TOY_C: Params = toy(&[6], 3, 3, 6, 3, 0, 3, 43, 150);
 pub const TOY_D: Params = toy(&[2, 2, 2], 1, 4, 4, 4, 5, 1, 128, 64);
 
 pub const TOYS: [(&str, &Params); 4] = [("TOY_A", &TOY_A), ("TOY_B", &TOY_B), ("TOY_C", &TOY_C), ("TOY_D", &TOY_D)];
-pub const FULL: [(&str, &Params); 2] = [("FV_128_4K", &FV_128_4K), ("FV_128_8K", &FV_128_8K)];
+pub const FULL: [(&str, &Params); 7] = slh_dsa_fv::sets::ALL;
 
 #[allow(clippy::too_many_arguments)]
 const fn toy(tree_heights: &'static [u8], tree_bits: u8, fors_trees: u8, fors_height: u8, fors_bits: u8, zero_bits: u8, wots_bits: u8, wots_chains: u8, wots_steps: u16) -> Params {

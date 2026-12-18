@@ -1,7 +1,7 @@
 use litesvm::LiteSVM;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use slh_dsa_fv::{Params, FV_128_4K, FV_128_8K};
+use slh_dsa_fv::sets::ALL;
 use slh_dsa_fv_sign::Signer as FvSigner;
 use solana_account::Account;
 use solana_address::Address;
@@ -90,11 +90,11 @@ fn main() {
     let mut out = File::create(out_path).expect("measurements");
     let mut failures = 0;
     let mut rows = Vec::new();
-    let sets: [(u8, &str, &'static Params); 2] = [(0, "FV_128_4K", &FV_128_4K), (1, "FV_128_8K", &FV_128_8K)];
     let invalid_sig = Some(TransactionError::InstructionError(0, InstructionError::Custom(1)));
     let invalid_data = Some(TransactionError::InstructionError(0, InstructionError::InvalidInstructionData));
 
-    for (id, name, p) in sets {
+    for (id, &(name, p)) in ALL.iter().enumerate() {
+        let id = id as u8;
         let t = Instant::now();
         let signer = FvSigner::new(p, [id + 1; 16], [id + 0x11; 16], [id + 0x21; 16]);
         let keygen_s = t.elapsed().as_secs_f64();
@@ -130,7 +130,7 @@ fn main() {
             ("flipped_bit", head(id, &pk, &msg), flipped, stage, &invalid_sig),
             ("wrong_message", head(id, &pk, &message(count)), sig.clone(), stage, &invalid_sig),
             ("wrong_public_key", head(id, &wrong_pk, &msg), sig.clone(), stage, &invalid_sig),
-            ("unknown_set", head(2, &pk, &msg), sig.clone(), stage, &invalid_data),
+            ("unknown_set", head(ALL.len() as u8, &pk, &msg), sig.clone(), stage, &invalid_data),
             ("truncated", head(id, &pk, &msg)[..40].to_vec(), Vec::new(), Some(false), &invalid_data),
         ];
         for (case, h, s_bytes, force, expected) in negatives {
