@@ -19,8 +19,8 @@ verification:
 
 1. **Signature budget.** Security is stated up to a budget of signing
    operations per key (see "Signature budget") instead of 2^64 signatures
-   (about 18 billion billion). The budget is 2^34 (about 17 billion) or 2^32
-   (about 4.3 billion). The hypertree has 1 or 2 layers instead of 7.
+   (about 18 billion billion). The budget is 2^34 (about 17.2 billion) or
+   2^32 (about 4.3 billion). The hypertree has 1 or 2 layers instead of 7.
 2. **WOTS+C** (SPHINCS+C, ePrint 2022/778). There are no checksum chains. The
    signer searches a counter until the digits of the signed digest sum to a
    fixed target T, which sets how many chain steps the verifier walks. Every
@@ -41,12 +41,15 @@ Every hash input also starts with a seed derived from the public seed and from
 every parameter of the set, so that a key and its signatures belong to one
 parameter set.
 
-Up to its budget of signing operations per key (2^34, about 17 billion, for
+Up to its budget of signing operations per key (2^34, about 17.2 billion, for
 B34_37C; 2^32, about 4.3 billion, for B32_37), counted as in "Signature
 budget", B-SLH-DSA-128 targets NIST security category 1, like
-SLH-DSA-SHA2-128s. The best known attack costs about 2^127.8 SHA-256
-evaluations, against about 2^127.97 for SLH-DSA-SHA2-128s at 2^64 signatures
-(about 18 billion billion) under the same accounting. This is a heuristic
+SLH-DSA-SHA2-128s. The best known attack needs about 2^127.8 hash-oracle
+queries, against about 2^127.97 for SLH-DSA-SHA2-128s at 2^64 signatures
+(about 18 billion billion). Both figures count one query per evaluation of a
+hash function of the scheme, as the SPHINCS+ analysis does: here a query is
+one SHA-256 call; for SLH-DSA it is one evaluation of the message hash H_msg
+(two SHA-256 calls) or of a tweakable hash (one). This is a heuristic
 estimate, not a proved bound. [SECURITY.md](SECURITY.md) gives the analysis.
 
 ## Conventions
@@ -93,7 +96,7 @@ invalid parameter set.
 | k, a, fq | 8, 15, 0 | 8, 15, 0 | 14, 12, 0 |
 | z | 19 | 19 | 0 |
 | w, l, T | 16, 32, 136 | 16, 32, 136 | 16, 35, about 267 on average |
-| Budget Q, signing operations per key | 2^34, about 17 billion | 2^32, about 4.3 billion | 2^64, about 18 billion billion |
+| Budget Q, signing operations per key | 2^34, about 17.2 billion | 2^32, about 4.3 billion | 2^64, about 18 billion billion |
 | Public key | 32 B | 32 B | 32 B |
 | Signature | 3,692 B | 3,692 B | 7,856 B |
 | Verifier hash calls | 430 | 426 | about 2,100 |
@@ -103,7 +106,11 @@ B34_37C is the base set. B32_37 has a budget four times smaller and a top tree
 half the size, so its key generation does about half the work.
 
 Any valid parameter set is an instance of the scheme, and a verifier is generic
-over them. The security statement covers the two sets above. The test vectors
+over them. Validity is structural: the limits keep every computation defined
+and say nothing about security. A valid set can be weak: with k = a = h = 1
+and z = 0 the digest contributes two bits, and one signature verifies for
+about a quarter of all messages. Security is claimed only for the two sets
+above, which are the only sets the Solana program accepts. The test vectors
 also cover four small sets with no security, which exercise the shapes the two
 sets do not have: one layer, quaternary FORS levels and other Winternitz bases.
 
@@ -130,9 +137,10 @@ Every hash is one SHA-256 call over
     PK.seed′ (16) ∥ ADRS (12) ∥ payload
 
 `PK.seed′` is the bound seed of the key (see "Parameter binding"). `PK.seed`
-itself enters only that derivation and the public key. There is no 64-byte
-padding block: FIPS 205 pads so that implementations can precompute a SHA-256
-midstate, which a syscall cannot use.
+itself enters only that derivation, the public key and, with deterministic
+signing, the randomiser (see "Randomiser"). There is no 64-byte padding block:
+FIPS 205 pads so that implementations can precompute a SHA-256 midstate, which
+a syscall cannot use.
 
 ADRS, 12 bytes:
 
@@ -208,7 +216,8 @@ ENC is 13 bytes and encodes every parameter, one byte each, in this order:
 
 - Under the limits of "Parameters", every field fits its bytes, and two valid
   parameter sets that differ in any field have different encodings.
-- A key therefore shares no hash input with the same seeds under another set.
+- A key therefore shares no hash input with the same seeds under another set,
+  except the randomiser input of deterministic signing (see "Randomiser").
 - A signature valid under one set is not valid under another, except with the
   probability of a preimage of `PK.root`.
 - An implementation MAY compute `PK.seed′` once per key and keep it.
@@ -231,7 +240,9 @@ key: `SK.seed (16) ∥ SK.prf (16) ∥ PK.seed (16)`, plus the parameter set.
   `hash(type 7, SK.seed)` and ends after w − 1 chain steps, at positions
   `0 … w − 2`, and the leaf is `hash(type 1, the l chain ends)`. Its nodes are
   type-2 hashes.
-- The same three values used under two sets give two unrelated keys.
+- The same three values used under two sets give two unrelated keys. Only
+  deterministic signing computes the same `R` under both for the same `ctx`
+  and `M` (see "Randomiser").
 
 ## Signature
 
@@ -290,10 +301,10 @@ Input: the secret key and its parameter set, `ctx` of at most 255 bytes, `M`,
 and the 16-byte value `rand` of "Randomiser". `PK.seed′` and `PK.root` are those
 of the key.
 
-1. For `outer = 0, 1, …`: compute `R` as in "Randomiser". Then for
+1. For `outer = 0 … 2^32 − 1`: compute `R` as in "Randomiser". Then for
    `ctr = 0 … 2^32 − 1`, compute the message digest of Verification step 1 and
    stop at the first whose z bits are zero. If no `ctr` works, take the next
-   `outer`. Read `x_i` and `idx` from that digest.
+   `outer`; if no `outer` works, fail. Read `x_i` and `idx` from that digest.
 2. FORS. The secret value of leaf p of tree i is `hash(type 8, SK.seed)` at
    node index `i·2^a + p`. Build each tree up to the two children of its root,
    which form `P_0`. Output the secret value at `x_i` with its siblings.
@@ -315,14 +326,17 @@ to 33. `R` still randomises the digest from its first block, as in FIPS 205.
 The WOTS+C search costs two compressions per attempt at layer 1, and at
 layer 0 when k is odd.
 
-Both counters are 4 bytes and never wrap. With z ≤ 24 the search over `ctr`
-fails for one `R` with probability below 2^−369; the signer then changes `R`,
-which opens no secret. The WOTS+C counter has no such escape: a signer that
-finds no counter in 0 … 2^32 − 1 fails. A parameter set must make that failure
-negligible: the expected number of valid counters per key, 2^32 divided by the
-expected cost of the search, must be at least 2^8, which bounds the search of a
-set at 2^24 attempts. B34_37C expects about 2^17.9 attempts per counter and
-B32_37 the same.
+Both counters and `outer` are 4 bytes and never wrap. With z ≤ 24 the search
+over `ctr` fails for one `R` with probability below 2^−369; the signer then
+changes `R`, which opens no secret. The WOTS+C counter has no such escape: a
+signer that finds no counter in 0 … 2^32 − 1 fails.
+
+A parameter set chosen for signing MUST make that failure negligible: its
+expected number of valid WOTS+C counters per key, 2^32 divided by the expected
+cost of the search, is at least 2^8, which bounds the search of a set at 2^24
+attempts. This is a condition on the choice of a set, separate from
+validity: a valid set can fail it, and a verifier does not check it. B34_37C
+expects about 2^17.9 attempts per counter and B32_37 the same.
 
 ### Randomiser
 
@@ -331,8 +345,14 @@ B32_37 the same.
 - **Hedged signing.** `rand` is 16 bytes drawn from an approved random bit
   generator for each signing operation. It is never stored or released. A
   signer SHOULD sign hedged by default.
-- **Deterministic signing.** `rand = PK.seed`. A signer MAY offer it for
-  known-answer tests and for devices without a random source.
+- **Deterministic signing.** `rand = PK.seed`, as in FIPS 205. A signer MAY
+  offer it for known-answer tests and for devices without a random source.
+  The randomiser input then holds the raw `PK.seed` and nothing that depends
+  on the parameter set, so keys that share the three seeds under two sets
+  compute the same `R` for the same `ctx` and `M`. This is harmless: `R` is
+  public and only randomises the message digest, whose input starts with the
+  set's `PK.seed′` and holds `PK.root`, so the two digests and every later
+  hash still differ. Keys generated as "Keys" requires share no seeds anyway.
 - `SK.prf` MUST be protected like `SK.seed`. With deterministic signing,
   `SK.prf` alone predicts the FORS instance and the FORS indices of any
   message, so its holder can choose messages that reuse one FORS instance, and
@@ -412,7 +432,7 @@ clears them after signing.
 
 ### Signature budget
 
-Each parameter set has a budget Q: 2^34 (about 17 billion) for B34_37C and
+Each parameter set has a budget Q: 2^34 (about 17.2 billion) for B34_37C and
 2^32 (about 4.3 billion) for B32_37. The security statement holds while the
 number of signing operations of a key stays at or below Q.
 
@@ -433,8 +453,8 @@ number of signing operations of a key stays at or below Q.
 - A key MUST be retired before its count, or its bound, reaches Q.
 
 (informative) At 10 signing operations per second a key reaches 2^32 (about
-4.3 billion) in 13.6 years and 2^34 (about 17 billion) in 54 years. At 100 per
-second it takes 1.4 and 5.4 years.
+4.3 billion) in 13.6 years and 2^34 (about 17.2 billion) in 54 years. At 100
+per second it takes 1.4 and 5.4 years.
 
 ## Security
 
@@ -442,16 +462,16 @@ The statement of the Overview rests on the following estimate. It is
 heuristic, as for SLH-DSA, and [SECURITY.md](SECURITY.md) gives the analysis.
 
 - After q signing operations under a key, a forgery through the FORS+C layer
-  succeeds per hash evaluation with probability
+  succeeds per hash-oracle query (counted as in the Overview) with probability
 
       ε(q) = 2^−z · Σ_{g ≥ 1} Bin(g; q, 2^−h) · (1 − (1 − 2^−a)^g)^k
 
   where `Bin(g; q, 2^−h)` is the probability that g of the q signatures use
   one given FORS instance. At Q, ε is 2^−130.79 for both sets, and 2^−133.75
   for SLH-DSA-SHA2-128s at 2^64 signatures (about 18 billion billion).
-- Both figures of the Overview add the 2^−128 chance per evaluation of a
-  generic preimage to ε: `−log2(2^−128 + ε(Q))` is 127.81 for both sets and
-  127.97 for SLH-DSA-SHA2-128s.
+- Both figures of the Overview add the 2^−128 chance per query of a generic
+  preimage to ε: `−log2(2^−128 + ε(Q))` is 127.81 for both sets and 127.97
+  for SLH-DSA-SHA2-128s.
 - Beyond the budget the estimate falls gradually: 126.41 at twice the budget
   and 122.51 at four times the budget, for both sets. SLH-DSA-SHA2-128s falls
   to 125.56 at 2^65 signatures (about 37 billion billion).
