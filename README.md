@@ -114,12 +114,25 @@ generates a new key and moves its authority to it. The rule is in
 
 ## Throughput on Solana
 
-Today the signature travels as instruction data and a program verifies it, so compute limits
-throughput. Measured on one local validator with the mainnet block limits, with a build of the verifier
-that used 1.5% more compute units than this one: a SOL transfer authorised by a `B34_37C` signature
-takes 3,949 bytes, 57,300 compute units and 59,861 cost units, and each full block held 834 or 835 of
-them. That is the computed limit: 50 million cost units per block / 59,861 = 835 transfers, 4,175 per
-second at 200 ms per block.
+Today the signature travels as instruction data and a program verifies it, so compute, not bytes,
+limits throughput. The [token-transfer example](examples/token-transfer/README.md) moves SOL or SPL
+tokens on one `B34_37C` signature in one version-1 transaction:
+
+| Transfer | Bytes | Compute units | Cost units | Per block, 50M | Per second | Per block, 100M | Per second |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| SOL | 3,949 | 56,025 | 58,586 | 853 | 4,265 / 3,931 | 1,706 | 8,530 / 7,862 |
+| SPL Token `Transfer` | 4,015 | 57,321 | 60,206 | 830 | 4,150 / 3,825 | 1,660 | 8,300 / 7,650 |
+| SPL Token `TransferChecked` | 4,049 | 57,466 | 60,351 | 828 | 4,140 / 3,816 | 1,656 | 8,280 / 7,631 |
+
+- Bytes, compute units (median of eight transfers) and cost units: measured locally on an Agave 4.5
+  test validator, which reports the same compute units as LiteSVM (`bash scripts/sample.sh`).
+- Per block: computed, 50 million cost units (the mainnet block limit) or 100 million (twice that)
+  divided by the cost units of one transfer. Measured locally by filling the blocks of a local
+  validator (`bash scripts/tps.sh`): full blocks held 853 SOL or 830 `Transfer` transfers under
+  50 million, and 1,707 SOL transfers under 100 million (cost units vary by a few tens with the
+  signature).
+- Per second: computed, transfers per block divided by the slot time, 200 ms (nominal) / 217 ms (the
+  mainnet average on 18 December 2026, from `getRecentPerformanceSamples`).
 
 If validators checked the scheme themselves, as typed transaction signers (SIMD-0759) would allow,
 bytes would limit throughput instead. A transfer would take 3,882 bytes, against 3,890 for ML-DSA-44,
