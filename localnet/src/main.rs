@@ -150,10 +150,11 @@ fn sign(file: &str, names: &[String]) {
         .map(|(id, &(name, p))| {
             let id = id as u8;
             let signer = FvSigner::new(p, [id + 1; 16], [id + 0x11; 16], [id + 0x21; 16]);
+            let seed: [u8; 16] = signer.public_key()[..16].try_into().expect("seed");
             let cases: Vec<Value> = (0..CASES)
                 .map(|i| {
                     let ctx: &[u8] = if i + 1 == CASES { CTX } else { b"" };
-                    json!({"ctx": ctx, "msg": message(i), "sig": signer.sign(ctx, &message(i), None).expect("sign")})
+                    json!({"ctx": ctx, "msg": message(i), "sig": signer.sign(ctx, &message(i), Some(seed)).expect("sign")})
                 })
                 .collect();
             json!({"set": name, "id": id, "pk": signer.public_key(), "cases": cases})
