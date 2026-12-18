@@ -98,10 +98,8 @@ impl Params {
 
 /// Bytes of the shared buffer: `PK.seed ∥ ADRS ∥` up to 128 chain ends (or `P_j ∥ counter`), plus 16-byte tail for 32-byte hash outputs.
 const BUF: usize = PREFIX + N * 128 + N;
-/// Bytes of a tree-node buffer: prefix, 4 children, room for a 32-byte hash output in the last slot.
-const NB: usize = PREFIX + 5 * N;
-/// Bytes of a chain buffer: prefix, one value, room for a 32-byte hash output.
-const CB: usize = PREFIX + 2 * N;
+/// Bytes of the single-node buffer shared by tree levels and WOTS chains: prefix, two slots (or one value + 16-byte hash tail).
+const NB: usize = PREFIX + 2 * N;
 
 /// Loads one big-endian `u64` from `d[o..o + 8]`.
 #[inline(always)]
@@ -255,65 +253,74 @@ fn message_digest(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> [u8; 32]
     }
 }
 
-/// Hashes level `t` of a tree. The child at level `t − 1` with index `node` is in `src` at its slot; the other
-/// children are taken from `sig[so..]` in increasing position. The parent goes into `dst` at its slot for the
-/// next level, quaternary when `next_quat`.
-#[allow(clippy::too_many_arguments)]
+/// Places the two children of a binary level into `x[PREFIX..PREFIX + 2 * N]`, with `x[PREFIX..PREFIX + N]`
+/// holding child `node` and `sig[s..s + N]` holding its sibling.
 #[inline(always)]
-fn level(src: &mut [u8; NB], dst: &mut [u8; NB], sig: &[u8], so: usize, node: u64, t: u8, quat: bool, next_quat: bool) {
-    let parent = if quat { node / 4 } else { node / 2 };
-    let dslot = if next_quat { parent % 4 } else { parent % 2 } as usize;
-    set_b7(src, t);
-    set_b8(src, parent as u32);
-    if quat {
-        let slot = (node % 4) as usize;
-        let mut c = 0;
-        let mut s = so;
-        while c < 4 {
-            if c != slot {
-                put(src, PREFIX + N * c, sig, s);
-                s += N;
-            }
-            c += 1;
-        }
-        sha256_to(&[&src[..PREFIX + 4 * N]], dst, PREFIX + N * dslot);
+fn pack_bin(x: &mut [u8; NB], sig: &[u8], s: usize, node: u64) {
+    if node & 1 == 0 {
+        put(x, PREFIX + N, sig, s);
     } else {
-        let slot = (node % 2) as usize;
-        put(src, PREFIX + N * (1 - slot), sig, so);
-        sha256_to(&[&src[..PREFIX + 2 * N]], dst, PREFIX + N * dslot);
+        let mut tmp = [0u8; N];
+        tmp.copy_from_slice(&x[PREFIX..PREFIX + N]);
+        x[PREFIX + N..PREFIX + 2 * N].copy_from_slice(&tmp);
+        put(x, PREFIX, sig, s);
     }
 }
 
 /// Hashes levels `1 ..= n` of a tree with `q` quaternary levels above the leaf at position `pos`, which `x`
-/// holds at its slot, with the siblings at `sig[so..]`. `x` and `y` carry the same prefix. Copies the node of
-/// level `n` to `out[o..o + N]`.
+/// holds at `x[PREFIX..PREFIX + N]`, with siblings at `sig[so..]`. Writes the 32-byte digest of level `n`
+/// directly to `out[o..o + 32]` (or copies `x[PREFIX..PREFIX + N]` to `out[o..o + N]` when `n == 0`).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn climb(x: &mut [u8; NB], y: &mut [u8; NB], sig: &[u8], so: usize, pos: u64, q: usize, n: usize, out: &mut [u8], o: usize) {
+fn climb(x: &mut [u8; NB], sig: &[u8], so: usize, pos: u64, q: usize, n: usize, out: &mut [u8], o: usize) {
+    if n == 0 {
+        put(out, o, x, PREFIX);
+        return;
+    }
     let mut node = pos;
     let mut s = so;
     let mut t = 1;
-    while t <= n {
-        let quat = t <= q;
-        if t % 2 == 1 {
-            level(x, y, sig, s, node, t as u8, quat, t < q);
-        } else {
-            level(y, x, sig, s, node, t as u8, quat, t < q);
-        }
-        if quat {
-            node /= 4;
-            s += 3 * N;
-        } else {
-            node /= 2;
-            s += N;
-        }
+    let q_inner = if q < n { q } else { n - 1 };
+    while t <= q_inner {
+        let parent = node >> 2;
+        let sibs = &sig[s..s + 3 * N];
+        let cut = N * ((node & 3) as usize);
+        set_b7(x, t as u8);
+        set_b8(x, parent as u32);
+        sha256_inplace(x, PREFIX, &sibs[..cut], N, &sibs[cut..], PREFIX);
+        node = parent;
+        s += 3 * N;
         t += 1;
     }
-    let slot = if n < q { node % 4 } else { node % 2 } as usize;
-    if n % 2 == 0 {
-        put(out, o, x, PREFIX + N * slot);
+    while t < n {
+        let parent = node >> 1;
+        set_b7(x, t as u8);
+        set_b8(x, parent as u32);
+        pack_bin(x, sig, s, node);
+        sha256_inplace(x, PREFIX + 2 * N, &[], 0, &[], PREFIX);
+        node = parent;
+        s += N;
+        t += 1;
+    }
+    if n <= q {
+        let parent = node >> 2;
+        let sibs = &sig[s..s + 3 * N];
+        let cut = N * ((node & 3) as usize);
+        set_b7(x, n as u8);
+        set_b8(x, parent as u32);
+        if cut == 0 {
+            sha256_to(&[&x[..PREFIX + N], sibs], out, o);
+        } else if cut == 3 * N {
+            sha256_to(&[&x[..PREFIX], sibs, &x[PREFIX..PREFIX + N]], out, o);
+        } else {
+            sha256_to(&[&x[..PREFIX], &sibs[..cut], &x[PREFIX..PREFIX + N], &sibs[cut..]], out, o);
+        }
     } else {
-        put(out, o, y, PREFIX + N * slot);
+        let parent = node >> 1;
+        set_b7(x, n as u8);
+        set_b8(x, parent as u32);
+        pack_bin(x, sig, s, node);
+        sha256_to(&[&x[..PREFIX + 2 * N]], out, o);
     }
 }
 
@@ -321,7 +328,7 @@ fn climb(x: &mut [u8; NB], y: &mut [u8; NB], sig: &[u8], so: usize, pos: u64, q:
 /// `u` carries `PK.seed ∥ ADRS(WOTS_HASH, j, g)` with bytes `N + 8 .. N + 11` zero (`w1 ≤ 255`).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn chain(u: &mut [u8; CB], sig: &[u8], so: usize, i: usize, c: u64, w1: u64, buf: &mut [u8; BUF]) {
+fn chain(u: &mut [u8; NB], sig: &[u8], so: usize, i: usize, c: u64, w1: u64, buf: &mut [u8; BUF]) {
     let dst = PREFIX + N * i;
     if c == w1 {
         put(buf, dst, sig, so);
@@ -352,20 +359,19 @@ fn chain(u: &mut [u8; CB], sig: &[u8], so: usize, i: usize, c: u64, w1: u64, buf
 }
 
 /// Layer `j` with WOTS key `g`, its signature part at `sig[o..]` and `P_j` (`plen` bytes) in `buf`. Leaves
-/// `P_{j+1}` in `buf` below the top layer and the root in `root` at the top. False on a wrong digit sum.
+/// `P_{j+1}` in `buf` below the top layer and the root in `root[..N]` at the top. False on a wrong digit sum.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn layer(
     p: &Params,
     buf: &mut [u8; BUF],
     x: &mut [u8; NB],
-    y: &mut [u8; NB],
     sig: &[u8],
     o: usize,
     j: usize,
     g: u64,
     plen: usize,
-    root: &mut [u8; N],
+    root: &mut [u8; 32],
 ) -> bool {
     let (lgw, l) = (p.wots_bits as usize, p.wots_chains as usize);
     let (h, q) = (p.tree_heights[j] as usize, p.tree_quat[j] as usize);
@@ -373,15 +379,13 @@ fn layer(
     set_adrs(buf, WOTS_DIGEST, j as u8, g);
     buf[PREFIX + plen..PREFIX + plen + 4].copy_from_slice(&sig[o..o + 4]);
     let cd = sha256(&[&buf[..PREFIX + plen + 4]]);
-    let mut u = [0u8; CB];
     if lgw == 2 && l == 64 {
         let c0 = be64(&cd, 0);
         let c1 = be64(&cd, 8);
         if (64 * 3 - sum_2bit_pair(c0, c1)) as u32 != p.wots_steps as u32 {
             return false;
         }
-        put(&mut u, 0, buf, 0);
-        set_adrs(&mut u, WOTS_HASH, j as u8, g);
+        set_adrs(x, WOTS_HASH, j as u8, g);
         let mut w = c0;
         let mut i = 0;
         while i < 64 {
@@ -390,7 +394,7 @@ fn layer(
             }
             let d = w >> 62;
             w <<= 2;
-            chain(&mut u, sig, o + 4 + N * i, i, d, 3, buf);
+            chain(x, sig, o + 4 + N * i, i, d, 3, buf);
             i += 1;
         }
     } else if lgw == 4 && l == 32 {
@@ -399,8 +403,7 @@ fn layer(
         if (32 * 15 - sum_4bit_pair(c0, c1)) as u32 != p.wots_steps as u32 {
             return false;
         }
-        put(&mut u, 0, buf, 0);
-        set_adrs(&mut u, WOTS_HASH, j as u8, g);
+        set_adrs(x, WOTS_HASH, j as u8, g);
         let mut w = c0;
         let mut i = 0;
         while i < 32 {
@@ -409,7 +412,7 @@ fn layer(
             }
             let d = w >> 60;
             w <<= 4;
-            chain(&mut u, sig, o + 4 + N * i, i, d, 15, buf);
+            chain(x, sig, o + 4 + N * i, i, d, 15, buf);
             i += 1;
         }
     } else if lgw == 3 && l == 43 {
@@ -421,8 +424,7 @@ fn layer(
         if (43 * 7 - (sum_3bit_pair(c0 >> 1, (c1 >> 2) & ((1u64 << 60) - 1)) + d21 + d42)) as u32 != p.wots_steps as u32 {
             return false;
         }
-        put(&mut u, 0, buf, 0);
-        set_adrs(&mut u, WOTS_HASH, j as u8, g);
+        set_adrs(x, WOTS_HASH, j as u8, g);
         let mut w = c0;
         let mut i = 0;
         while i < 43 {
@@ -436,7 +438,7 @@ fn layer(
                 w <<= 3;
                 d
             };
-            chain(&mut u, sig, o + 4 + N * i, i, d, 7, buf);
+            chain(x, sig, o + 4 + N * i, i, d, 7, buf);
             i += 1;
         }
     } else {
@@ -444,27 +446,24 @@ fn layer(
         if wots_sum(&cw, l, lgw) != p.wots_steps as u32 {
             return false;
         }
-        put(&mut u, 0, buf, 0);
-        set_adrs(&mut u, WOTS_HASH, j as u8, g);
+        set_adrs(x, WOTS_HASH, j as u8, g);
         let mut i = 0;
         while i < l {
-            chain(&mut u, sig, o + 4 + N * i, i, bits(&cw, i * lgw, lgw), w1, buf);
+            chain(x, sig, o + 4 + N * i, i, bits(&cw, i * lgw, lgw), w1, buf);
             i += 1;
         }
     }
     let leaf = g % (1u64 << h);
     set_adrs(x, TREE, j as u8, g >> h);
-    y[N..PREFIX].copy_from_slice(&x[N..PREFIX]);
     buf[N] = WOTS_PK;
-    let slot = if q > 0 { leaf % 4 } else { leaf % 2 } as usize;
-    sha256_to(&[&buf[..PREFIX + N * l]], x, PREFIX + N * slot);
+    sha256_to(&[&buf[..PREFIX + N * l]], x, PREFIX);
     let so = o + 4 + N * l;
     if j + 1 < p.layers as usize {
         let top = ((leaf >> (h - 1)) % 2) as usize;
-        climb(x, y, sig, so, leaf, q, h - q - 1, buf, PREFIX + N * top);
+        climb(x, sig, so, leaf, q, h - q - 1, buf, PREFIX + N * top);
         put(buf, PREFIX + N * (1 - top), sig, so + N * (h + q - 1));
     } else {
-        climb(x, y, sig, so, leaf, q, h - q, root, 0);
+        climb(x, sig, so, leaf, q, h - q, root, 0);
     }
     true
 }
@@ -484,38 +483,39 @@ pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
     let idx = bits(&md, k * a, h);
     let mut buf = [0u8; BUF];
     let mut x = [0u8; NB];
-    let mut y = [0u8; NB];
     put(&mut buf, 0, pk, 0);
     put(&mut x, 0, pk, 0);
-    put(&mut y, 0, pk, 0);
 
     let fsz = N * (1 + a + fq);
-    let leaf_mask = if fq > 0 { 3 } else { 1 };
     set_adrs(&mut x, FORS_TREE, 0, idx);
-    y[N..PREFIX].copy_from_slice(&x[N..PREFIX]);
     let mut i = 0;
+    let mut o = 20;
+    let mut off = 0;
+    let mut bo = PREFIX;
     while i < k {
-        let o = 20 + i * fsz;
-        let pos = ((i as u64) << a) | bits(&md, i * a, a);
-        set_b7(&mut y, 0);
-        set_b8(&mut y, pos as u32);
-        put(&mut y, PREFIX, sig, o);
-        sha256_to(&[&y[..PREFIX + N]], &mut x, PREFIX + N * (pos & leaf_mask) as usize);
+        let pos = ((i as u64) << a) | bits(&md, off, a);
+        set_b7(&mut x, 0);
+        set_b8(&mut x, pos as u32);
+        put(&mut x, PREFIX, sig, o);
+        sha256_inplace(&mut x, PREFIX + N, &[], 0, &[], PREFIX);
         let top = ((pos >> (a - 1)) % 2) as usize;
-        climb(&mut x, &mut y, sig, o + N, pos, fq, a - fq - 1, &mut buf, PREFIX + 2 * N * i + N * top);
-        put(&mut buf, PREFIX + 2 * N * i + N * (1 - top), sig, o + N * (a + fq));
+        climb(&mut x, sig, o + N, pos, fq, a - fq - 1, &mut buf, bo + N * top);
+        put(&mut buf, bo + N * (1 - top), sig, o + N * (a + fq));
         i += 1;
+        o += fsz;
+        off += a;
+        bo += 2 * N;
     }
 
     let d = p.layers as usize;
     let l = p.wots_chains as usize;
-    let mut root = [0u8; N];
+    let mut root = [0u8; 32];
     let o0 = 20 + k * fsz;
-    let mut ok = layer(p, &mut buf, &mut x, &mut y, sig, o0, 0, idx, 2 * N * k, &mut root);
+    let mut ok = layer(p, &mut buf, &mut x, sig, o0, 0, idx, 2 * N * k, &mut root);
     if d == 2 && ok {
         let h0 = p.tree_heights[0] as usize;
         let o1 = o0 + 4 + N * l + N * (h0 + p.tree_quat[0] as usize);
-        ok = layer(p, &mut buf, &mut x, &mut y, sig, o1, 1, idx >> h0, 2 * N, &mut root);
+        ok = layer(p, &mut buf, &mut x, sig, o1, 1, idx >> h0, 2 * N, &mut root);
     }
     let r0 = u64::from_le_bytes([root[0], root[1], root[2], root[3], root[4], root[5], root[6], root[7]]);
     let r1 = u64::from_le_bytes([root[8], root[9], root[10], root[11], root[12], root[13], root[14], root[15]]);
