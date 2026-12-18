@@ -2,7 +2,7 @@ mod common;
 
 use common::*;
 use slh_dsa_fv::{verify, Params, CALLS};
-use slh_dsa_fv_sign::Signer;
+use slh_dsa_fv_sign::{SignError, Signer};
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -55,13 +55,13 @@ fn toy_sets() {
         let pk = s.public_key();
         for ctx in [&[][..], &ctx255[..]] {
             for msg in &msgs {
-                let sig = s.sign(ctx, msg, None);
+                let sig = s.sign(ctx, msg, None).unwrap();
                 assert_eq!(sig.len(), p.signature_len(), "{name}");
-                assert_eq!(sig, s.sign(ctx, msg, None), "{name} deterministic");
+                assert_eq!(sig, s.sign(ctx, msg, None).unwrap(), "{name} deterministic");
                 let (ok, n) = calls(|| verify(p, &pk, ctx, msg, &sig));
                 assert!(ok, "{name} verify");
                 assert_eq!(n, p.hash_calls(), "{name} hash calls");
-                let r = s.sign(ctx, msg, Some([9; 16]));
+                let r = s.sign(ctx, msg, Some([9; 16])).unwrap();
                 assert_ne!(r, sig);
                 assert!(verify(p, &pk, ctx, msg, &r));
                 negatives(p, &pk, ctx, msg, &sig, msg.len() == 32);
@@ -76,7 +76,7 @@ fn invalid_params_rejected() {
     let bad = Params { fors_bits: 3, ..TOY_A };
     assert!(!bad.is_valid());
     assert_eq!(bad.signature_len(), 0);
-    let sig = signer(&TOY_A).sign(b"", b"m", None);
+    let sig = signer(&TOY_A).sign(b"", b"m", None).unwrap();
     assert!(!verify(&bad, &signer(&TOY_A).public_key(), b"", b"m", &sig));
 }
 
@@ -100,7 +100,7 @@ fn full_sets() {
         println!("{name}: keygen {:.2} s", t.elapsed().as_secs_f64());
         for (i, msg) in [&b"first"[..], &b"second"[..]].into_iter().enumerate() {
             let t = Instant::now();
-            let sig = s.sign(b"ctx", msg, None);
+            let sig = s.sign(b"ctx", msg, None).unwrap();
             println!("{name}: sign {i} {:.2} s, {} bytes", t.elapsed().as_secs_f64(), sig.len());
             assert_eq!(sig.len(), p.signature_len());
             let (ok, n) = calls(|| verify(p, &pk, b"ctx", msg, &sig));
@@ -109,4 +109,31 @@ fn full_sets() {
             negatives(p, &pk, b"ctx", msg, &sig, false);
         }
     }
+    let file = include_str!("../../vectors/fv-vectors.jsonl");
+    let lines: Vec<&str> = file.lines().collect();
+    for (name, p, line) in [("FV_128_4K", &slh_dsa_fv::FV_128_4K, lines[4]), ("FV_128_8K", &slh_dsa_fv::FV_128_8K, lines[5])] {
+        assert_eq!(vector_line(name, p), line, "{name}");
+    }
+}
+
+#[test]
+fn zero_tree_height_rejected() {
+    assert!(!Params { tree_heights: &[0, 3], ..TOY_A }.is_valid());
+    assert!(!Params { tree_heights: &[0], tree_bits: 1, ..TOY_C }.is_valid());
+}
+
+#[test]
+fn sign_does_not_count_hashes() {
+    let _g = LOCK.lock().unwrap();
+    let s = signer(&TOY_B);
+    let before = CALLS.load(Ordering::SeqCst);
+    s.sign(b"ctx", b"msg", None).unwrap();
+    s.sign(b"", b"msg", Some([5; 16])).unwrap();
+    assert_eq!(CALLS.load(Ordering::SeqCst), before);
+}
+
+#[test]
+fn long_context_is_an_error() {
+    let _g = LOCK.lock().unwrap();
+    assert_eq!(signer(&TOY_A).sign(&[0; 256], b"m", None), Err(SignError::ContextTooLong));
 }

@@ -9,6 +9,7 @@ slh-dsa-fv = { path = "../verify" }
 sha2 = { version = "=0.10.9", features = ["asm"] }
 hmac = "=0.12.1"
 rayon = "=1.11.0"
+zeroize = "=1.8.2"
 
 [dev-dependencies]
 slh-dsa-fv = { path = "../verify", features = ["count"] }

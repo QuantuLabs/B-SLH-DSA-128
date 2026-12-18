@@ -20,7 +20,7 @@ pub fn vector_line(name: &str, p: &'static Params) -> String {
     let s = Signer::new(p, [1; 16], [2; 16], [3; 16]);
     let ctx = b"fv-test";
     let msg: Vec<u8> = (0u8..32).collect();
-    let sig = s.sign(ctx, &msg, None);
+    let sig = s.sign(ctx, &msg, None).unwrap();
     format!(
         "{{\"set\":\"{name}\",\"tree_heights\":{:?},\"tree_bits\":{},\"fors_trees\":{},\"fors_height\":{},\"fors_bits\":{},\"zero_bits\":{},\"wots_bits\":{},\"wots_chains\":{},\"wots_steps\":{},\"pk\":\"{}\",\"ctx\":\"{}\",\"msg\":\"{}\",\"sig\":\"{}\"}}",
         p.tree_heights, p.tree_bits, p.fors_trees, p.fors_height, p.fors_bits, p.zero_bits, p.wots_bits, p.wots_chains, p.wots_steps,

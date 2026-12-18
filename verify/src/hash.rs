@@ -85,9 +85,11 @@ pub fn set_b8(buf: &mut [u8], v: u32) {
     buf[N + 8..PREFIX].copy_from_slice(&v.to_be_bytes());
 }
 
-/// Reads `n <= 56` bits of `d` from bit `off`, most significant bit first; bits past the end read as zero.
+/// Reads `n` bits of `d` from bit `off`, most significant bit first; bits past the end read as zero.
+/// `n` must be at most 56 so that the bits fit the 8-byte window read at byte `off / 8`; panics otherwise.
 #[inline]
 pub fn bits(d: &[u8], off: usize, n: usize) -> u64 {
+    assert!(n <= 56, "bits: n > 56");
     if n == 0 {
         return 0;
     }
@@ -124,17 +126,28 @@ pub fn wots_sum(c: &[u8], l: usize, lgw: usize) -> u32 {
     sum
 }
 
-/// Message digest: SHA-256(PK.seed ∥ ADRS(6) ∥ R ∥ PK.root ∥ 0x00 ∥ len(ctx) ∥ ctx ∥ M), `ctx.len() <= 255`.
-pub fn message_digest(pk: &[u8; 32], r: &[u8], ctx: &[u8], msg: &[u8]) -> [u8; 32] {
+/// `PK.seed ∥ ADRS(6) ∥ R ∥ PK.root ∥ 0x00 ∥ len(ctx)`, or `None` when `ctx` is longer than 255 bytes.
+#[inline(always)]
+fn digest_prefix(pk: &[u8; 32], r: &[u8; N], ctx: &[u8]) -> Option<[u8; PREFIX + 2 * N + 2]> {
+    let len = u8::try_from(ctx.len()).ok()?;
     let mut pre = [0u8; PREFIX + 2 * N + 2];
     pre[..N].copy_from_slice(&pk[..N]);
     pre[N] = MSG_DIGEST;
-    pre[PREFIX..PREFIX + N].copy_from_slice(&r[..N]);
+    pre[PREFIX..PREFIX + N].copy_from_slice(r);
     pre[PREFIX + N..PREFIX + 2 * N].copy_from_slice(&pk[N..]);
-    pre[PREFIX + 2 * N + 1] = ctx.len() as u8;
-    if ctx.is_empty() {
-        sha256(&[&pre, msg])
-    } else {
-        sha256(&[&pre, ctx, msg])
-    }
+    pre[PREFIX + 2 * N + 1] = len;
+    Some(pre)
+}
+
+/// Message digest: SHA-256(PK.seed ∥ ADRS(6) ∥ R ∥ PK.root ∥ 0x00 ∥ len(ctx) ∥ ctx ∥ M);
+/// `None` when `ctx` is longer than 255 bytes.
+pub fn message_digest(pk: &[u8; 32], r: &[u8; N], ctx: &[u8], msg: &[u8]) -> Option<[u8; 32]> {
+    let pre = digest_prefix(pk, r, ctx)?;
+    Some(if ctx.is_empty() { sha256(&[&pre, msg]) } else { sha256(&[&pre, ctx, msg]) })
+}
+
+/// `message_digest` outside the `count` statistics (signer).
+#[cfg(not(target_os = "solana"))]
+pub fn message_digest_uncounted(pk: &[u8; 32], r: &[u8; N], ctx: &[u8], msg: &[u8]) -> Option<[u8; 32]> {
+    Some(sha256_uncounted(&[&digest_prefix(pk, r, ctx)?, ctx, msg]))
 }
