@@ -45,51 +45,6 @@ fn verify_b32_f(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
     verify(&B32_F, pk, ctx, msg, sig)
 }
 
-#[inline(never)]
-fn verify_b32_g(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B32_G, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b40_a(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B40_A, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b36_f(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B36_F, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b38_f(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B38_F, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b40_f(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B40_F, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b40_g(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B40_G, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b40_k(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B40_K, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b36_s(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B36_S, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b38_s(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B38_S, pk, ctx, msg, sig)
-}
-
 pub fn process(mut context: InstructionContext) -> ProgramResult {
     let account = match context.remaining() {
         0 => None,
@@ -124,15 +79,6 @@ pub fn process(mut context: InstructionContext) -> ProgramResult {
         2 => verify_b32_d1(pk, ctx, msg, sig),
         3 => verify_b32_a(pk, ctx, msg, sig),
         4 => verify_b32_f(pk, ctx, msg, sig),
-        5 => verify_b32_g(pk, ctx, msg, sig),
-        6 => verify_b40_a(pk, ctx, msg, sig),
-        7 => verify_b36_f(pk, ctx, msg, sig),
-        8 => verify_b38_f(pk, ctx, msg, sig),
-        9 => verify_b40_f(pk, ctx, msg, sig),
-        10 => verify_b40_g(pk, ctx, msg, sig),
-        11 => verify_b40_k(pk, ctx, msg, sig),
-        12 => verify_b36_s(pk, ctx, msg, sig),
-        13 => verify_b38_s(pk, ctx, msg, sig),
         _ => return Err(ProgramError::InvalidInstructionData),
     };
     if ok {
