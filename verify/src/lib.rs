@@ -1,4 +1,4 @@
-//! SLH-DSA-128B verifier: `no_std`, no allocation, safe Rust apart from the hash primitives.
+//! B-SLH-DSA-128 verifier: `no_std`, no allocation, safe Rust apart from the hash primitives.
 #![no_std]
 #![allow(clippy::manual_is_multiple_of)]
 
@@ -10,6 +10,8 @@ pub use hash::CALLS;
 use hash::*;
 
 /// Scheme parameters (see SPEC "Parameters"). Entries of `tree_heights` and `tree_quat` past `layers` are zero.
+/// Validity ([`Params::is_valid`]) is structural: it keeps every computation defined, not the scheme secure. Security
+/// is claimed only for the named sets [`sets::B34_37C`] and [`sets::B32_37`], the only ones the program accepts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Params {
     pub layers: u8,
@@ -733,7 +735,8 @@ fn fors_tree(xy: &mut [u8; 2 * NB], sig: &[u8], o: usize, pos: u64, a: usize, fq
     }
 }
 
-/// Verifies `sig` on `msg` under `ctx` and public key `pk`.
+/// Verifies `sig` on `msg` under `ctx` and public key `pk`. Any valid `p` is accepted; security is claimed only for
+/// the named sets [`sets::B34_37C`] and [`sets::B32_37`] (see [`Params`]).
 #[inline(always)]
 pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
     if !p.is_valid() || ctx.len() > 255 || sig.len() != p.signature_len() {

@@ -1,4 +1,4 @@
-//! Verifies one SLH-DSA-128B signature per instruction.
+//! Verifies one B-SLH-DSA-128 signature per instruction.
 //!
 //! Instruction data: `set (1) ∥ len(ctx) (1) ∥ ctx ∥ public key (32) ∥ message (32) ∥ signature`.
 //! With one account, the signature is that account's data and the instruction data ends after the message.

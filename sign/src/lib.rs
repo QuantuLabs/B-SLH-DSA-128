@@ -1,4 +1,4 @@
-//! SLH-DSA-128B signer (host only).
+//! B-SLH-DSA-128 signer (host only).
 
 mod lanes;
 
