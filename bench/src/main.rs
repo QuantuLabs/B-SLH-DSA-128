@@ -229,7 +229,7 @@ fn main() {
         let mut wrong_pk = pk;
         wrong_pk[31] ^= 1;
         let stage = Some(staged_set);
-        let negatives: [(&str, Vec<u8>, Vec<u8>, Option<bool>, &Option<TransactionError>); 5] = [
+        let negatives = [
             ("flipped_bit", head(id, &pk, &msg), flipped, stage, &invalid_sig),
             ("wrong_message", head(id, &pk, &message(count)), sig.clone(), stage, &invalid_sig),
             ("wrong_public_key", head(id, &wrong_pk, &msg), sig.clone(), stage, &invalid_sig),
