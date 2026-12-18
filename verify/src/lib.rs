@@ -331,10 +331,7 @@ fn bin_hash_and_load(x: &mut [u8; NB], sibs: &[u8], next_s: usize, node: u64, t:
 /// Climbs 8 consecutive inner binary tree levels (`T .. T + 8`), starting with level `T`'s sibling already in `x`
 /// and loading each subsequent level's sibling from `next_sibs[0 .. 8 * N]` (ending with level `T + 8`'s sibling loaded).
 #[inline(never)]
-fn climb_bin8<const T: u8>(x: &mut [u8; NB], next_sibs: &[u8], mut node: u64) -> u64 {
-    if next_sibs.len() < 8 * N {
-        return node;
-    }
+fn climb_bin8<const T: u8>(x: &mut [u8; NB], next_sibs: &[u8; 8 * N], mut node: u64) -> u64 {
     node = bin_hash_and_load(x, next_sibs, 0, node, T);
     node = bin_hash_and_load(x, next_sibs, N, node, T + 1);
     node = bin_hash_and_load(x, next_sibs, 2 * N, node, T + 2);
@@ -348,10 +345,7 @@ fn climb_bin8<const T: u8>(x: &mut [u8; NB], next_sibs: &[u8], mut node: u64) ->
 /// Climbs 4 consecutive inner binary tree levels (`T .. T + 4`), starting with level `T`'s sibling already in `x`
 /// and loading each subsequent level's sibling from `next_sibs[0 .. 4 * N]` (ending with level `T + 4`'s sibling loaded).
 #[inline(never)]
-fn climb_bin4<const T: u8>(x: &mut [u8; NB], next_sibs: &[u8], mut node: u64) -> u64 {
-    if next_sibs.len() < 4 * N {
-        return node;
-    }
+fn climb_bin4<const T: u8>(x: &mut [u8; NB], next_sibs: &[u8; 4 * N], mut node: u64) -> u64 {
     node = bin_hash_and_load(x, next_sibs, 0, node, T);
     node = bin_hash_and_load(x, next_sibs, N, node, T + 1);
     node = bin_hash_and_load(x, next_sibs, 2 * N, node, T + 2);
@@ -360,7 +354,7 @@ fn climb_bin4<const T: u8>(x: &mut [u8; NB], next_sibs: &[u8], mut node: u64) ->
 
 /// Dispatches 8 binary levels starting at `t` to the compile-time-specialized [`climb_bin8`].
 #[inline(always)]
-fn dispatch_bin8(x: &mut [u8; NB], next_sibs: &[u8], node: u64, t: usize) -> u64 {
+fn dispatch_bin8(x: &mut [u8; NB], next_sibs: &[u8; 8 * N], node: u64, t: usize) -> u64 {
     match t {
         1 => climb_bin8::<1>(x, next_sibs, node),
         2 => climb_bin8::<2>(x, next_sibs, node),
@@ -385,7 +379,7 @@ fn dispatch_bin8(x: &mut [u8; NB], next_sibs: &[u8], node: u64, t: usize) -> u64
 
 /// Dispatches 4 binary levels starting at `t` to the compile-time-specialized [`climb_bin4`].
 #[inline(always)]
-fn dispatch_bin4(x: &mut [u8; NB], next_sibs: &[u8], node: u64, t: usize) -> u64 {
+fn dispatch_bin4(x: &mut [u8; NB], next_sibs: &[u8; 4 * N], node: u64, t: usize) -> u64 {
     match t {
         9 => climb_bin4::<9>(x, next_sibs, node),
         10 => climb_bin4::<10>(x, next_sibs, node),
@@ -421,9 +415,7 @@ fn quat_step(x: &mut [u8; NB], sibs: &[u8], s: usize, node: u64, t: u8, out_off:
 /// output directly into binary slot `PREFIX + N * ((parent & 1) as usize)`.
 #[inline(never)]
 fn climb_quat_to_bin<const Q: usize>(x: &mut [u8; NB], sibs: &[u8], mut node: u64) -> u64 {
-    if Q == 0 || sibs.len() < 3 * N * Q {
-        return node;
-    }
+    let sibs = &sibs[..3 * N * Q];
     let mut s = 0;
     let mut t = 1;
     while t < Q {
@@ -501,12 +493,12 @@ fn climb(x: &mut [u8; NB], sig: &[u8], so: usize, pos: u64, q: usize, n: usize, 
             put_2x8(x, PREFIX, sig, s);
         }
         while t + 8 <= n {
-            node = dispatch_bin8(x, &sig[s + N..s + 9 * N], node, t);
+            node = dispatch_bin8(x, sig[s + N..s + 9 * N].try_into().unwrap(), node, t);
             s += 8 * N;
             t += 8;
         }
         if t + 4 <= n {
-            node = dispatch_bin4(x, &sig[s + N..s + 5 * N], node, t);
+            node = dispatch_bin4(x, sig[s + N..s + 5 * N].try_into().unwrap(), node, t);
             s += 4 * N;
             t += 4;
         }
@@ -524,10 +516,7 @@ fn climb(x: &mut [u8; NB], sig: &[u8], so: usize, pos: u64, q: usize, n: usize, 
 
 /// Walks one non-zero `w = 8` (`w1 = 7`) chain `i` from `c < 7` through `6`, writing the end to `dst[..32]`.
 #[inline(never)]
-fn chain_w8(u: &mut [u8; NB], src: &[u8], dst: &mut [u8], i: u8, c: u64) {
-    if src.len() < N || dst.len() < 32 {
-        return;
-    }
+fn chain_w8(u: &mut [u8; NB], src: &[u8; N], dst: &mut [u8; 32], i: u8, c: u64) {
     set_b7(u, i);
     put(u, PREFIX, src, 0);
     if c < 6 {
@@ -560,10 +549,7 @@ fn chain_w8(u: &mut [u8; NB], src: &[u8], dst: &mut [u8], i: u8, c: u64) {
 
 /// Walks one non-zero `w = 16` (`w1 = 15`) chain `i` from `c < 15` through `14`, writing the end to `dst[..32]`.
 #[inline(never)]
-fn chain_w16(u: &mut [u8; NB], src: &[u8], dst: &mut [u8], i: u8, c: u64) {
-    if src.len() < N || dst.len() < 32 {
-        return;
-    }
+fn chain_w16(u: &mut [u8; NB], src: &[u8; N], dst: &mut [u8; 32], i: u8, c: u64) {
     set_b7(u, i);
     put(u, PREFIX, src, 0);
     if c < 14 {
@@ -634,9 +620,9 @@ fn chain_into(u: &mut [u8; NB], src: &[u8], so: usize, i: usize, c: u64, w1: u64
     if c == w1 {
         put(dst, do_off, src, so);
     } else if w1 == 7 {
-        chain_w8(u, &src[so..so + N], &mut dst[do_off..do_off + 32], i as u8, c);
+        chain_w8(u, src[so..so + N].try_into().unwrap(), (&mut dst[do_off..do_off + 32]).try_into().unwrap(), i as u8, c);
     } else if w1 == 15 {
-        chain_w16(u, &src[so..so + N], &mut dst[do_off..do_off + 32], i as u8, c);
+        chain_w16(u, src[so..so + N].try_into().unwrap(), (&mut dst[do_off..do_off + 32]).try_into().unwrap(), i as u8, c);
     } else {
         set_b7(u, i as u8);
         put(u, PREFIX, src, so);
@@ -672,9 +658,8 @@ fn wots_word<const LGW: usize, const COUNT: usize>(
     mut w: u64,
     start: usize,
 ) {
-    if src.len() < COUNT * N || dst.len() < COUNT * N + N {
-        return;
-    }
+    let src = &src[..COUNT * N];
+    let dst = &mut dst[..COUNT * N + N];
     let w1 = (1u64 << LGW) - 1;
     let mut k = 0;
     while k < COUNT {
