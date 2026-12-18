@@ -104,7 +104,9 @@ const NB: usize = PREFIX + 3 * N;
 /// Loads one big-endian `u64` from `d[o..o + 8]`.
 #[inline(always)]
 fn be64(d: &[u8; 32], o: usize) -> u64 {
-    u64::from_be_bytes([d[o], d[o + 1], d[o + 2], d[o + 3], d[o + 4], d[o + 5], d[o + 6], d[o + 7]])
+    let mut b = [0u8; 8];
+    b.copy_from_slice(&d[o..o + 8]);
+    u64::from_be_bytes(b)
 }
 
 /// A 32-byte digest as four big-endian words followed by a zero word.
@@ -117,6 +119,28 @@ pub fn words(d: &[u8; 32]) -> [u64; 5] {
         i += 1;
     }
     w
+}
+
+/// `n` bits (1 ≤ n ≤ 56) from bit `off < 256` across four digest words, most significant bit first.
+#[inline(always)]
+fn bits4(w0: u64, w1: u64, w2: u64, w3: u64, off: usize, n: usize) -> u64 {
+    let i = off / 64;
+    let sh = off % 64;
+    let hi_w = match i {
+        0 => w0,
+        1 => w1,
+        2 => w2,
+        _ => w3,
+    };
+    let lo_w = match i {
+        0 => w1,
+        1 => w2,
+        2 => w3,
+        _ => 0,
+    };
+    let hi = hi_w << sh;
+    let lo = if sh == 0 { 0 } else { lo_w >> (64 - sh) };
+    (hi | lo) >> (64 - n)
 }
 
 /// `n` bits (1 ≤ n ≤ 56) of the digest `w` from bit `off < 256`, most significant bit first.
@@ -358,17 +382,29 @@ fn climb(x: &mut [u8; NB], sig: &[u8], so: usize, pos: u64, q: usize, n: usize, 
     let mut node = pos;
     let mut s = so;
     let mut t = 1;
-    let q_inner = if q < n { q } else { n - 1 };
-    while t <= q_inner {
-        let parent = node >> 2;
-        let sibs = &sig[s..s + 3 * N];
-        let cut = N * ((node & 3) as usize);
-        set_b7(x, t as u8);
-        set_b8(x, parent as u32);
-        sha256_inplace(x, PREFIX, &sibs[..cut], N, &sibs[cut..], PREFIX);
-        node = parent;
-        s += 3 * N;
-        t += 1;
+    if q > 0 {
+        let q_loop = if q < n { q - 1 } else { n - 1 };
+        while t <= q_loop {
+            let parent = node >> 2;
+            let sibs = &sig[s..s + 3 * N];
+            let cut = N * ((node & 3) as usize);
+            set_b7(x, t as u8);
+            set_b8(x, parent as u32);
+            sha256_inplace(x, PREFIX, &sibs[..cut], N, &sibs[cut..], PREFIX);
+            node = parent;
+            s += 3 * N;
+            t += 1;
+        }
+        if q < n {
+            let parent = node >> 2;
+            let sibs = &sig[s..s + 3 * N];
+            let cut = N * ((node & 3) as usize);
+            set_b7(x, q as u8);
+            set_b8(x, parent as u32);
+            let out_off = PREFIX + N * ((parent & 1) as usize);
+            sha256_inplace(x, PREFIX, &sibs[..cut], N, &sibs[cut..], out_off);
+            node = parent;
+        }
     }
     if n <= q {
         let parent = node >> 2;
@@ -384,11 +420,8 @@ fn climb(x: &mut [u8; NB], sig: &[u8], so: usize, pos: u64, q: usize, n: usize, 
             sha256_to(&[&x[..PREFIX], &sibs[..cut], &x[PREFIX..PREFIX + N], &sibs[cut..]], out, o);
         }
     } else {
-        if q > 0 && (node & 1) == 1 {
-            let mut tmp = [0u8; N];
-            tmp.copy_from_slice(&x[PREFIX..PREFIX + N]);
-            x[PREFIX + N..PREFIX + 2 * N].copy_from_slice(&tmp);
-        }
+        let mut s = so + 3 * N * q;
+        let mut t = q + 1;
         while t + 8 <= n {
             node = dispatch_bin8(x, &sig[s..s + 8 * N], node, t);
             s += 8 * N;
@@ -580,7 +613,7 @@ fn wots_word<const LGW: usize, const COUNT: usize>(
 }
 
 /// Layer `j` with WOTS key `g`, its signature part at `sig[o..]` and `P_j` (`plen` bytes) in `buf`. Leaves
-/// `P_{j+1}` in `buf` below the top layer and the root in `root[..N]` at the top. False on a wrong digit sum.
+/// `P_{j+1}` in `buf[PREFIX..]` below the top layer and the root in `buf[..N]` at the top. False on a wrong digit sum.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn layer(
@@ -592,7 +625,6 @@ fn layer(
     j: usize,
     g: u64,
     plen: usize,
-    root: &mut [u8; 32],
 ) -> bool {
     let (lgw, l) = (p.wots_bits as usize, p.wots_chains as usize);
     let (h, q) = (p.tree_heights[j] as usize, p.tree_quat[j] as usize);
@@ -673,7 +705,7 @@ fn layer(
         climb(x, sig, so, leaf, q, n, buf, PREFIX + N * top);
         put(buf, PREFIX + N * (1 - top), sig, so + N * (h + q - 1));
     } else {
-        climb(x, sig, so, leaf, q, n, root, 0);
+        climb(x, sig, so, leaf, q, n, buf, 0);
     }
     true
 }
@@ -686,11 +718,15 @@ pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
     }
     let (k, a, fq, z) = (p.fors_trees as usize, p.fors_height as usize, p.fors_quat as usize, p.zero_bits as usize);
     let h = p.height() as usize;
-    let md = words(&message_digest(pk, ctx, msg, sig));
-    if z > 0 && bits(&md, k * a + h, z) != 0 {
+    let md_raw = message_digest(pk, ctx, msg, sig);
+    let mut w0 = be64(&md_raw, 0);
+    let mut w1 = be64(&md_raw, 8);
+    let mut w2 = be64(&md_raw, 16);
+    let mut w3 = if k * a + h + z > 192 { be64(&md_raw, 24) } else { 0 };
+    if z > 0 && bits4(w0, w1, w2, w3, k * a + h, z) != 0 {
         return false;
     }
-    let idx = bits(&md, k * a, h);
+    let idx = bits4(w0, w1, w2, w3, k * a, h);
     let mut buf = [0u8; BUF];
     let mut x = [0u8; NB];
     put(&mut buf, 0, pk, 0);
@@ -701,10 +737,25 @@ pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
     set_adrs(&mut x, FORS_TREE, 0, idx);
     let mut i = 0;
     let mut o = 20;
-    let mut off = 0;
     let mut bo = PREFIX;
     while i < k {
-        let pos = ((i as u64) << a) | bits(&md, off, a);
+        let leaf = w0 >> (64 - a);
+        if k * a > 192 {
+            w0 = (w0 << a) | (w1 >> (64 - a));
+            w1 = (w1 << a) | (w2 >> (64 - a));
+            w2 = (w2 << a) | (w3 >> (64 - a));
+            w3 <<= a;
+        } else if k * a > 128 {
+            w0 = (w0 << a) | (w1 >> (64 - a));
+            w1 = (w1 << a) | (w2 >> (64 - a));
+            w2 <<= a;
+        } else if k * a > 64 {
+            w0 = (w0 << a) | (w1 >> (64 - a));
+            w1 <<= a;
+        } else {
+            w0 <<= a;
+        }
+        let pos = ((i as u64) << a) | leaf;
         set_b7(&mut x, 0);
         set_b8(&mut x, pos as u32);
         put(&mut x, PREFIX, sig, o);
@@ -715,23 +766,25 @@ pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
         put(&mut buf, bo + N * (1 - top), sig, o + N * (a + fq));
         i += 1;
         o += fsz;
-        off += a;
         bo += 2 * N;
     }
 
     let d = p.layers as usize;
     let l = p.wots_chains as usize;
-    let mut root = [0u8; 32];
     let o0 = 20 + k * fsz;
-    let mut ok = layer(p, &mut buf, &mut x, sig, o0, 0, idx, 2 * N * k, &mut root);
-    if d == 2 && ok {
+    if !layer(p, &mut buf, &mut x, sig, o0, 0, idx, 2 * N * k) {
+        return false;
+    }
+    if d == 2 {
         let h0 = p.tree_heights[0] as usize;
         let o1 = o0 + 4 + N * l + N * (h0 + p.tree_quat[0] as usize);
-        ok = layer(p, &mut buf, &mut x, sig, o1, 1, idx >> h0, 2 * N, &mut root);
+        if !layer(p, &mut buf, &mut x, sig, o1, 1, idx >> h0, 2 * N) {
+            return false;
+        }
     }
-    let r0 = u64::from_le_bytes([root[0], root[1], root[2], root[3], root[4], root[5], root[6], root[7]]);
-    let r1 = u64::from_le_bytes([root[8], root[9], root[10], root[11], root[12], root[13], root[14], root[15]]);
+    let r0 = u64::from_le_bytes([buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7]]);
+    let r1 = u64::from_le_bytes([buf[8], buf[9], buf[10], buf[11], buf[12], buf[13], buf[14], buf[15]]);
     let p0 = u64::from_le_bytes([pk[N], pk[N + 1], pk[N + 2], pk[N + 3], pk[N + 4], pk[N + 5], pk[N + 6], pk[N + 7]]);
     let p1 = u64::from_le_bytes([pk[N + 8], pk[N + 9], pk[N + 10], pk[N + 11], pk[N + 12], pk[N + 13], pk[N + 14], pk[N + 15]]);
-    ok && ((r0 ^ p0) | (r1 ^ p1)) == 0
+    ((r0 ^ p0) | (r1 ^ p1)) == 0
 }
