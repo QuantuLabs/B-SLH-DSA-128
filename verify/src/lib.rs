@@ -402,7 +402,7 @@ fn quat_step(x: &mut [u8; NB], sibs: &[u8], s: usize, node: u64, t: u8, out_off:
 /// output directly into binary slot `PREFIX + N * ((parent & 1) as usize)`.
 #[inline(never)]
 fn climb_quat_to_bin<const Q: usize>(x: &mut [u8; NB], sibs: &[u8], mut node: u64) -> u64 {
-    let sibs = &sibs[..3 * N * Q];
+    assert!(sibs.len() >= 3 * N * Q);
     let mut s = 0;
     let mut t = 1;
     while t < Q {
@@ -645,8 +645,7 @@ fn wots_word<const LGW: usize, const COUNT: usize>(
     mut w: u64,
     start: usize,
 ) {
-    let src = &src[..COUNT * N];
-    let dst = &mut dst[..COUNT * N + N];
+    assert!(src.len() >= COUNT * N && dst.len() >= COUNT * N + N);
     let w1 = (1u64 << LGW) - 1;
     let mut k = 0;
     while k < COUNT {
