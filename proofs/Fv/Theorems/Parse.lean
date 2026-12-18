@@ -199,6 +199,12 @@ theorem layersCalls_eq (p : Params) : ∀ (ts : List (Nat × Nat)), ts ≠ [] �
 
 variable [HashModel]
 
+@[simp] theorem boundSeedT_val (p : Params) (seed : Bytes) : (boundSeedT p seed).val = boundSeed p seed := rfl
+
+@[simp] theorem boundSeedT_log (p : Params) (seed : Bytes) : (boundSeedT p seed).log = [bindInput p seed] := rfl
+
+theorem boundSeed_length (p : Params) (seed : Bytes) : (boundSeed p seed).length = 16 := th_length ..
+
 /-- A signature whose length is not `size` is rejected, without a hash evaluation. -/
 theorem verify_wrong_length {p : Params} {pk ctx msg sig : Bytes} (h : sig.length ≠ p.sigLen) :
     verify p pk ctx msg sig = false ∧ (verifyT p pk ctx msg sig).log = [] := by
@@ -258,7 +264,7 @@ theorem verify_hashCalls {p : Params} {pk ctx msg sig : Bytes} (h : verify p pk 
   · rename_i hc
     have hv := (Params.valid_iff p).mp hc.1
     rw [ite_eq_left hc]
-    simp only [Traced.val_bind, Traced.log_bind] at h ⊢
+    simp only [Traced.val_bind, Traced.log_bind, boundSeedT_val, boundSeedT_log] at h ⊢
     split at h
     · rename_i hz
       rw [ite_eq_left hz]

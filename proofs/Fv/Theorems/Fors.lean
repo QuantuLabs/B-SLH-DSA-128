@@ -160,7 +160,8 @@ theorem forsMsg_binding (p : Params) (hfq : 2 * p.fq + 1 ≤ p.a) (seed : Bytes)
 /-- An accepted signature's message digest has its `z` bits after `idx` at zero. -/
 theorem verify_zero_bits {p : Params} {pk ctx msg sig : Bytes} (h : verify p pk ctx msg sig = true) :
     ∀ j ∈ List.range' (p.k * p.a + p.h) p.z,
-      bit (HashModel.sha256 (msgInput (pk.take 16) (pk.drop 16) (sig.take 16) ctx msg (slice sig 16 4))).toList j = 0 := by
+      bit (HashModel.sha256 (msgInput (boundSeed p (pk.take 16)) (pk.drop 16) (sig.take 16) ctx msg
+        (slice sig 16 4))).toList j = 0 := by
   unfold verify verifyT at h
   split at h
   · rename_i hc
