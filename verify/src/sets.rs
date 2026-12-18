@@ -18,8 +18,8 @@ const fn set(h: [u8; 2], q: [u8; 2], k: u8, a: u8, fq: u8, z: u8, lgw: u8, l: u8
     }
 }
 
-pub const B34_37C: Params = set([13, 22], [0, 2], 8, 15, 0, 18, 4, 32, 136);
-pub const B32_37: Params = set([12, 21], [0, 4], 8, 15, 0, 18, 4, 32, 128);
+pub const B34_37C: Params = set([13, 22], [0, 2], 8, 15, 0, 19, 4, 32, 136);
+pub const B32_37: Params = set([12, 21], [0, 4], 8, 15, 0, 19, 4, 32, 128);
 
 const _: () = assert!(B34_37C.is_valid() && B34_37C.signature_len() == 3692 && B34_37C.hash_calls() == 430);
 const _: () = assert!(B32_37.is_valid() && B32_37.signature_len() == 3692 && B32_37.hash_calls() == 410);
