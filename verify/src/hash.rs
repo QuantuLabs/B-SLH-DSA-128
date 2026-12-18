@@ -19,21 +19,29 @@ pub const FORS_PRF: u8 = 8;
 #[cfg(feature = "count")]
 pub static CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
-/// SHA-256 over the concatenation of `parts`.
-#[cfg(target_os = "solana")]
+/// SHA-256 over the concatenation of `parts`, written to `out`.
 #[inline(always)]
-pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {
+pub fn sha256_into(parts: &[&[u8]], out: &mut [u8; 32]) {
     #[cfg(feature = "count")]
     CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    solana_sha256_hasher::hashv(parts).to_bytes()
+    #[cfg(target_os = "solana")]
+    // SAFETY: `parts` is a valid array of `(ptr, len)` slice descriptors and `out` is 32 writable bytes;
+    // `out` is a unique borrow, so it overlaps no input slice.
+    unsafe {
+        solana_sha256_hasher::sol_sha256(parts.as_ptr() as *const u8, parts.len() as u64, out.as_mut_ptr());
+    }
+    #[cfg(not(target_os = "solana"))]
+    {
+        *out = sha256_uncounted(parts);
+    }
 }
 
 /// SHA-256 over the concatenation of `parts`.
-#[cfg(not(target_os = "solana"))]
+#[inline(always)]
 pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {
-    #[cfg(feature = "count")]
-    CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    sha256_uncounted(parts)
+    let mut out = [0u8; 32];
+    sha256_into(parts, &mut out);
+    out
 }
 
 /// SHA-256 over the concatenation of `parts`, outside the `count` statistics (signer bulk work).

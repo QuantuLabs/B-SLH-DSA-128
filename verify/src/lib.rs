@@ -128,41 +128,110 @@ impl Params {
 }
 
 const BUF: usize = PREFIX + N * 128;
-const ROOTS: usize = PREFIX + N * 16;
+const CB: usize = PREFIX + N * 17;
+
+/// Digest as big-endian words, with a zero word past the end.
+struct Words([u64; 5]);
+
+impl Words {
+    #[inline(always)]
+    fn new(d: &[u8; 32]) -> Self {
+        let mut w = [0u64; 5];
+        for (i, c) in d.as_chunks::<8>().0.iter().enumerate() {
+            w[i] = u64::from_be_bytes(*c);
+        }
+        Words(w)
+    }
+
+    /// `n <= 56` bits from bit `off < 256`, most significant bit first.
+    #[inline(always)]
+    fn bits(&self, off: usize, n: usize) -> u64 {
+        if n == 0 {
+            return 0;
+        }
+        let i = (off >> 6) & 3;
+        let sh = (off & 63) as u32;
+        let hi = self.0[i] << sh;
+        let lo = if sh == 0 { 0 } else { self.0[i + 1] >> (64 - sh) };
+        (hi | lo) >> (64 - n)
+    }
+
+    /// Digit `i` of `lgw` bits.
+    #[inline(always)]
+    fn digit(&self, i: usize, lgw: usize) -> u64 {
+        if 64 % lgw != 0 {
+            return self.bits(i * lgw, lgw);
+        }
+        let off = i * lgw;
+        (self.0[(off >> 6) & 3] << (off & 63)) >> (64 - lgw)
+    }
+
+    #[inline(always)]
+    fn zero(&self, mut off: usize, mut z: usize) -> bool {
+        while z > 0 {
+            let n = if z < 32 { z } else { 32 };
+            if self.bits(off, n) != 0 {
+                return false;
+            }
+            off += n;
+            z -= n;
+        }
+        true
+    }
+}
+
+/// Hashes `input` and writes the 32-byte result at `out[o..o + 32]`.
+#[inline(always)]
+fn hash_at(input: &[u8], out: &mut [u8], o: usize) {
+    if let Some(dst) = out[o..].first_chunk_mut::<32>() {
+        sha256_into(&[input], dst);
+    }
+}
+
+/// Copies one `N`-byte value.
+#[inline(always)]
+fn put(dst: &mut [u8], o: usize, src: &[u8], so: usize) {
+    if let (Some(d), Some(s)) = (dst[o..].first_chunk_mut::<N>(), src[so..].first_chunk::<N>()) {
+        *d = *s;
+    }
+}
 
 /// Verifies `sig` on `msg` under `ctx` and public key `pk`.
+#[inline(always)]
 pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
     if !p.is_valid() || ctx.len() > 255 || sig.len() != p.signature_len() {
         return false;
     }
-    let mut buf = [0u8; BUF];
-    buf[..N].copy_from_slice(&pk[..N]);
-
     let (k, a, bf) = (p.fors_trees as usize, p.fors_height as usize, p.fors_bits as u32);
     let h = p.height() as usize;
     let (r, mut rest) = sig.split_at(N);
-    let d = message_digest(pk, r, ctx, msg);
-    if !zero_bits(&d, k * a + h, p.zero_bits as usize) {
+    let d = Words::new(&message_digest(pk, r, ctx, msg));
+    if !d.zero(k * a + h, p.zero_bits as usize) {
         return false;
     }
-    let idx = bits(&d, k * a, h);
+    let idx = d.bits(k * a, h);
+    let mut buf = [0u8; BUF + N];
+    let mut x = [0u8; CB];
+    let mut y = [0u8; CB];
+    put(&mut buf, 0, pk, 0);
 
     let fsz = N * (1 + (a / bf as usize) * ((1 << bf) - 1));
-    set_adrs(&mut buf, FORS_TREE, 0, idx);
     for i in 0..k {
         let (part, r2) = rest.split_at(fsz);
         rest = r2;
-        let start = ((i as u64) << a) | bits(&d, i * a, a);
-        set_b7(&mut buf, 0);
-        set_b8(&mut buf, start as u32);
-        buf[PREFIX..PREFIX + N].copy_from_slice(&part[..N]);
-        let leaf = trunc(&buf[..PREFIX + N]);
-        let root = climb(&mut buf, leaf, &part[N..], start, bf);
-        buf[ROOTS + N * i..ROOTS + N * (i + 1)].copy_from_slice(&root);
+        let start = ((i as u64) << a) | d.bits(i * a, a);
+        put(&mut y, 0, pk, 0);
+        set_adrs(&mut y, FORS_TREE, 0, idx);
+        set_b8(&mut y, start as u32);
+        put(&mut y, PREFIX, part, 0);
+        x[..PREFIX].copy_from_slice(&y[..PREFIX]);
+        let slot = (start as usize) & ((1 << bf) - 1);
+        hash_at(&y[..PREFIX + N], &mut x, PREFIX + N * slot);
+        climb(&mut x, &mut y, &part[N..], start, bf, &mut buf, PREFIX + N * i);
     }
-    buf.copy_within(ROOTS..ROOTS + N * k, PREFIX);
     set_adrs(&mut buf, FORS_PK, 0, idx);
-    let mut node = trunc(&buf[..PREFIX + N * k]);
+    let mut node = [0u8; 32];
+    hash_at(&buf[..PREFIX + N * k], &mut node, 0);
 
     let (bx, l) = (p.tree_bits as u32, p.wots_chains as usize);
     let mut s = 0;
@@ -173,57 +242,87 @@ pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
         let (part, r2) = rest.split_at(lsz);
         rest = r2;
         let (ws, path) = part.split_at(4 + N * l);
-        let Some(wpk) = wots(p, &mut buf, j as u8, g, &node, ws) else {
+        if !wots(p, &mut buf, j as u8, g, &node, ws) {
             return false;
-        };
-        set_adrs(&mut buf, TREE, j as u8, g >> hj);
-        node = climb(&mut buf, wpk, path, leaf, bx);
+        }
+        put(&mut x, 0, pk, 0);
+        set_adrs(&mut x, TREE, j as u8, g >> hj);
+        set_b8(&mut x, leaf as u32);
+        let slot = (leaf as usize) & ((1 << bx) - 1);
+        hash_at(&buf[..PREFIX + N * l], &mut x, PREFIX + N * slot);
+        y[..PREFIX].copy_from_slice(&x[..PREFIX]);
+        climb(&mut x, &mut y, path, leaf, bx, &mut node, 0);
         s += hj as u32;
     }
-    node[..] == pk[N..]
+    node[..N] == pk[N..]
 }
 
-/// Climbs a tree of arity `2^b` from `node` at position `start` with the sibling groups `sibs`.
-/// Type, layer and index of the ADRS must already be set; node index at level t is `start >> (b·t)`.
-fn climb(buf: &mut [u8], mut node: [u8; N], sibs: &[u8], start: u64, b: u32) -> [u8; N] {
+/// Climbs a tree of arity `2^b` with the sibling groups `sibs`; writes the root at `out[o..o + N]`.
+/// `x` holds the prefix and the start node in its slot, `y` the same prefix; node index at level t is `start >> (b·t)`.
+#[inline(always)]
+fn climb(x: &mut [u8; CB], y: &mut [u8; CB], sibs: &[u8], start: u64, b: u32, out: &mut [u8], o: usize) {
     let ar = 1usize << b;
-    let w = N * (ar - 1);
-    for (t, s) in sibs.chunks_exact(w).enumerate() {
-        let slot = ((start >> (b * t as u32)) as usize) & (ar - 1);
-        buf[PREFIX..PREFIX + N * slot].copy_from_slice(&s[..N * slot]);
-        buf[PREFIX + N * slot..PREFIX + N * (slot + 1)].copy_from_slice(&node);
-        buf[PREFIX + N * (slot + 1)..PREFIX + N * ar].copy_from_slice(&s[N * slot..]);
-        set_b7(buf, t as u8 + 1);
-        set_b8(buf, (start >> (b * (t as u32 + 1))) as u32);
-        node = trunc(&buf[..PREFIX + N * ar]);
+    let (mut x, mut y) = (x, y);
+    let mut pos = start;
+    let mut t = 0u8;
+    for s in sibs.chunks_exact(N * (ar - 1)) {
+        let slot = pos as usize & (ar - 1);
+        if ar == 2 {
+            put(x, PREFIX + N * (slot ^ 1), s, 0);
+        } else {
+            let mut c = 0;
+            for j in 0..ar {
+                if j != slot {
+                    put(x, PREFIX + N * j, s, c);
+                    c += N;
+                }
+            }
+        }
+        pos >>= b;
+        t = t.wrapping_add(1);
+        set_b7(x, t);
+        set_b8(x, pos as u32);
+        hash_at(&x[..PREFIX + N * ar], y, PREFIX + N * (pos as usize & (ar - 1)));
+        core::mem::swap(&mut x, &mut y);
     }
-    node
+    put(out, o, x, PREFIX + N * (pos as usize & (ar - 1)));
 }
 
-/// Checks the WOTS+C counter of `node` and returns the WOTS public key, `ws = counter ∥ chain values`.
-fn wots(p: &Params, buf: &mut [u8], j: u8, g: u64, node: &[u8; N], ws: &[u8]) -> Option<[u8; N]> {
+/// Checks the WOTS+C counter of `node` and leaves the WOTS chain ends in `buf`, `ws = counter ∥ chain values`.
+#[inline(always)]
+fn wots(p: &Params, buf: &mut [u8], j: u8, g: u64, node: &[u8; 32], ws: &[u8]) -> bool {
     let (lgw, l) = (p.wots_bits as usize, p.wots_chains as usize);
     set_adrs(buf, WOTS_DIGEST, j, g);
     buf[PREFIX..PREFIX + 4].copy_from_slice(&ws[..4]);
-    buf[PREFIX + 4..PREFIX + 4 + N].copy_from_slice(node);
-    let c = sha256(&[&buf[..PREFIX + 4 + N]]);
-    if wots_sum(&c, l, lgw) != p.wots_steps as u32 {
-        return None;
+    put(buf, PREFIX + 4, node, 0);
+    let mut cd = [0u8; 32];
+    hash_at(&buf[..PREFIX + 4 + N], &mut cd, 0);
+    let c = Words::new(&cd);
+    let mut sum = 0u32;
+    for i in 0..l {
+        sum += ((1u64 << lgw) - 1 - c.digit(i, lgw)) as u32;
+    }
+    if sum != p.wots_steps as u32 {
+        return false;
     }
     let w1 = (1u64 << lgw) - 1;
-    let mut cb = [0u8; PREFIX + N];
-    cb[..N].copy_from_slice(&buf[..N]);
-    set_adrs(&mut cb, WOTS_HASH, j, g);
+    let mut u = [0u8; PREFIX + 2 * N];
+    let mut v = [0u8; PREFIX + 2 * N];
+    put(&mut u, 0, buf, 0);
+    set_adrs(&mut u, WOTS_HASH, j, g);
+    v[..PREFIX].copy_from_slice(&u[..PREFIX]);
     for i in 0..l {
-        set_b7(&mut cb, i as u8);
-        cb[PREFIX..].copy_from_slice(&ws[4 + N * i..4 + N * (i + 1)]);
-        for pos in bits(&c, i * lgw, lgw)..w1 {
-            set_b8(&mut cb, pos as u32);
-            let v = trunc(&cb);
-            cb[PREFIX..].copy_from_slice(&v);
+        let (mut a, mut b) = (&mut u, &mut v);
+        a[N + 7] = i as u8;
+        b[N + 7] = i as u8;
+        put(a, PREFIX, ws, 4 + N * i);
+        for pos in c.digit(i, lgw)..w1 {
+            a[PREFIX - 1] = pos as u8;
+            hash_at(&a[..PREFIX + N], b, PREFIX);
+            core::mem::swap(&mut a, &mut b);
         }
-        buf[PREFIX + N * i..PREFIX + N * (i + 1)].copy_from_slice(&cb[PREFIX..]);
+        put(buf, PREFIX + N * i, a, PREFIX);
     }
     set_adrs(buf, WOTS_PK, j, g);
-    Some(trunc(&buf[..PREFIX + N * l]))
+    true
 }
