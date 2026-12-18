@@ -4,7 +4,7 @@ moreLeanArgs = ["-DwarningAsError=true", "-M8192", "-j1"]
 
 [[lean_lib]]
 name = "Fv"
-globs = ["Fv.+"]
+globs = ["Fv.Sha256", "Fv.Spec.+", "Fv.Theorems.+"]
 
 [[lean_exe]]
 name = "fv_vectors"
