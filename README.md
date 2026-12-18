@@ -29,7 +29,8 @@ proofs), not a wallet.
   about 90% more CPU time per signature. The signer keeps 24 MB (`B34_37C`) or 11 MB (`B32_37`) of
   public top-tree nodes.
 - Security, computed with `python3 tools/params.py --named`. SLH-DSA-SHA2-128s sits at 2^127.97 at
-  2^64 signatures under the same accounting. [docs/SECURITY.md](docs/SECURITY.md) explains both.
+  2^64 signatures (about 18 billion billion) under the same accounting.
+  [docs/SECURITY.md](docs/SECURITY.md) explains both.
 
 `B34_37C` is the base set. `B32_37` has a budget four times smaller and a top tree half the size, for
 half the key-generation work.
@@ -69,19 +70,22 @@ category 1, the SPHINCS+ structure (WOTS keys in a hypertree certify a few-time 
 security formula, statelessness, and the 32-byte public key. It gives up:
 
 - **A cap on signatures.** Security is stated up to a budget of 2^34 signing operations per key
-  (about 17.2 billion), not 2^64. Past the budget it falls gradually, and no signature shows the count.
+  (about 17.2 billion), not 2^64 (about 18 billion billion). Past the budget it falls gradually, and no
+  signature shows the count.
 - **The standard.** Keys and signatures are not those of FIPS 205 or of the draft SP 800-230: no FIPS
   validation, no interoperability with SLH-DSA libraries or hardware modules.
 - **Part of the heuristic margin.** The few-time layer sits 2.8 bits above 128 at the budget, against
-  5.75 for SLH-DSA-SHA2-128s at 2^64, so the best known attack costs 2^127.8 instead of 2^127.97.
+  5.75 for SLH-DSA-SHA2-128s at its 2^64 signatures (about 18 billion billion), so the best known
+  attack costs 2^127.8 instead of 2^127.97.
 - **Signer time.** The signer searches counters for the message digest and for each WOTS key, and
   computes its work twice to check it: tens of milliseconds per signature and seconds of key generation
   on a laptop.
 
 ## Differences from FIPS 205
 
-1. A budget of 2^34 or 2^32 signing operations and 2 hypertree layers instead of 7
-   ([Parameter sets](docs/SPEC.md#parameter-sets), [Signature budget](docs/SPEC.md#signature-budget)).
+1. A budget of 2^34 or 2^32 signing operations (about 17.2 or 4.3 billion) and 2 hypertree layers
+   instead of 7 ([Parameter sets](docs/SPEC.md#parameter-sets),
+   [Signature budget](docs/SPEC.md#signature-budget)).
 2. WOTS+C without checksum chains, and FORS+C with 19 zero bits in the message digest
    ([Overview](docs/SPEC.md#overview)).
 3. Hash inputs of a 16-byte seed, a 12-byte address and the payload, without the 64-byte padding block;
@@ -92,6 +96,9 @@ security formula, statelessness, and the 32-byte public key. It gives up:
    [Verification](docs/SPEC.md#verification)).
 5. Mandatory checks of the signer's work before release, and hedged signing by default
    ([Signer integrity](docs/SPEC.md#signer-integrity), [Randomiser](docs/SPEC.md#randomiser)).
+
+[SECURITY.md](docs/SECURITY.md#5-differences-from-fips-205) gives the argument for each difference, and
+the choices not taken with their reasons.
 
 ## Signature budget
 
@@ -117,9 +124,10 @@ second at 200 ms per block.
 If validators checked the scheme themselves, as typed transaction signers (SIMD-0759) would allow,
 bytes would limit throughput instead. A transfer would take 3,882 bytes, against 3,890 for ML-DSA-44,
 so about 21,000 transfers per second in Anza's post-quantum prototype cluster (computed:
-21,000 × 3,890 / 3,882, from Anza's ML-DSA-44 figure). Anza reports 21,000 per second with ML-DSA-44 and 11,000 with SLH-DSA-SHA2-128s on
-that cluster (post on X, 16 December 2026), and about 18,400 where Falcon-512 signs transactions and
-block data ([Anza blog, 3 December 2026](https://www.anza.xyz/blog/solanas-post-quantum-path-in-the-ai-era)).
+21,000 × 3,890 / 3,882, from Anza's ML-DSA-44 figure). Anza reports 21,000 per second with ML-DSA-44
+and 11,000 with SLH-DSA-SHA2-128s on that cluster (post on X, 16 December 2026), and about 18,400
+where Falcon-512 signs transactions and block data
+([Anza blog, 3 December 2026](https://www.anza.xyz/blog/solanas-post-quantum-path-in-the-ai-era)).
 
 ## Use
 
