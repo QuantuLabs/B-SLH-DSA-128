@@ -17,6 +17,7 @@ solana-transaction = { version = "=4.3.0", features = ["wincode"] }
 solana-transaction-error = "=3.4.0"
 wincode = "=0.6.3"
 sha2 = "=0.10.9"
+rayon = "=1.11.0"
 slh-dsa-fv = { path = "../verify" }
 slh-dsa-fv-sign = { path = "../sign" }
 

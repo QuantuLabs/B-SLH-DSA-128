@@ -1,4 +1,5 @@
 use litesvm::LiteSVM;
+use rayon::ThreadPoolBuilder;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use slh_dsa_fv::sets::ALL;
@@ -16,6 +17,8 @@ use std::{fs::File, io::Write, time::Instant};
 const PROGRAM: Address = Address::new_from_array([0x5f; 32]);
 const STAGE: Address = Address::new_from_array([0x5e; 32]);
 const MAX_WIRE: usize = 4096;
+/// Signatures timed on a single thread per set, at most.
+const SINGLE: usize = 16;
 
 struct Bench {
     svm: LiteSVM,
@@ -84,10 +87,24 @@ fn median<T: Copy + PartialOrd>(v: &mut [T]) -> T {
     v[v.len() / 2]
 }
 
+/// Value of rank `ceil(p·n)` in `v` sorted.
+fn rank(v: &mut [f64], p: f64) -> f64 {
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[((p * v.len() as f64).ceil() as usize).max(1) - 1]
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let elf_path = args.get(1).expect("usage: slh-dsa-fv-bench <ELF> [COUNT]");
+    let elf_path = args.get(1).expect("usage: slh-dsa-fv-bench <ELF> [COUNT [SET ...]]");
     let count: usize = args.get(2).map_or(16, |c| c.parse().expect("COUNT"));
+    let names = &args[args.len().min(3)..];
+    for n in names {
+        assert!(ALL.iter().any(|&(m, _)| m == n), "unknown set {n}");
+    }
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let keygen_pool = ThreadPoolBuilder::new().num_threads(cores).build().expect("pool");
+    let single = ThreadPoolBuilder::new().num_threads(1).build().expect("pool");
+    let threads = rayon::current_num_threads();
     let elf = std::fs::read(elf_path).expect("read ELF");
     let elf_sha256: String = Sha256::digest(&elf).iter().map(|b| format!("{b:02x}")).collect();
     let mut svm = LiteSVM::new().with_sigverify(true).with_blockhash_check(true);
@@ -103,14 +120,17 @@ fn main() {
     let invalid_data = Some(TransactionError::InstructionError(0, InstructionError::InvalidInstructionData));
 
     for (id, &(name, p)) in ALL.iter().enumerate() {
+        if !names.is_empty() && !names.iter().any(|n| n == name) {
+            continue;
+        }
         let id = id as u8;
         let t = Instant::now();
-        let signer = FvSigner::new(p, [id + 1; 16], [id + 0x11; 16], [id + 0x21; 16]);
+        let signer = keygen_pool.install(|| FvSigner::new(p, [id + 1; 16], [id + 0x11; 16], [id + 0x21; 16]));
         let keygen_ms = t.elapsed().as_secs_f64() * 1e3;
         let pk = signer.public_key();
         let hash_calls = p.hash_calls();
         let mut record = |v: Value| writeln!(out, "{v}").expect("write");
-        let (mut cus, mut sign_ms, mut last) = (Vec::new(), Vec::new(), None);
+        let (mut cus, mut sign_ms, mut last, mut firsts) = (Vec::new(), Vec::new(), None, Vec::new());
         let mut staged_set = false;
         for i in 0..count {
             let msg = message(i);
@@ -127,8 +147,23 @@ fn main() {
             staged_set = s.staged;
             cus.push(s.cu);
             record(row(json!({"set": name, "case": i, "sig_bytes": sig.len(), "tx_bytes": s.tx_bytes, "staged": s.staged,
-                "cu": s.cu, "hash_calls": hash_calls, "accepted": accepted, "sign_ms": ms, "keygen_ms": keygen_ms, "elf_bytes": elf.len(), "elf_sha256": elf_sha256})));
+                "cu": s.cu, "hash_calls": hash_calls, "accepted": accepted, "sign_ms": ms, "threads": threads, "keygen_ms": keygen_ms,
+                "elf_bytes": elf.len(), "elf_sha256": elf_sha256})));
+            if i < SINGLE {
+                firsts.push(sig.clone());
+            }
             last = Some((msg, sig, s.tx_bytes));
+        }
+        let mut sign1_ms = Vec::new();
+        for (i, sig) in firsts.iter().enumerate() {
+            let msg = message(i);
+            let t = Instant::now();
+            let one = single.install(|| signer.sign(b"", &msg, None)).expect("sign");
+            sign1_ms.push(t.elapsed().as_secs_f64() * 1e3);
+            if &one != sig {
+                failures += 1;
+                eprintln!("{name} case {i}: signature differs on one thread");
+            }
         }
         let (msg, sig, tx_bytes) = last.expect("COUNT must be positive");
         let mut flipped = sig.clone();
@@ -157,18 +192,23 @@ fn main() {
         let (cu_min, cu_max) = (*cus.iter().min().unwrap(), *cus.iter().max().unwrap());
         let cu_median = median(&mut cus);
         let sign_ms_median = median(&mut sign_ms);
+        let (sign_p95, sign_max) = (rank(&mut sign_ms, 0.95), rank(&mut sign_ms, 1.0));
+        let sign1_median = median(&mut sign1_ms);
         let summary = json!({"set": name, "summary": true, "count": count, "cu_min": cu_min, "cu_median": cu_median,
             "cu_max": cu_max, "tx_bytes": tx_bytes, "sig_bytes": sig.len(), "staged": staged_set, "hash_calls": hash_calls,
-            "keygen_ms": keygen_ms, "sign_ms": sign_ms_median, "elf_bytes": elf.len(), "elf_sha256": elf_sha256});
+            "keygen_ms": keygen_ms, "threads": threads, "sign_ms": sign_ms_median, "sign_p95_ms": sign_p95, "sign_max_ms": sign_max,
+            "sign1_ms": sign1_median, "sign1_count": sign1_ms.len(), "elf_bytes": elf.len(), "elf_sha256": elf_sha256});
         record(row(summary));
-        rows.push((name, cu_min, cu_median, cu_max, tx_bytes, sig.len(), staged_set, hash_calls, keygen_ms, sign_ms_median));
+        rows.push((name, [cu_min, cu_median, cu_max, tx_bytes as u64, sig.len() as u64, hash_calls as u64], staged_set,
+            [keygen_ms / 1e3, sign_ms_median, sign_p95, sign_max, sign1_median]));
     }
 
-    println!("ELF {} bytes, sha256 {elf_sha256}", elf.len());
-    println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9} {:>9}",
-        "set", "cu_min", "cu_med", "cu_max", "tx_B", "sig_B", "staged", "hash", "keygen_ms", "sign_ms");
-    for r in rows {
-        println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9.0} {:>9.0}", r.0, r.1, r.2, r.3, r.4, r.5, r.6, r.7, r.8, r.9);
+    println!("ELF {} bytes, sha256 {elf_sha256}; signing on {threads} threads, sign1 on one", elf.len());
+    println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9} {:>9} {:>9} {:>9} {:>9}",
+        "set", "cu_min", "cu_med", "cu_max", "tx_B", "sig_B", "staged", "hash", "keygen_s", "sign_ms", "p95_ms", "max_ms", "sign1_ms");
+    for (name, n, staged, t) in rows {
+        println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9.1} {:>9.1} {:>9.1} {:>9.1} {:>9.1}",
+            name, n[0], n[1], n[2], n[3], n[4], staged, n[5], t[0], t[1], t[2], t[3], t[4]);
     }
     if failures > 0 {
         eprintln!("{failures} expectation(s) failed");
