@@ -339,8 +339,8 @@ fn layer(
     }
     let leaf = g % (1u64 << h);
     set_adrs(x, TREE, j as u8, g >> h);
-    y[..PREFIX].copy_from_slice(&x[..PREFIX]);
-    set_adrs(buf, WOTS_PK, j as u8, g);
+    y[N..PREFIX].copy_from_slice(&x[N..PREFIX]);
+    buf[N] = WOTS_PK;
     let slot = if q > 0 { leaf % 4 } else { leaf % 2 } as usize;
     hash_to(&buf[..PREFIX + N * l], x, PREFIX + N * slot);
     let so = o + 4 + N * l;
@@ -376,14 +376,15 @@ pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
 
     let fsz = N * (1 + a + fq);
     let leaf_mask = if fq > 0 { 3 } else { 1 };
+    set_adrs(&mut x, FORS_TREE, 0, idx);
+    y[N..PREFIX].copy_from_slice(&x[N..PREFIX]);
     let mut i = 0;
     while i < k {
         let o = 20 + i * fsz;
         let pos = ((i as u64) << a) | bits(&md, i * a, a);
-        set_adrs(&mut y, FORS_TREE, 0, idx);
+        set_b7(&mut y, 0);
         set_b8(&mut y, pos as u32);
         put(&mut y, PREFIX, sig, o);
-        x[..PREFIX].copy_from_slice(&y[..PREFIX]);
         hash_to(&y[..PREFIX + N], &mut x, PREFIX + N * (pos & leaf_mask) as usize);
         let top = ((pos >> (a - 1)) % 2) as usize;
         climb(&mut x, &mut y, sig, o + N, pos, fq, a - fq - 1, &mut buf, PREFIX + 2 * N * i + N * top);
@@ -394,20 +395,12 @@ pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
     let d = p.layers as usize;
     let l = p.wots_chains as usize;
     let mut root = [0u8; N];
-    let mut ok = true;
-    let mut o = 20 + k * fsz;
-    let mut plen = 2 * N * k;
-    let mut g = idx;
-    let mut j = 0;
-    while j < d {
-        if ok {
-            ok = layer(p, &mut buf, &mut x, &mut y, sig, o, j, g, plen, &mut root);
-        }
-        let hj = p.tree_heights[j] as usize;
-        o += 4 + N * l + N * (hj + p.tree_quat[j] as usize);
-        g >>= hj;
-        plen = 2 * N;
-        j += 1;
+    let o0 = 20 + k * fsz;
+    let mut ok = layer(p, &mut buf, &mut x, &mut y, sig, o0, 0, idx, 2 * N * k, &mut root);
+    if d == 2 && ok {
+        let h0 = p.tree_heights[0] as usize;
+        let o1 = o0 + 4 + N * l + N * (h0 + p.tree_quat[0] as usize);
+        ok = layer(p, &mut buf, &mut x, &mut y, sig, o1, 1, idx >> h0, 2 * N, &mut root);
     }
     let r0 = u64::from_le_bytes([root[0], root[1], root[2], root[3], root[4], root[5], root[6], root[7]]);
     let r1 = u64::from_le_bytes([root[8], root[9], root[10], root[11], root[12], root[13], root[14], root[15]]);
