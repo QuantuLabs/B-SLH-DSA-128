@@ -121,28 +121,6 @@ pub fn words(d: &[u8; 32]) -> [u64; 5] {
     w
 }
 
-/// `n` bits (1 ≤ n ≤ 56) from bit `off < 256` across four digest words, most significant bit first.
-#[inline(always)]
-fn bits4(w0: u64, w1: u64, w2: u64, w3: u64, off: usize, n: usize) -> u64 {
-    let i = off / 64;
-    let sh = off % 64;
-    let hi_w = match i {
-        0 => w0,
-        1 => w1,
-        2 => w2,
-        _ => w3,
-    };
-    let lo_w = match i {
-        0 => w1,
-        1 => w2,
-        2 => w3,
-        _ => 0,
-    };
-    let hi = hi_w << sh;
-    let lo = if sh == 0 { 0 } else { lo_w >> (64 - sh) };
-    (hi | lo) >> (64 - n)
-}
-
 /// `n` bits (1 ≤ n ≤ 56) of the digest `w` from bit `off < 256`, most significant bit first.
 #[inline(always)]
 pub fn bits(w: &[u64; 5], off: usize, n: usize) -> u64 {
@@ -767,10 +745,11 @@ pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
     let mut w1 = be64(&md_raw, 8);
     let mut w2 = be64(&md_raw, 16);
     let mut w3 = if k * a + h + z > 192 { be64(&md_raw, 24) } else { 0 };
-    if z > 0 && bits4(w0, w1, w2, w3, k * a + h, z) != 0 {
+    let wd = [w0, w1, w2, w3, 0];
+    if z > 0 && bits(&wd, k * a + h, z) != 0 {
         return false;
     }
-    let idx = bits4(w0, w1, w2, w3, k * a, h);
+    let idx = bits(&wd, k * a, h);
     let mut buf = [0u8; BUF];
     let mut x = [0u8; NB];
     put(&mut buf, 0, pk, 0);
