@@ -2,12 +2,14 @@
 # Token-transfer sample: builds the wallet of examples/token-transfer, measures it in LiteSVM, then on a throwaway
 # local validator (127.0.0.1 only, ports 28001-28100, 28899-28900, 29900).
 # Usage: bash scripts/sample.sh [TUNED]. TUNED is a revision of this repository whose verify/src/lib.rs and
-# verify/src/hash.rs replace the verifier in a scratch copy, measured as two more LiteSVM lanes.
+# verify/src/hash.rs replace the verifier in a scratch copy, measured as two more LiteSVM lanes and deployed on the
+# local validator. Scratch files go under SAMPLE_CACHE (default ~/.cache).
 set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 ex="$repo/examples/token-transfer"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/slh-dsa-fv-target-sample}"
+cache="${SAMPLE_CACHE:-$HOME/.cache}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$cache/slh-dsa-fv-target-sample}"
 export NO_DNA=1
 unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 bin=$(dirname -- "$(realpath -- "$(command -v solana-test-validator)")")
@@ -36,7 +38,7 @@ lanes=("current=$wallet,$verifier" "measure=$CARGO_TARGET_DIR/sample-measure/tok
 
 if [ $# -ge 1 ]; then
   rev=$(git -C "$repo" rev-parse --short "$1^{commit}")
-  scratch="$HOME/.cache/slh-dsa-fv-sample-tuned"
+  scratch="$cache/slh-dsa-fv-sample-tuned"
   rm -rf "$scratch"
   mkdir -p "$scratch/examples/token-transfer"
   cp -R "$repo/verify" "$repo/program" "$scratch/"
@@ -50,12 +52,14 @@ if [ $# -ge 1 ]; then
     --features measure
   lanes+=("tuned=$scratch/out-wallet/token_transfer_sample.so,$scratch/out-verifier/slh_dsa_fv_program.so"
     "measure-tuned=$scratch/out-measure/token_transfer_sample.so,$scratch/out-verifier/slh_dsa_fv_program.so")
+  wallet="$scratch/out-wallet/token_transfer_sample.so"
+  verifier="$scratch/out-verifier/slh_dsa_fv_program.so"
 fi
 
 "$client" litesvm "$ex/litesvm.jsonl" "${lanes[@]}"
 
-mkdir -p "$HOME/.cache/slh-dsa-fv-localnet"
-work=$(mktemp -d "$HOME/.cache/slh-dsa-fv-localnet/sample.XXXXXX")
+mkdir -p "$cache/slh-dsa-fv-localnet"
+work=$(mktemp -d "$cache/slh-dsa-fv-localnet/sample.XXXXXX")
 pid=
 cleanup() {
   status=$?
