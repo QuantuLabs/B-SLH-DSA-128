@@ -17,6 +17,8 @@ type Levels = Vec<Vec<Node>>;
 const CHUNK: u64 = 1 << 10;
 /// Fewest tree nodes hashed per parallel task.
 const NODES_PER_TASK: usize = 64;
+/// FORS leaves hashed per pass, unless one tree has more.
+const FORS_PASS: u64 = 1 << 16;
 /// Largest level of the top tree kept by a `Signer`.
 const CACHE: u64 = 1 << 20;
 
@@ -162,20 +164,25 @@ impl Signer {
         sig.extend_from_slice(&ctr.to_be_bytes());
         let fsh = Shape { h: a, q: fq };
         let fl = fsh.levels();
-        let lv = part(
-            fsh,
-            0,
-            (k as u64) << a,
-            fl - 1,
-            |x| self.h(FORS_TREE, 0, idx, 0, x as u32, &self.fors_sk(idx, x)),
-            |t, m, c| self.h(FORS_TREE, 0, idx, t as u8, m as u32, c),
-        );
-        for i in 0..k {
-            let x = ((i as u64) << a) | bits(&md, i * a, a);
-            sig.extend_from_slice(&self.fors_sk(idx, x));
-            auth(fsh, x, |t, m| lv[t][m as usize], &mut sig);
+        let group = ((FORS_PASS >> a) as usize).clamp(1, k);
+        let mut pj = Vec::with_capacity(2 * N * k);
+        for i0 in (0..k).step_by(group) {
+            let n = group.min(k - i0);
+            let lv = part(
+                fsh,
+                (i0 as u64) << a,
+                (n as u64) << a,
+                fl - 1,
+                |x| self.h(FORS_TREE, 0, idx, 0, x as u32, &self.fors_sk(idx, x)),
+                |t, m, c| self.h(FORS_TREE, 0, idx, t as u8, m as u32, c),
+            );
+            for i in i0..i0 + n {
+                let x = bits(&md, i * a, a);
+                sig.extend_from_slice(&self.fors_sk(idx, ((i as u64) << a) | x));
+                auth(fsh, (((i - i0) as u64) << a) | x, |t, m| lv[t][m as usize], &mut sig);
+            }
+            pj.extend_from_slice(lv[fl - 1].as_flattened());
         }
-        let mut pj = lv[fl - 1].as_flattened().to_vec();
 
         let (lgw, l) = (p.wots_bits as usize, p.wots_chains as usize);
         let d = p.layers as usize;
