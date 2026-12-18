@@ -1,0 +1,91 @@
+import Fv.Spec.Verify
+
+/-! # Basic facts: byte encodings, bit fields, parameter validity -/
+
+namespace Fv
+
+theorem be_length (x n : Nat) : (be x n).length = n := by
+  induction n generalizing x with
+  | zero => rfl
+  | succ n ih => simp [be, ih]
+
+theorem toNat_append (xs ys : Bytes) : toNat (xs ++ ys) = toNat xs * 256 ^ ys.length + toNat ys := by
+  induction xs with
+  | nil => simp [toNat]
+  | cons b bs ih =>
+    simp only [List.cons_append, toNat, ih, List.length_append, Nat.pow_add]
+    grind
+
+theorem toNat_be (x n : Nat) : toNat (be x n) = x % 256 ^ n := by
+  induction n generalizing x with
+  | zero => simp [be, toNat, Nat.mod_one]
+  | succ n ih =>
+    simp only [be, toNat_append, ih, List.length_singleton, Nat.pow_one, toNat, List.length_nil,
+      Nat.pow_zero, Nat.mul_one, Nat.add_zero]
+    have h8 : (UInt8.ofNat (x % 256)).toNat = x % 256 := by rw [UInt8.toNat_ofNat']; omega
+    rw [h8, Nat.pow_succ, Nat.mul_comm (256 ^ n) 256, Nat.mod_mul]
+    grind
+
+theorem be_inj {x y n : Nat} (hx : x < 256 ^ n) (hy : y < 256 ^ n) (h : be x n = be y n) : x = y := by
+  have := congrArg toNat h
+  rwa [toNat_be, toNat_be, Nat.mod_eq_of_lt hx, Nat.mod_eq_of_lt hy] at this
+
+theorem toNat_lt (xs : Bytes) : toNat xs < 256 ^ xs.length := by
+  induction xs with
+  | nil => simp [toNat]
+  | cons b bs ih =>
+    simp only [toNat, List.length_cons, Nat.pow_succ]
+    have hb : b.toNat < 256 := b.toNat_lt
+    have : b.toNat * 256 ^ bs.length + toNat bs < (b.toNat + 1) * 256 ^ bs.length := by
+      rw [Nat.add_mul, Nat.one_mul]; omega
+    exact Nat.lt_of_lt_of_le this (by rw [Nat.mul_comm]; exact Nat.mul_le_mul_left _ hb)
+
+theorem bitsAt_lt (d : Bytes) (off n : Nat) : bitsAt d off n < 2 ^ n := Nat.mod_lt _ (Nat.two_pow_pos n)
+
+/-- The limits of SPEC "Parameters", by name. -/
+structure Params.Valid (p : Params) : Prop where
+  d_pos : 1 ≤ p.d
+  d_le : p.d ≤ 3
+  bx_pos : 1 ≤ p.bx
+  bx_le : p.bx ≤ 4
+  heights_le : ∀ hj ∈ p.heights, hj ≤ 32
+  heights_dvd : ∀ hj ∈ p.heights, hj % p.bx = 0
+  h_le : p.h ≤ 40
+  k_pos : 1 ≤ p.k
+  k_le : p.k ≤ 16
+  a_pos : 1 ≤ p.a
+  ka_le : p.k * 2 ^ p.a ≤ 2 ^ 32
+  bf_pos : 1 ≤ p.bf
+  bf_le : p.bf ≤ 4
+  a_dvd : p.a % p.bf = 0
+  bits_le : p.k * p.a + p.h + p.z ≤ 256
+  lgw_pos : 1 ≤ p.lgw
+  lgw_le : p.lgw ≤ 8
+  l_lgw_ge : 128 ≤ p.l * p.lgw
+  l_lgw_le : p.l * p.lgw ≤ 256
+  l_le : p.l ≤ 128
+  T_pos : 0 < p.T
+  T_lt : p.T < p.l * (p.w - 1)
+
+theorem Params.valid_iff (p : Params) : p.valid = true ↔ p.Valid := by
+  simp only [Params.valid, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, beq_iff_eq, and_assoc]
+  constructor
+  · rintro ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21⟩
+    exact ⟨h1, h2, h3, h4, fun hj m => (h5 hj m).1, fun hj m => (h5 hj m).2, h6, h7, h8, h9, h10, h11, h12,
+      h13, h14, h15, h16, h17, h18, h19, h20, h21⟩
+  · intro h
+    exact ⟨h.d_pos, h.d_le, h.bx_pos, h.bx_le, fun hj m => ⟨h.heights_le hj m, h.heights_dvd hj m⟩, h.h_le,
+      h.k_pos, h.k_le, h.a_pos, h.ka_le, h.bf_pos, h.bf_le, h.a_dvd, h.bits_le, h.lgw_pos, h.lgw_le,
+      h.l_lgw_ge, h.l_lgw_le, h.l_le, h.T_pos, h.T_lt⟩
+
+theorem Params.Valid.a_le {p : Params} (hv : p.Valid) : p.a ≤ 32 := by
+  have : 2 ^ p.a ≤ 2 ^ 32 := Nat.le_trans (Nat.le_mul_of_pos_left _ hv.k_pos) hv.ka_le
+  exact (Nat.pow_le_pow_iff_right (by decide)).mp this
+
+theorem Params.Valid.w_le {p : Params} (hv : p.Valid) : p.w ≤ 256 := by
+  have := Nat.pow_le_pow_right (by decide : 2 > 0) hv.lgw_le
+  simpa [Params.w] using this
+
+theorem Params.Valid.w_pos {p : Params} (_ : p.Valid) : 1 ≤ p.w := Nat.one_le_two_pow
+
+end Fv
