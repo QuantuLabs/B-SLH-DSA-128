@@ -12,6 +12,8 @@ import random
 
 from params import _counts, log2_eps
 
+SAMPLES = 1000
+
 
 def simulate(h, a, k, z, q, reps=40, seed=1):
     """Average forgery probability per adversary hash query, toy parameters."""
@@ -42,11 +44,23 @@ def count_at_least(lower, w, steps_sum):
 
 
 def sample_codeword(rnd, w, l, digit_sum):
-    mu = digit_sum / l
-    while True:
-        c = [min(w - 1, max(0, round(rnd.gauss(mu, 2.5)))) for _ in range(l)]
-        if sum(c) == digit_sum:
-            return c
+    """Uniform codeword of l digits in [0, w-1] with the given digit sum."""
+    # ways[i][s]: digit strings of length i with sum s.
+    ways = [[1] + [0] * digit_sum]
+    for _ in range(l):
+        prev = ways[-1]
+        ways.append([sum(prev[s - d] for d in range(min(w - 1, s) + 1)) for s in range(digit_sum + 1)])
+    c, rest = [], digit_sum
+    for i in range(l, 0, -1):
+        x = rnd.randrange(ways[i][rest])
+        for d in range(min(w - 1, rest) + 1):
+            n = ways[i - 1][rest - d]
+            if x < n:
+                break
+            x -= n
+        c.append(d)
+        rest -= d
+    return c
 
 
 if __name__ == "__main__":
@@ -70,10 +84,11 @@ if __name__ == "__main__":
         print(f"\nWOTS+C w={w} l={l} T={steps}: valid codewords 2^{math.log2(valid):.1f},"
               f" signer grinding 2^{bits_total - math.log2(valid):.1f}")
         res = []
-        for _ in range(20):
+        for _ in range(SAMPLES):
             x, y = sample_codeword(rnd, w, l, digit_sum), sample_codeword(rnd, w, l, digit_sum)
             low = [min(p, q_) for p, q_ in zip(x, y)]
-            res.append(math.log2(count_at_least(low, w, digit_sum)) - bits_total)
+            res.append(bits_total - math.log2(count_at_least(low, w, digit_sum)))
         res.sort()
-        print(f"  one key, two counters: forgery probability per query ~2^{res[len(res) // 2]:.0f}"
-              f" (median of 20 random pairs) instead of 2^-{bits_total:.0f}")
+        print(f"  one key, two counters ({SAMPLES} uniform pairs), forgery cost in bits per query:"
+              f" median {res[len(res) // 2]:.1f}, 10th percentile {res[len(res) // 10]:.1f}, minimum {res[0]:.1f}"
+              f" (single counter: {bits_total:.0f})")

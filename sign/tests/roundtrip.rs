@@ -1,15 +1,16 @@
 mod common;
 
 use common::*;
+use slh_dsa_fv::sets::{TOY_A, TOY_B, TOY_C};
 use slh_dsa_fv::{verify, Params, CALLS};
-use slh_dsa_fv_sign::Signer;
+use slh_dsa_fv_sign::{SignError, Signer};
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::time::Instant;
 
 static LOCK: Mutex<()> = Mutex::new(());
 
-fn signer(p: &'static Params) -> Signer {
+fn signer(p: &Params) -> Signer {
     Signer::new(p, [1; 16], [2; 16], [3; 16])
 }
 
@@ -19,12 +20,12 @@ fn calls(f: impl FnOnce() -> bool) -> (bool, usize) {
     (ok, CALLS.load(Ordering::SeqCst) - before)
 }
 
-fn negatives(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8], every_byte: bool) {
-    let step = if every_byte { 1 } else { sig.len() / 7 };
-    for pos in (0..sig.len()).step_by(step) {
+fn negatives(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8], every_bit: bool) {
+    let step = if every_bit { 1 } else { sig.len() * 8 / 7 };
+    for b in (0..sig.len() * 8).step_by(step) {
         let mut s = sig.to_vec();
-        s[pos] ^= 1 << (pos % 8);
-        assert!(!verify(p, pk, ctx, msg, &s), "bit flip at {pos} accepted");
+        s[b / 8] ^= 0x80 >> (b % 8);
+        assert!(!verify(p, pk, ctx, msg, &s), "bit flip at {b} accepted");
     }
     let mut m = msg.to_vec();
     m.push(0);
@@ -55,13 +56,13 @@ fn toy_sets() {
         let pk = s.public_key();
         for ctx in [&[][..], &ctx255[..]] {
             for msg in &msgs {
-                let sig = s.sign(ctx, msg, None);
+                let sig = s.sign(ctx, msg, None).unwrap();
                 assert_eq!(sig.len(), p.signature_len(), "{name}");
-                assert_eq!(sig, s.sign(ctx, msg, None), "{name} deterministic");
+                assert_eq!(sig, s.sign(ctx, msg, None).unwrap(), "{name} deterministic");
                 let (ok, n) = calls(|| verify(p, &pk, ctx, msg, &sig));
                 assert!(ok, "{name} verify");
                 assert_eq!(n, p.hash_calls(), "{name} hash calls");
-                let r = s.sign(ctx, msg, Some([9; 16]));
+                let r = s.sign(ctx, msg, Some([9; 16])).unwrap();
                 assert_ne!(r, sig);
                 assert!(verify(p, &pk, ctx, msg, &r));
                 negatives(p, &pk, ctx, msg, &sig, msg.len() == 32);
@@ -73,17 +74,51 @@ fn toy_sets() {
 #[test]
 fn invalid_params_rejected() {
     let _g = LOCK.lock().unwrap();
-    let bad = Params { fors_bits: 3, ..TOY_A };
-    assert!(!bad.is_valid());
-    assert_eq!(bad.signature_len(), 0);
-    let sig = signer(&TOY_A).sign(b"", b"m", None);
-    assert!(!verify(&bad, &signer(&TOY_A).public_key(), b"", b"m", &sig));
+    let a = TOY_A;
+    let c = TOY_C;
+    let bad = [
+        Params { layers: 0, ..a },
+        Params { layers: 3, ..a },
+        Params { layers: 1, ..a },
+        Params { tree_heights: [0, 4], ..a },
+        Params { tree_heights: [3, 33], tree_quat: [1, 0], ..a },
+        Params { tree_heights: [2, 4], ..a },
+        Params { tree_quat: [1, 3], ..a },
+        Params { tree_heights: [10, 31], tree_quat: [0, 0], ..a },
+        Params { tree_heights: [6, 0], tree_quat: [3, 1], ..c },
+        Params { fors_trees: 0, ..a },
+        Params { fors_trees: 17, ..a },
+        Params { fors_height: 0, fors_quat: 0, ..a },
+        Params { fors_trees: 2, fors_height: 32, ..a },
+        Params { fors_height: 33, fors_trees: 1, ..a },
+        Params { fors_height: 2, ..a },
+        Params { zero_bits: 25, ..a },
+        Params { fors_trees: 16, fors_height: 15, zero_bits: 24, ..a },
+        Params { wots_bits: 0, ..a },
+        Params { wots_bits: 9, wots_chains: 16, wots_steps: 1, ..a },
+        Params { wots_chains: 129, wots_bits: 1, wots_steps: 1, ..a },
+        Params { wots_chains: 63, ..a },
+        Params { wots_bits: 4, wots_chains: 65, ..a },
+        Params { wots_steps: 0, ..a },
+        Params { wots_steps: 64 * 3, ..a },
+    ];
+    let s = signer(&a);
+    let sig = s.sign(b"", b"m", None).unwrap();
+    assert!(verify(&a, &s.public_key(), b"", b"m", &sig));
+    for (n, b) in bad.iter().enumerate() {
+        assert!(!b.is_valid(), "case {n}");
+        assert_eq!(b.signature_len(), 0, "case {n}");
+        assert_eq!(b.hash_calls(), 0, "case {n}");
+        assert!(!verify(b, &s.public_key(), b"", b"m", &sig), "case {n}");
+    }
+    assert!(Params { tree_heights: [8, 32], tree_quat: [0, 0], ..a }.is_valid());
+    assert!(!Params { tree_heights: [9, 32], tree_quat: [0, 0], ..a }.is_valid());
 }
 
 #[test]
 fn vectors_regression() {
     let _g = LOCK.lock().unwrap();
-    let file = include_str!("../../vectors/fv-vectors.jsonl");
+    let file = include_str!("../../vectors/vectors.jsonl");
     for ((name, p), line) in TOYS.into_iter().zip(file.lines()) {
         assert_eq!(vector_line(name, p), line, "{name}");
     }
@@ -100,7 +135,7 @@ fn full_sets() {
         println!("{name}: keygen {:.2} s", t.elapsed().as_secs_f64());
         for (i, msg) in [&b"first"[..], &b"second"[..]].into_iter().enumerate() {
             let t = Instant::now();
-            let sig = s.sign(b"ctx", msg, None);
+            let sig = s.sign(b"ctx", msg, None).unwrap();
             println!("{name}: sign {i} {:.2} s, {} bytes", t.elapsed().as_secs_f64(), sig.len());
             assert_eq!(sig.len(), p.signature_len());
             let (ok, n) = calls(|| verify(p, &pk, b"ctx", msg, &sig));
@@ -109,4 +144,24 @@ fn full_sets() {
             negatives(p, &pk, b"ctx", msg, &sig, false);
         }
     }
+    let file = include_str!("../../vectors/vectors.jsonl");
+    for ((name, p), line) in FULL.into_iter().zip(file.lines().skip(TOYS.len())) {
+        assert_eq!(vector_line(name, p), line, "{name}");
+    }
+}
+
+#[test]
+fn sign_does_not_count_hashes() {
+    let _g = LOCK.lock().unwrap();
+    let s = signer(&TOY_B);
+    let before = CALLS.load(Ordering::SeqCst);
+    s.sign(b"ctx", b"msg", None).unwrap();
+    s.sign(b"", b"msg", Some([5; 16])).unwrap();
+    assert_eq!(CALLS.load(Ordering::SeqCst), before);
+}
+
+#[test]
+fn long_context_is_an_error() {
+    let _g = LOCK.lock().unwrap();
+    assert_eq!(signer(&TOY_A).sign(&[0; 256], b"m", None), Err(SignError::ContextTooLong));
 }

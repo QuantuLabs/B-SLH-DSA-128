@@ -1,14 +1,16 @@
-# SLH-DSA-FV
+# SLH-DSA-128B
 
-A fast-verify variant of SLH-DSA-SHA2-128s for on-chain verification on Solana.
-Same hash-based design and the same 128-bit level, with a cap on the number of
-signatures per key, so that a signature fits in one transaction and costs a
-fraction of the compute units.
+A hash-based signature scheme for onchain verification on Solana, derived from
+SLH-DSA-SHA2-128s. Same design, same hash function and the same 128-bit level,
+with a cap on the number of signatures per key, so that a signature fits in one
+transaction and verifies for a fraction of the compute units. The B stands for
+[Basalt](https://github.com/QuantuLabs/basalt), the wallet it is built for.
 
-**Status: design stage.** The parameter search and the security checks run
-today. The verifier, the signer, the Pinocchio program and the LiteSVM
-benchmark are not written yet, so every compute-unit figure for SLH-DSA-FV
-below is a model estimate.
+**Status: work in progress.** The verifier, the signer, the Pinocchio program
+and the LiteSVM benchmark exist and every compute-unit figure below is
+measured. The parameter sets are candidates, the specification will change once
+more before it is frozen, and nothing here has been reviewed by a third party.
+It is not a NIST parameter set. Do not protect funds with it yet.
 
 ## Why
 
@@ -18,56 +20,82 @@ land between 345K and 540K units, and the 7,856-byte signature needs 3
 transactions of 4,096 bytes. Tuning code cannot change this: the count of hash
 calls is the cost.
 
-## How we get there
+## How
 
 1. **Cap the signatures.** SLH-DSA is sized for 2^64 signatures per key. A
-   wallet never gets near that. With 128 bits held up to 2^28 signatures, the
-   hypertree shrinks from 7 layers to 2. NIST takes the same direction in the
-   draft SP 800-230 (cap 2^24).
+   wallet never gets near that. With 128 bits held up to a cap between 2^24 and
+   2^32 signatures, the hypertree shrinks from 7 layers to 1 or 2. NIST takes
+   the same direction in the draft SP 800-230.
 2. **Move work to the signer.** WOTS+C and FORS+C (SPHINCS+C) replace checksum
-   chains and one FORS tree by grinding done off-chain. The target digit sum
-   is chosen so the verifier walks few chain steps, and its cost is constant.
-3. **Fit the hash to the runtime.** No padding block in hash inputs, a
-   16-byte address, and Merkle nodes of arity 4 when bytes are available: one
-   wide call is cheaper than two narrow ones.
-4. **Keep signing practical.** The draft SP 800-230 set `128-24` verifies in
-   few calls but signs in about a billion hashes. The sets here stay near
-   2^24.5 hashes per signature (model), which a laptop or phone can do.
+   chains and one FORS tree by grinding done offchain. The target digit sum is
+   chosen so the verifier walks few chain steps, and its cost is constant.
+3. **Fit the hash to the runtime.** Solana charges a hash call by the byte, not
+   by the block: hash inputs carry a 12-byte address and no padding block, the
+   lower levels of a tree may group four children per call, and the roots that
+   a WOTS key signs are replaced by their two children, which saves the calls
+   that computed them.
 
-Closest prior work: SPHINCS- for the EVM, which applies WOTS+C and FORS+C with
-a capped hypertree. Sources are in [docs/REFERENCES.md](docs/REFERENCES.md).
+Sources are in [docs/REFERENCES.md](docs/REFERENCES.md).
 
-## Numbers
+## Measured
 
-| | Signature | Transactions (4,096 B) | Verifier hash calls | Compute units | 128 bits up to |
-| --- | --- | --- | --- | --- | --- |
-| SLH-DSA-SHA2-128s (Basalt, measured) | 7,856 B | 3 | ~2,100 | 345K–374K | 2^64 |
-| SP 800-230 draft `128-24` | 3,856 B | 1 if the rest of the transaction fits in 240 B | ~280 (hand count) | not measured | 2^24 |
-| **FV-128-4K** | 3,448 B | 1 | ~412 | ~55K (estimate) | 2^28 |
-| **FV-128-8K** | 5,528 B | 2 (1 with 8,192-byte transactions) | ~194 | ~28K (estimate) | 2^28 |
+LiteSVM 0.18, one version-1 transaction of at most 4,096 bytes carrying the
+public key, a 32-byte message and the signature. Compute units are the median
+over 16 signatures. Signing and key generation times are from one 12-core
+laptop, all cores used, for scale only.
 
-Estimates use 85 + bytes/2 + 20 units per hash call (`tools/params.py`).
-8,192-byte transactions are a draft proposal (SIMD-0742) with no date.
+| Set (candidate) | 128 bits up to | Signature | Transaction | Hash calls | Compute units | Signing | Key generation |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| SLH-DSA-SHA2-128s (Basalt, measured there) | 2^64 | 7,856 B | 3 transactions | ~2,100 | 345K–374K | | |
+| `B24_A` | 2^24 | 3,688 B | 3,936 B | 189 | 35,508 | 0.32 s | 2.4 s |
+| `B28_A` | 2^28 | 3,692 B | 3,940 B | 284 | 51,954 | 1.05 s | 0.2 s |
+| `B32_D1` | 2^32 | 3,688 B | 3,936 B | 258 | 43,885 | 0.83 s | 53 s |
+| `B32_A` | 2^32 | 3,692 B | 3,940 B | 308 | 54,095 | 0.29 s | 3.2 s |
+| `B32_F` | 2^32 | 3,692 B | 3,940 B | 413 | 64,286 | 0.03 s | 38 s |
+| `B32_G` | 2^32 | 3,836 B | 4,084 B | 331 | 57,351 | 0.03 s | 55 s |
+| `B40_A` | 2^40 | 3,692 B | 3,940 B | 372 | 59,014 | 0.95 s | 43 s |
+
+These figures come from the first implementation of specification draft v0.2,
+written for correctness and for translation to Lean, not yet for speed: 45 to
+80 units of program instructions surround each hash call. The SHA-256 calls
+alone cost between 20K and 46K units depending on the set.
+
+Reproduce with `bash scripts/bench.sh` (Solana platform tools v1.57 and the
+pinned crates); results land in `bench/measurements.jsonl`.
 
 ## Security in short
 
-Unchanged: SHA-256 only, 16-byte hashes, category 1, stateless, 32-byte public
-key. Given up: the margin of the few-time layer beyond the cap (115 bits at
-2^32 signatures for FV-128-4K), the standard and its test vectors, and about
-ten times more signing work. One rule is new: the WOTS+C counter must be
-deterministic. Details, formulas and checks: [docs/SECURITY.md](docs/SECURITY.md).
+Unchanged from SLH-DSA-SHA2-128s: SHA-256 only, 16-byte hashes, category 1,
+stateless, 32-byte public key. Given up: the margin beyond the cap (a key that
+signs more than its cap loses security gradually, for instance 121 bits at
+2^36 signatures and 108 bits at 2^40 for the 2^32 set `B32_A`), the standard
+and its test vectors, and more
+signing work. One rule is new: the WOTS+C counter must be a deterministic
+function of the key. Details, formulas and checks are in
+[docs/SECURITY.md](docs/SECURITY.md).
 
-## Use in a program
+## Use
 
-Planned: a `no_std` verifier crate with no framework dependency, called from a
-Pinocchio program as `verify(&FV_128_4K, &public_key, context, message, signature)`.
+```rust
+use slh_dsa_fv::{sets::B32_A, verify};
+
+let ok = verify(&B32_A, &public_key, context, message, signature);
+```
+
+The verifier crate is `no_std`, has no framework dependency and makes a fixed
+number of SHA-256 calls for a given set. Crate and set names still carry the
+earlier working name and will be renamed with the frozen specification.
 
 ## Layout
 
 | Path | Content |
 | --- | --- |
-| `docs/SPEC.md` | Scheme and byte layouts (draft) |
+| `docs/SPEC.md` | Scheme and byte layouts |
 | `docs/SECURITY.md` | What is kept, what is given up, what was checked |
 | `docs/REFERENCES.md` | Annotated bibliography |
-| `tools/params.py` | Parameter search and cost model |
-| `tools/security_checks.py` | Formula against simulation, WOTS+C checks |
+| `verify/` | `no_std` verifier |
+| `sign/` | Signer, round-trip tests, vector generator |
+| `program/` | Pinocchio program used by the benchmark |
+| `bench/` | LiteSVM benchmark and measurements |
+| `vectors/` | Test vectors |
+| `tools/` | Parameter search, cost model, security checks |
