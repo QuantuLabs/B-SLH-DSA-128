@@ -36,33 +36,16 @@ theorem Params.sigLen_eq (p : Params) :
 
 namespace Sets
 
-theorem FV_128_4K_valid : FV_128_4K.valid = true := by decide
-theorem FV_128_4K_sigLen : FV_128_4K.sigLen = 3448 := by decide
-theorem FV_128_4K_hashCalls : FV_128_4K.hashCalls = 412 := by decide
-
-theorem FV_128_8K_valid : FV_128_8K.valid = true := by decide
-theorem FV_128_8K_sigLen : FV_128_8K.sigLen = 5528 := by decide
-theorem FV_128_8K_hashCalls : FV_128_8K.hashCalls = 194 := by decide
-
-theorem Q28_B_valid : Q28_B.valid = true := by decide
-theorem Q28_B_sigLen : Q28_B.sigLen = 3608 := by decide
-theorem Q28_B_hashCalls : Q28_B.hashCalls = 296 := by decide
-
-theorem Q28_C_valid : Q28_C.valid = true := by decide
-theorem Q28_C_sigLen : Q28_C.sigLen = 3656 := by decide
-theorem Q28_C_hashCalls : Q28_C.hashCalls = 315 := by decide
-
-theorem Q24_A_valid : Q24_A.valid = true := by decide
-theorem Q24_A_sigLen : Q24_A.sigLen = 3608 := by decide
-theorem Q24_A_hashCalls : Q24_A.hashCalls = 296 := by decide
-
-theorem Q24_B_valid : Q24_B.valid = true := by decide
-theorem Q24_B_sigLen : Q24_B.sigLen = 3620 := by decide
-theorem Q24_B_hashCalls : Q24_B.hashCalls = 216 := by decide
-
-theorem Q24_C_valid : Q24_C.valid = true := by decide
-theorem Q24_C_sigLen : Q24_C.sigLen = 3492 := by decide
-theorem Q24_C_hashCalls : Q24_C.hashCalls = 208 := by decide
+/-- Validity, signature length and hash calls of an accepting verification, for every named set. -/
+theorem checked :
+    (FV_128_4K.valid ∧ FV_128_4K.sigLen = 3448 ∧ FV_128_4K.hashCalls = 412) ∧
+    (FV_128_8K.valid ∧ FV_128_8K.sigLen = 5528 ∧ FV_128_8K.hashCalls = 194) ∧
+    (Q28_B.valid ∧ Q28_B.sigLen = 3608 ∧ Q28_B.hashCalls = 296) ∧
+    (Q28_C.valid ∧ Q28_C.sigLen = 3656 ∧ Q28_C.hashCalls = 315) ∧
+    (Q24_A.valid ∧ Q24_A.sigLen = 3608 ∧ Q24_A.hashCalls = 296) ∧
+    (Q24_B.valid ∧ Q24_B.sigLen = 3620 ∧ Q24_B.hashCalls = 216) ∧
+    (Q24_C.valid ∧ Q24_C.sigLen = 3492 ∧ Q24_C.hashCalls = 208) := by
+  decide
 
 end Sets
 
