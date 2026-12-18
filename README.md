@@ -62,6 +62,8 @@ alone cost between 20K and 46K units depending on the set.
 
 Reproduce with `bash scripts/bench.sh` (Solana platform tools v1.57 and the
 pinned crates); results land in `bench/measurements.jsonl`.
+`bash scripts/localnet.sh` sends the same transactions to a local Agave
+validator: the compute units it reports are identical for every set.
 
 ## Security in short
 
@@ -73,6 +75,18 @@ and its test vectors, and more
 signing work. One rule is new: the WOTS+C counter must be a deterministic
 function of the key. Details, formulas and checks are in
 [docs/SECURITY.md](docs/SECURITY.md).
+
+## Lean proofs
+
+`proofs/` holds an executable Lean 4 specification of verification and 56
+machine-checked theorems: address separation, chains, trees and FORS bound to
+hash collisions, the WOTS+C forgery cases, parsing, hash-call counts,
+completeness. The Rust verifier is translated to Lean by Charon and Aeneas; its
+parameter checks, address writers and digest readers are proved to compute the
+specification without panicking. The proof that its hashing loops equal the
+specification is in progress. What is proved and what is assumed is listed in
+[LEAN.md](LEAN.md); `python3 proofs/scripts/check.py` checks everything in about
+3 minutes.
 
 ## Use
 
@@ -98,4 +112,6 @@ earlier working name and will be renamed with the frozen specification.
 | `program/` | Pinocchio program used by the benchmark |
 | `bench/` | LiteSVM benchmark and measurements |
 | `vectors/` | Test vectors |
+| `proofs/`, `LEAN.md` | Lean specification, theorems and their check |
+| `localnet/` | The same verification on a local validator |
 | `tools/` | Parameter search, cost model, security checks |
