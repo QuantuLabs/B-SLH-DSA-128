@@ -404,6 +404,61 @@ fn dispatch_bin4(x: &mut [u8; NB], next_sibs: &[u8], node: u64, t: usize) -> u64
     }
 }
 
+/// Executes one inner quaternary level `t` in-place in `x` with 3 siblings at `sibs[s..s + 3 * N]`,
+/// writing the parent digest to `x[out_off..out_off + 32]`.
+#[inline(always)]
+fn quat_step(x: &mut [u8; NB], sibs: &[u8], s: usize, node: u64, t: u8, out_off: usize) -> u64 {
+    let parent = node >> 2;
+    let sb = &sibs[s..s + 3 * N];
+    let cut = N * ((node & 3) as usize);
+    set_b7(x, t);
+    set_b8(x, parent as u32);
+    sha256_inplace(x, PREFIX, &sb[..cut], N, &sb[cut..], out_off);
+    parent
+}
+
+/// Climbs `Q` inner quaternary levels (`1 ..= Q`, with `Q > 0` and `Q < n`) in-place in `x`, writing level `Q`'s
+/// output directly into binary slot `PREFIX + N * ((parent & 1) as usize)`.
+#[inline(never)]
+fn climb_quat_to_bin<const Q: usize>(x: &mut [u8; NB], sibs: &[u8], mut node: u64) -> u64 {
+    if Q == 0 || sibs.len() < 3 * N * Q {
+        return node;
+    }
+    let mut s = 0;
+    let mut t = 1;
+    while t < Q {
+        node = quat_step(x, sibs, s, node, t as u8, PREFIX);
+        s += 3 * N;
+        t += 1;
+    }
+    let parent = node >> 2;
+    let out_off = PREFIX + N * ((parent & 1) as usize);
+    quat_step(x, sibs, s, node, Q as u8, out_off)
+}
+
+/// Dispatches `q` inner quaternary levels (`q > 0` and `q < n`) to compile-time-specialized [`climb_quat_to_bin`].
+#[inline(always)]
+fn dispatch_quat(x: &mut [u8; NB], sibs: &[u8], mut node: u64, q: usize) -> u64 {
+    match q {
+        1 => climb_quat_to_bin::<1>(x, sibs, node),
+        2 => climb_quat_to_bin::<2>(x, sibs, node),
+        3 => climb_quat_to_bin::<3>(x, sibs, node),
+        10 => climb_quat_to_bin::<10>(x, sibs, node),
+        _ => {
+            let mut s = 0;
+            let mut t = 1;
+            while t < q {
+                node = quat_step(x, sibs, s, node, t as u8, PREFIX);
+                s += 3 * N;
+                t += 1;
+            }
+            let parent = node >> 2;
+            let out_off = PREFIX + N * ((parent & 1) as usize);
+            quat_step(x, sibs, s, node, q as u8, out_off)
+        }
+    }
+}
+
 /// Hashes levels `1 ..= n` of a tree with `q` quaternary levels above the leaf at position `pos`, with siblings
 /// at `sig[so..]`. When `q == 0 && n > 0`, `x` already holds the leaf at `PREFIX + N * (pos & 1)`; otherwise
 /// `x` holds the leaf at `PREFIX`. Writes the 32-byte digest of level `n` directly to `out[o..o + 32]` (or
@@ -415,34 +470,15 @@ fn climb(x: &mut [u8; NB], sig: &[u8], so: usize, pos: u64, q: usize, n: usize, 
         put(out, o, x, PREFIX);
         return;
     }
-    let mut node = pos;
-    let mut s = so;
-    let mut t = 1;
-    if q > 0 {
-        let q_loop = if q < n { q - 1 } else { n - 1 };
-        while t <= q_loop {
-            let parent = node >> 2;
-            let sibs = &sig[s..s + 3 * N];
-            let cut = N * ((node & 3) as usize);
-            set_b7(x, t as u8);
-            set_b8(x, parent as u32);
-            sha256_inplace(x, PREFIX, &sibs[..cut], N, &sibs[cut..], PREFIX);
-            node = parent;
+    if n <= q {
+        let mut node = pos;
+        let mut s = so;
+        let mut t = 1;
+        while t < n {
+            node = quat_step(x, sig, s, node, t as u8, PREFIX);
             s += 3 * N;
             t += 1;
         }
-        if q < n {
-            let parent = node >> 2;
-            let sibs = &sig[s..s + 3 * N];
-            let cut = N * ((node & 3) as usize);
-            set_b7(x, q as u8);
-            set_b8(x, parent as u32);
-            let out_off = PREFIX + N * ((parent & 1) as usize);
-            sha256_inplace(x, PREFIX, &sibs[..cut], N, &sibs[cut..], out_off);
-            node = parent;
-        }
-    }
-    if n <= q {
         let parent = node >> 2;
         let sibs = &sig[s..s + 3 * N];
         let cut = N * ((node & 3) as usize);
@@ -456,6 +492,7 @@ fn climb(x: &mut [u8; NB], sig: &[u8], so: usize, pos: u64, q: usize, n: usize, 
             sha256_to(&[&x[..PREFIX], &sibs[..cut], &x[PREFIX..PREFIX + N], &sibs[cut..]], out, o);
         }
     } else {
+        let mut node = if q > 0 { dispatch_quat(x, &sig[so..so + 3 * N * q], pos, q) } else { pos };
         let mut s = so + 3 * N * q;
         let mut t = q + 1;
         if node & 1 == 0 {
