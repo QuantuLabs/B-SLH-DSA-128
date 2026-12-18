@@ -61,6 +61,14 @@ namespace Traced
 theorem ext {α} {x y : Traced α} (hv : x.val = y.val) (hl : x.log = y.log) : x = y := by
   cases x; cases y; simp_all
 
+/-- Runs `f` on every element of a list, in order. -/
+def forList {α β} (f : α → Traced β) : List α → Traced (List β)
+  | [] => pure []
+  | x :: xs => do
+    let y ← f x
+    let ys ← forList f xs
+    pure (y :: ys)
+
 end Traced
 
 variable [HashModel]

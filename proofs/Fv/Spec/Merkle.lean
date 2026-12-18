@@ -34,7 +34,7 @@ def treeNode (seed : Bytes) (adrs : Nat → Nat → Adrs) (leaf : Nat → Traced
     List Nat → Nat → Traced Bytes
   | [], m => leaf m
   | b :: rs, m => do
-    let cs ← (List.range (2 ^ b)).mapM fun c => treeNode seed adrs leaf rs (m * 2 ^ b + c)
+    let cs ← Traced.forList (fun c => treeNode seed adrs leaf rs (m * 2 ^ b + c)) (List.range (2 ^ b))
     th seed (adrs (rs.length + 1) m) cs.flatten
 
 /-- The other children, in increasing position, of the parent `q` of slot `slot` at the top of `rs`. -/
