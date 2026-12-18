@@ -30,6 +30,31 @@ fn verify_b28_a(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
     verify(&B28_A, pk, ctx, msg, sig)
 }
 
+#[inline(never)]
+fn verify_b32_d1(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B32_D1, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b32_a(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B32_A, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b32_f(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B32_F, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b32_g(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B32_G, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b40_a(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B40_A, pk, ctx, msg, sig)
+}
+
 pub fn process(mut context: InstructionContext) -> ProgramResult {
     let account = match context.remaining() {
         0 => None,
@@ -61,6 +86,11 @@ pub fn process(mut context: InstructionContext) -> ProgramResult {
     let ok = match data[0] {
         0 => verify_b24_a(pk, ctx, msg, sig),
         1 => verify_b28_a(pk, ctx, msg, sig),
+        2 => verify_b32_d1(pk, ctx, msg, sig),
+        3 => verify_b32_a(pk, ctx, msg, sig),
+        4 => verify_b32_f(pk, ctx, msg, sig),
+        5 => verify_b32_g(pk, ctx, msg, sig),
+        6 => verify_b40_a(pk, ctx, msg, sig),
         _ => return Err(ProgramError::InvalidInstructionData),
     };
     if ok {

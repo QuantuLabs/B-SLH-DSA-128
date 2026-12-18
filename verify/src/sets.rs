@@ -24,6 +24,18 @@ pub const B28_A: Params = set([16, 17], [0, 0], 5, 20, 1, 24, 3, 43, 76);
 const _: () = assert!(B24_A.is_valid() && B24_A.signature_len() == 3688 && B24_A.hash_calls() == 189);
 const _: () = assert!(B28_A.is_valid() && B28_A.signature_len() == 3692 && B28_A.hash_calls() == 284);
 
+pub const B32_D1: Params = set([25, 0], [0, 0], 7, 22, 0, 24, 3, 43, 76);
+pub const B32_A: Params = set([16, 21], [0, 1], 5, 20, 0, 24, 3, 43, 84);
+pub const B32_F: Params = set([11, 24], [0, 10], 8, 14, 0, 20, 4, 32, 136);
+pub const B32_G: Params = set([12, 25], [0, 3], 7, 15, 0, 20, 3, 43, 94);
+pub const B40_A: Params = set([16, 24], [0, 10], 5, 22, 0, 24, 4, 32, 114);
+
+const _: () = assert!(B32_D1.is_valid() && B32_D1.signature_len() == 3688 && B32_D1.hash_calls() == 258);
+const _: () = assert!(B32_A.is_valid() && B32_A.signature_len() == 3692 && B32_A.hash_calls() == 308);
+const _: () = assert!(B32_F.is_valid() && B32_F.signature_len() == 3692 && B32_F.hash_calls() == 413);
+const _: () = assert!(B32_G.is_valid() && B32_G.signature_len() == 3836 && B32_G.hash_calls() == 331);
+const _: () = assert!(B40_A.is_valid() && B40_A.signature_len() == 3692 && B40_A.hash_calls() == 372);
+
 pub const TOY_A: Params = set([3, 4], [1, 2], 3, 3, 1, 4, 2, 64, 96);
 pub const TOY_B: Params = set([4, 2], [0, 0], 4, 1, 0, 0, 3, 43, 150);
 pub const TOY_C: Params = set([6, 0], [3, 0], 5, 4, 1, 3, 4, 32, 240);
@@ -34,4 +46,12 @@ const _: () = assert!(TOY_A.is_valid() && TOY_B.is_valid() && TOY_C.is_valid() &
 pub const TOYS: [(&str, &Params); 4] = [("TOY_A", &TOY_A), ("TOY_B", &TOY_B), ("TOY_C", &TOY_C), ("TOY_D", &TOY_D)];
 
 /// Full sets, in the order of the program's set byte.
-pub const ALL: [(&str, &Params); 2] = [("B24_A", &B24_A), ("B28_A", &B28_A)];
+pub const ALL: [(&str, &Params); 7] = [
+    ("B24_A", &B24_A),
+    ("B28_A", &B28_A),
+    ("B32_D1", &B32_D1),
+    ("B32_A", &B32_A),
+    ("B32_F", &B32_F),
+    ("B32_G", &B32_G),
+    ("B40_A", &B40_A),
+];
