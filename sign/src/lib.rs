@@ -1,18 +1,19 @@
-//! SLH-DSA-FV signer (host only).
+//! SLH-DSA-128B signer (host only).
 
 use hmac::{Hmac, Mac};
 use rayon::prelude::*;
+use sha2::{Digest, Sha256};
 use slh_dsa_fv::hash::*;
-use slh_dsa_fv::Params;
+use slh_dsa_fv::{bits, words, wots_sum, Params};
 use zeroize::Zeroizing;
 
 type Node = [u8; N];
-/// Tree levels, leaves first, root last.
+/// Tree levels, lowest first.
 type Levels = Vec<Vec<Node>>;
 
 const BATCH: u64 = 1 << 14;
-/// Randomizer counters tried before giving up.
-const R_ATTEMPTS: u64 = 1 << 40;
+/// Largest level of the top tree kept by a `Signer`.
+const CACHE: u64 = 1 << 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignError {
@@ -33,20 +34,70 @@ impl core::fmt::Display for SignError {
 
 impl std::error::Error for SignError {}
 
+/// Height and quaternary levels of a tree.
+#[derive(Clone, Copy)]
+struct Shape {
+    h: usize,
+    q: usize,
+}
+
+impl Shape {
+    /// Levels above the leaves.
+    fn levels(self) -> usize {
+        self.h - self.q
+    }
+
+    /// `s(t)`: the node of level `t` above leaf `p` is `p >> s(t)`.
+    fn s(self, t: usize) -> usize {
+        if t <= self.q {
+            2 * t
+        } else {
+            self.q + t
+        }
+    }
+
+    /// Children of a node of level `t ≥ 1`.
+    fn arity(self, t: usize) -> usize {
+        if t <= self.q {
+            4
+        } else {
+            2
+        }
+    }
+}
+
+/// A secret key with the public upper levels of its top tree.
 pub struct Signer {
-    p: &'static Params,
+    p: Params,
     sk_seed: Zeroizing<[u8; 16]>,
     sk_prf: Zeroizing<[u8; 16]>,
     pk_seed: [u8; 16],
+    /// Levels `cut ..= L` of the top tree.
     top: Levels,
+    /// Lowest level of the top tree with at most `CACHE` nodes.
+    cut: usize,
 }
 
 impl Signer {
-    /// Builds the top tree (this is key generation).
-    pub fn new(params: &'static Params, sk_seed: [u8; 16], sk_prf: [u8; 16], pk_seed: [u8; 16]) -> Self {
+    /// Key generation, or rebuilding the signer of an existing key.
+    pub fn new(params: &Params, sk_seed: [u8; 16], sk_prf: [u8; 16], pk_seed: [u8; 16]) -> Self {
         assert!(params.is_valid(), "invalid parameters");
-        let mut s = Signer { p: params, sk_seed: Zeroizing::new(sk_seed), sk_prf: Zeroizing::new(sk_prf), pk_seed, top: Vec::new() };
-        s.top = s.tree(params.tree_heights.len() - 1, 0);
+        let mut s = Signer {
+            p: *params,
+            sk_seed: Zeroizing::new(sk_seed),
+            sk_prf: Zeroizing::new(sk_prf),
+            pk_seed,
+            top: Vec::new(),
+            cut: 0,
+        };
+        let j = params.layers as usize - 1;
+        let sh = s.shape(j);
+        let cut = (0..=sh.levels()).find(|&t| 1u64 << (sh.h - sh.s(t)) <= CACHE).unwrap();
+        let span = 1u64 << sh.s(cut);
+        let base = (0..1u64 << (sh.h - sh.s(cut))).into_par_iter().map(|m| s.tree_part(j, 0, m * span, span, cut)[cut][0]).collect();
+        let top = build(base, sh, cut, sh.levels(), |t, m, c| s.h(TREE, j as u8, 0, t as u8, m as u32, c));
+        s.top = top;
+        s.cut = cut;
         s
     }
 
@@ -62,80 +113,124 @@ impl Signer {
         if ctx.len() > 255 {
             return Err(SignError::ContextTooLong);
         }
-        let p = self.p;
+        let p = &self.p;
         let pk = self.public_key();
         let rand = rand.unwrap_or(self.pk_seed);
-        let (k, a, bf) = (p.fors_trees as usize, p.fors_height as usize, p.fors_bits as u32);
+        let (k, a, fq, z) = (p.fors_trees as usize, p.fors_height as usize, p.fors_quat as usize, p.zero_bits as usize);
         let h = p.height() as usize;
 
-        let r = grind(R_ATTEMPTS, |c| {
-            let mut mac = Hmac::<sha2::Sha256>::new_from_slice(self.sk_prf.as_slice()).unwrap();
-            mac.update(&rand);
-            mac.update(&c.to_be_bytes());
-            mac.update(&[0, ctx.len() as u8]);
-            mac.update(ctx);
-            mac.update(msg);
-            let r: Node = mac.finalize().into_bytes()[..N].try_into().unwrap();
-            let d = message_digest_uncounted(&pk, &r, ctx, msg)?;
-            zero_bits(&d, k * a + h, p.zero_bits as usize).then_some((r, d))
-        })
-        .ok_or(SignError::SearchExhausted)?;
-        let (r, d) = r;
-        let idx = bits(&d, k * a, h);
+        let mut found = None;
+        for outer in 0..=u32::MAX {
+            let r = self.randomizer(&rand, outer, ctx, msg);
+            let mut st = Sha256::new();
+            st.update(self.prefix(MSG_DIGEST, 0, 0));
+            st.update(r);
+            st.update(&pk[N..]);
+            st.update([0, ctx.len() as u8]);
+            st.update(ctx);
+            st.update(msg);
+            found = grind(|c| {
+                let mut s = st.clone();
+                s.update((c as u32).to_be_bytes());
+                let d = words(&s.finalize().into());
+                (z == 0 || bits(&d, k * a + h, z) == 0).then_some((r, c as u32, d))
+            });
+            if found.is_some() {
+                break;
+            }
+        }
+        let (r, ctr, md) = found.ok_or(SignError::SearchExhausted)?;
+        let idx = bits(&md, k * a, h);
 
         let mut sig = Vec::with_capacity(p.signature_len());
         sig.extend_from_slice(&r);
-        let mut roots = Vec::with_capacity(N * k);
+        sig.extend_from_slice(&ctr.to_be_bytes());
+        let fsh = Shape { h: a, q: fq };
+        let fl = fsh.levels();
+        let mut pj = Vec::with_capacity(2 * N * k);
         for i in 0..k {
-            let base = (i as u64) << a;
-            let leaves = (0..1u64 << a)
-                .into_par_iter()
-                .map(|x| self.h(FORS_TREE, 0, idx, 0, (base | x) as u32, &self.fors_sk(idx, base | x)))
-                .collect();
-            let lv = levels(leaves, bf, a / bf as usize, |t, m, c| {
-                self.h(FORS_TREE, 0, idx, t, ((base >> (bf * t as u32)) + m) as u32, c)
-            });
-            let x = bits(&d, i * a, a);
-            sig.extend_from_slice(&self.fors_sk(idx, base | x));
-            auth(&lv, x, bf, &mut sig);
-            roots.extend_from_slice(&lv.last().unwrap()[0]);
+            let lv = part(
+                fsh,
+                (i as u64) << a,
+                1 << a,
+                fl - 1,
+                |x| self.h(FORS_TREE, 0, idx, 0, x as u32, &self.fors_sk(idx, x)),
+                |t, m, c| self.h(FORS_TREE, 0, idx, t as u8, m as u32, c),
+            );
+            let x = bits(&md, i * a, a);
+            sig.extend_from_slice(&self.fors_sk(idx, ((i as u64) << a) | x));
+            auth(fsh, x, |t, m| lv[t][m as usize], &mut sig);
+            pj.extend_from_slice(lv[fl - 1].as_flattened());
         }
-        let mut node = self.h(FORS_PK, 0, idx, 0, 0, &roots);
 
         let (lgw, l) = (p.wots_bits as usize, p.wots_chains as usize);
-        let mut s = 0;
-        for (j, &hj) in p.tree_heights.iter().enumerate() {
-            let g = idx >> s;
-            let built;
-            let lv = if j + 1 == p.tree_heights.len() {
-                &self.top
-            } else {
-                built = self.tree(j, g >> hj);
-                &built
-            };
-            let (ctr, dg) = grind(1 << 32, |c| {
-                let c = c as u32;
-                let dg = self.wots_digest(j as u8, g, c, &node);
-                (wots_sum(&dg, l, lgw) == p.wots_steps as u32).then_some((c, dg))
+        let d = p.layers as usize;
+        let mut g = idx;
+        for j in 0..d {
+            let sh = self.shape(j);
+            let (leaf, tree) = (g % (1 << sh.h), g >> sh.h);
+            let mut st = Sha256::new();
+            st.update(self.prefix(WOTS_DIGEST, j as u8, g));
+            st.update(&pj);
+            let (ctr, cw) = grind(|c| {
+                let mut s = st.clone();
+                s.update((c as u32).to_be_bytes());
+                let cw = words(&s.finalize().into());
+                (wots_sum(&cw, l, lgw) == p.wots_steps as u32).then_some((c as u32, cw))
             })
             .ok_or(SignError::SearchExhausted)?;
             sig.extend_from_slice(&ctr.to_be_bytes());
             for i in 0..l {
-                let v = self.chain(j as u8, g, i as u8, self.wots_sk(j as u8, g, i as u8), 0, bits(&dg, i * lgw, lgw));
+                let v = self.chain(j as u8, g, i as u8, self.wots_sk(j as u8, g, i as u8), 0, bits(&cw, i * lgw, lgw));
                 sig.extend_from_slice(&v);
             }
-            auth(lv, g & ((1 << hj) - 1), p.tree_bits as u32, &mut sig);
-            node = lv.last().unwrap()[0];
-            s += hj as u32;
+            if j + 1 < d {
+                let lv = self.tree_part(j, tree, 0, 1 << sh.h, sh.levels() - 1);
+                auth(sh, leaf, |t, m| lv[t][m as usize], &mut sig);
+                pj = lv[sh.levels() - 1].as_flattened().to_vec();
+            } else {
+                let first = (leaf >> sh.s(self.cut)) << sh.s(self.cut);
+                let sub = self.tree_part(j, 0, first, 1 << sh.s(self.cut), self.cut);
+                let get = |t: usize, m: u64| {
+                    if t >= self.cut {
+                        self.top[t - self.cut][m as usize]
+                    } else {
+                        sub[t][(m - (first >> sh.s(t))) as usize]
+                    }
+                };
+                auth(sh, leaf, get, &mut sig);
+            }
+            g = tree;
         }
         Ok(sig)
     }
 
-    /// One hash call `Trunc16(SHA-256(PK.seed ∥ ADRS ∥ payload))`.
-    fn h(&self, typ: u8, layer: u8, index: u64, b7: u8, b8: u32, payload: &[u8]) -> Node {
+    fn shape(&self, j: usize) -> Shape {
+        Shape { h: self.p.tree_heights[j] as usize, q: self.p.tree_quat[j] as usize }
+    }
+
+    /// `Trunc16(HMAC-SHA-256(SK.prf, rand ∥ outer ∥ 0x00 ∥ len(ctx) ∥ ctx ∥ M))`.
+    fn randomizer(&self, rand: &[u8; 16], outer: u32, ctx: &[u8], msg: &[u8]) -> Node {
+        let mut mac = Hmac::<Sha256>::new_from_slice(self.sk_prf.as_slice()).unwrap();
+        mac.update(rand);
+        mac.update(&outer.to_be_bytes());
+        mac.update(&[0, ctx.len() as u8]);
+        mac.update(ctx);
+        mac.update(msg);
+        mac.finalize().into_bytes()[..N].try_into().unwrap()
+    }
+
+    /// `PK.seed ∥ ADRS` with bytes 7..12 zero.
+    fn prefix(&self, typ: u8, layer: u8, index: u64) -> [u8; PREFIX] {
         let mut pre = [0u8; PREFIX];
         pre[..N].copy_from_slice(&self.pk_seed);
         set_adrs(&mut pre, typ, layer, index);
+        pre
+    }
+
+    /// One hash call `Trunc16(SHA-256(PK.seed ∥ ADRS ∥ payload))`.
+    fn h(&self, typ: u8, layer: u8, index: u64, b7: u8, b8: u32, payload: &[u8]) -> Node {
+        let mut pre = self.prefix(typ, layer, index);
         set_b7(&mut pre, b7);
         set_b8(&mut pre, b8);
         sha256_uncounted(&[&pre, payload])[..N].try_into().unwrap()
@@ -147,13 +242,6 @@ impl Signer {
 
     fn wots_sk(&self, j: u8, g: u64, i: u8) -> Node {
         self.h(WOTS_PRF, j, g, i, 0, &self.sk_seed[..])
-    }
-
-    fn wots_digest(&self, j: u8, g: u64, ctr: u32, node: &Node) -> [u8; 32] {
-        let mut pre = [0u8; PREFIX];
-        pre[..N].copy_from_slice(&self.pk_seed);
-        set_adrs(&mut pre, WOTS_DIGEST, j, g);
-        sha256_uncounted(&[&pre, &ctr.to_be_bytes(), node])
     }
 
     /// Applies the chain steps for positions `start .. start + steps` to `v`.
@@ -173,20 +261,25 @@ impl Signer {
         self.h(WOTS_PK, j, g, 0, 0, &ends)
     }
 
-    /// Builds tree `tree` of layer `j`.
-    fn tree(&self, j: usize, tree: u64) -> Levels {
-        let hj = self.p.tree_heights[j] as u32;
-        let bx = self.p.tree_bits as u32;
-        let leaves = (0..1u64 << hj).into_par_iter().map(|x| self.wots_leaf(j as u8, (tree << hj) | x)).collect();
-        levels(leaves, bx, (hj / bx) as usize, |t, m, c| self.h(TREE, j as u8, tree, t, m as u32, c))
+    /// Levels `0 ..= to` of tree `tree` of layer `j` above its `count` leaves from `first`.
+    fn tree_part(&self, j: usize, tree: u64, first: u64, count: u64, to: usize) -> Levels {
+        let sh = self.shape(j);
+        part(
+            sh,
+            first,
+            count,
+            to,
+            |x| self.wots_leaf(j as u8, (tree << sh.h) | x),
+            |t, m, c| self.h(TREE, j as u8, tree, t as u8, m as u32, c),
+        )
     }
 }
 
-/// Value of `f` at the smallest counter in `0..limit` for which it returns one.
-fn grind<T: Send>(limit: u64, f: impl Fn(u64) -> Option<T> + Sync) -> Option<T> {
+/// Value of `f` at the smallest counter below 2^32 for which it returns one.
+fn grind<T: Send>(f: impl Fn(u64) -> Option<T> + Sync) -> Option<T> {
     let mut base = 0u64;
-    while base < limit {
-        let end = limit.min(base + BATCH);
+    while base < 1 << 32 {
+        let end = base + BATCH;
         if let Some(v) = (base..end).into_par_iter().find_map_first(&f) {
             return Some(v);
         }
@@ -195,24 +288,42 @@ fn grind<T: Send>(limit: u64, f: impl Fn(u64) -> Option<T> + Sync) -> Option<T> 
     None
 }
 
-/// Hashes `n` levels of arity `2^b` above `leaves`; `node(t, m, children)` hashes node m of level t.
-fn levels(leaves: Vec<Node>, b: u32, n: usize, node: impl Fn(u8, u64, &[u8]) -> Node + Sync) -> Levels {
-    let mut lv = vec![leaves];
-    for t in 1..=n {
-        let next = lv[t - 1].par_chunks(1 << b).enumerate().map(|(m, c)| node(t as u8, m as u64, c.as_flattened())).collect();
+/// Levels `from + 1 ..= to` of a tree of shape `sh` above `base`, the nodes of level `from` from index 0;
+/// `node(t, m, children)` hashes node `m` of level `t`.
+fn build(base: Vec<Node>, sh: Shape, from: usize, to: usize, node: impl Fn(usize, u64, &[u8]) -> Node + Sync) -> Levels {
+    let mut lv = vec![base];
+    for t in from + 1..=to {
+        let next = lv.last().unwrap().par_chunks(sh.arity(t)).enumerate().map(|(m, c)| node(t, m as u64, c.as_flattened())).collect();
         lv.push(next);
     }
     lv
 }
 
-/// Appends the siblings of leaf `pos` at every level, in increasing position.
-fn auth(lv: &Levels, pos: u64, b: u32, out: &mut Vec<u8>) {
-    for t in 1..lv.len() as u32 {
-        let me = (pos >> (b * (t - 1))) as usize;
-        let first = (me >> b) << b;
-        for (c, v) in lv[t as usize - 1][first..first + (1 << b)].iter().enumerate() {
-            if first + c != me {
-                out.extend_from_slice(v);
+/// Levels `0 ..= to` above the `count` leaves from position `first` (a multiple of `2^s(to)`); `leaf(x)` and
+/// `node(t, m, children)` take positions and node indexes in the whole tree. Level `t` is indexed from
+/// `first >> s(t)`.
+fn part(
+    sh: Shape,
+    first: u64,
+    count: u64,
+    to: usize,
+    leaf: impl Fn(u64) -> Node + Sync,
+    node: impl Fn(usize, u64, &[u8]) -> Node + Sync,
+) -> Levels {
+    let leaves = (first..first + count).into_par_iter().map(&leaf).collect();
+    build(leaves, sh, 0, to, |t, m, c| node(t, (first >> sh.s(t)) + m, c))
+}
+
+/// Appends the siblings of leaf `pos` at levels `1 ..= L`, in increasing position; `get(t, m)` is node `m` of
+/// level `t`.
+fn auth(sh: Shape, pos: u64, get: impl Fn(usize, u64) -> Node, out: &mut Vec<u8>) {
+    for t in 1..=sh.levels() {
+        let ar = sh.arity(t) as u64;
+        let me = pos >> sh.s(t - 1);
+        let first = me / ar * ar;
+        for m in first..first + ar {
+            if m != me {
+                out.extend_from_slice(&get(t - 1, m));
             }
         }
     }

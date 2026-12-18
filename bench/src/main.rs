@@ -63,7 +63,7 @@ impl Bench {
 }
 
 fn head(set: u8, pk: &[u8; 32], msg: &[u8; 32]) -> Vec<u8> {
-    [&[set][..], pk, msg].concat()
+    [&[set, 0][..], pk, msg].concat()
 }
 
 fn message(i: usize) -> [u8; 32] {
@@ -106,17 +106,18 @@ fn main() {
         let id = id as u8;
         let t = Instant::now();
         let signer = FvSigner::new(p, [id + 1; 16], [id + 0x11; 16], [id + 0x21; 16]);
-        let keygen_s = t.elapsed().as_secs_f64();
+        let keygen_ms = t.elapsed().as_secs_f64() * 1e3;
         let pk = signer.public_key();
         let hash_calls = p.hash_calls();
         let mut record = |v: Value| writeln!(out, "{v}").expect("write");
-        let (mut cus, mut sign_s, mut last) = (Vec::new(), Vec::new(), None);
+        let (mut cus, mut sign_ms, mut last) = (Vec::new(), Vec::new(), None);
         let mut staged_set = false;
         for i in 0..count {
             let msg = message(i);
             let t = Instant::now();
             let sig = signer.sign(b"", &msg, None).expect("sign");
-            sign_s.push(t.elapsed().as_secs_f64());
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            sign_ms.push(ms);
             let s = b.send(&head(id, &pk, &msg), &sig, None);
             let accepted = s.error.is_none();
             if !accepted {
@@ -126,7 +127,7 @@ fn main() {
             staged_set = s.staged;
             cus.push(s.cu);
             record(row(json!({"set": name, "case": i, "sig_bytes": sig.len(), "tx_bytes": s.tx_bytes, "staged": s.staged,
-                "cu": s.cu, "hash_calls": hash_calls, "accepted": accepted, "elf_bytes": elf.len(), "elf_sha256": elf_sha256})));
+                "cu": s.cu, "hash_calls": hash_calls, "accepted": accepted, "sign_ms": ms, "keygen_ms": keygen_ms, "elf_bytes": elf.len(), "elf_sha256": elf_sha256})));
             last = Some((msg, sig, s.tx_bytes));
         }
         let (msg, sig, tx_bytes) = last.expect("COUNT must be positive");
@@ -155,19 +156,19 @@ fn main() {
         }
         let (cu_min, cu_max) = (*cus.iter().min().unwrap(), *cus.iter().max().unwrap());
         let cu_median = median(&mut cus);
-        let sign_s_median = median(&mut sign_s);
+        let sign_ms_median = median(&mut sign_ms);
         let summary = json!({"set": name, "summary": true, "count": count, "cu_min": cu_min, "cu_median": cu_median,
             "cu_max": cu_max, "tx_bytes": tx_bytes, "sig_bytes": sig.len(), "staged": staged_set, "hash_calls": hash_calls,
-            "keygen_s": keygen_s, "sign_s_median": sign_s_median, "elf_bytes": elf.len(), "elf_sha256": elf_sha256});
+            "keygen_ms": keygen_ms, "sign_ms": sign_ms_median, "elf_bytes": elf.len(), "elf_sha256": elf_sha256});
         record(row(summary));
-        rows.push((name, cu_min, cu_median, cu_max, tx_bytes, sig.len(), staged_set, hash_calls, keygen_s, sign_s_median));
+        rows.push((name, cu_min, cu_median, cu_max, tx_bytes, sig.len(), staged_set, hash_calls, keygen_ms, sign_ms_median));
     }
 
     println!("ELF {} bytes, sha256 {elf_sha256}", elf.len());
     println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9} {:>9}",
-        "set", "cu_min", "cu_med", "cu_max", "tx_B", "sig_B", "staged", "hash", "keygen_s", "sign_s");
+        "set", "cu_min", "cu_med", "cu_max", "tx_B", "sig_B", "staged", "hash", "keygen_ms", "sign_ms");
     for r in rows {
-        println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9.3} {:>9.3}", r.0, r.1, r.2, r.3, r.4, r.5, r.6, r.7, r.8, r.9);
+        println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9.0} {:>9.0}", r.0, r.1, r.2, r.3, r.4, r.5, r.6, r.7, r.8, r.9);
     }
     if failures > 0 {
         eprintln!("{failures} expectation(s) failed");
