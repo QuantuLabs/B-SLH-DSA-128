@@ -35,14 +35,21 @@ def layers (p : Params) (seed : Bytes) (idx : Nat) :
         let next ← climbTop seed (treeAdrs j (g / 2 ^ hj)) (sched (hj - 1) qj) (g % 2 ^ hj) pk L.path
         layers p seed idx (j + 1) (s + hj) ts Ls next
 
+/-- `PK.seed′ = Trunc16(SHA-256(PK.seed ∥ ADRS(9) ∥ ENC))`, traced (SPEC "Parameter binding"). -/
+def boundSeedT (p : Params) (seed : Bytes) : Traced Bytes := th seed .params p.enc
+
+/-- `PK.seed′ = Trunc16(SHA-256(PK.seed ∥ ADRS(9) ∥ ENC))` (SPEC "Parameter binding"). -/
+def boundSeed (p : Params) (seed : Bytes) : Bytes := (boundSeedT p seed).val
+
 /-- Verification of `sig` on `msg` under `ctx` and the public key `pk = PK.seed ∥ PK.root`, with the
 inputs of every hash evaluation it makes. -/
 def verifyT (p : Params) (pk ctx msg sig : Bytes) : Traced Bool :=
   if p.valid ∧ pk.length = 32 ∧ ctx.length ≤ 255 ∧ sig.length = p.sigLen then
-    let seed := pk.take 16
+    let seed0 := pk.take 16
     let root := pk.drop 16
     let s := parse p sig
     do
+      let seed ← boundSeedT p seed0
       let dg ← hash (msgInput seed root s.r ctx msg s.ctr)
       if zeroOK p dg then
         let idx := leafIndex p dg
