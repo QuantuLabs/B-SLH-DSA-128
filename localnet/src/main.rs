@@ -3,15 +3,18 @@
 //!
 //! Usage: `slh-dsa-fv-localnet sign <FILE> [SET...]`, then, with the validator up,
 //! `slh-dsa-fv-localnet send <RPC_URL> <PAYER_KEYPAIR> <PROGRAM_ID> <ELF> <FILE>`, RPC on 127.0.0.1 only.
+//! `sign` also writes, in `staged/` next to FILE, one account per set holding a signature under a 255-byte
+//! context, for the validator's `--account-dir`; `send` verifies it from that account.
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use litesvm::LiteSVM;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use slh_dsa_fv::sets::ALL;
 use slh_dsa_fv_sign::Signer as FvSigner;
+use solana_account::Account;
 use solana_address::Address;
 use solana_hash::Hash;
-use solana_instruction::{error::InstructionError, Instruction};
+use solana_instruction::{error::InstructionError, AccountMeta, Instruction};
 use solana_keypair::{read_keypair_file, Keypair};
 use solana_message::{v1, VersionedMessage};
 use solana_signer::Signer;
@@ -28,6 +31,16 @@ use std::{
 const MAX_WIRE: u64 = 4096;
 const CASES: usize = 8;
 const CTX: &[u8; 16] = b"slh-dsa-fv-local";
+/// Context of the signature verified from an account, as in the bench.
+const CTX255: [u8; 255] = [0xc5; 255];
+const STAGED_LAMPORTS: u64 = 1_000_000_000;
+
+/// The account that holds the staged signature of set `id`.
+fn staged_address(id: u8) -> Address {
+    let mut a = [0x5e; 32];
+    a[0] = id;
+    Address::new_from_array(a)
+}
 
 /// The limits of the LiteSVM bench.
 fn bench_config() -> v1::TransactionConfig {
@@ -56,10 +69,10 @@ impl Local {
             .unwrap_or_else(|_| panic!("{method}: {}", String::from_utf8_lossy(&out.stderr)))
     }
 
-    fn tx(&self, data: &[u8], config: v1::TransactionConfig) -> (VersionedTransaction, Vec<u8>) {
+    fn tx(&self, data: &[u8], accounts: Vec<AccountMeta>, config: v1::TransactionConfig) -> (VersionedTransaction, Vec<u8>) {
         let r = self.rpc("getLatestBlockhash", json!([{"commitment": "confirmed"}]));
         let blockhash: Hash = r["result"]["value"]["blockhash"].as_str().expect("blockhash").parse().expect("hash");
-        let ix = Instruction::new_with_bytes(self.program, data, vec![]);
+        let ix = Instruction::new_with_bytes(self.program, data, accounts);
         let msg = v1::Message::try_compile_with_config(&self.payer.pubkey(), &[ix], blockhash, config).expect("compile");
         let tx = VersionedTransaction::try_new(VersionedMessage::V1(msg), &[&self.payer]).expect("sign tx");
         let wire = wincode::serialize(&tx).expect("serialize");
@@ -68,8 +81,8 @@ impl Local {
 
     /// Runs one transaction in LiteSVM, then through `simulateTransaction`, then lands it with
     /// `sendTransaction` (no preflight) and reads its metadata with `getTransaction`.
-    fn run(&mut self, data: &[u8], config: v1::TransactionConfig) -> Value {
-        let (tx, wire) = self.tx(data, config);
+    fn run(&mut self, data: &[u8], accounts: Vec<AccountMeta>, config: v1::TransactionConfig) -> Value {
+        let (tx, wire) = self.tx(data, accounts, config);
         let b64 = B64.encode(&wire);
         let litesvm = if wire.len() as u64 <= MAX_WIRE {
             let (m, err) = match self.svm.send_transaction(tx) {
@@ -143,6 +156,8 @@ fn main() {
 /// Generates keys and signatures before the validator starts, so it runs only while transactions are sent.
 fn sign(file: &str, names: &[String]) {
     assert!(names.iter().all(|n| ALL.iter().any(|(m, _)| m == n)), "unknown set name");
+    let dir = std::path::Path::new(file).with_file_name("staged");
+    std::fs::create_dir_all(&dir).expect("staged directory");
     let sets: Vec<Value> = ALL
         .iter()
         .enumerate()
@@ -157,7 +172,13 @@ fn sign(file: &str, names: &[String]) {
                     json!({"ctx": ctx, "msg": message(i), "sig": signer.sign(ctx, &message(i), Some(seed)).expect("sign")})
                 })
                 .collect();
-            json!({"set": name, "id": id, "pk": signer.public_key(), "cases": cases})
+            let sig = signer.sign(&CTX255, &message(0), Some(seed)).expect("sign");
+            let account = staged_address(id);
+            let dump = json!({"pubkey": account.to_string(), "account": {"lamports": STAGED_LAMPORTS, "data": [B64.encode(&sig), "base64"],
+                "owner": Address::default().to_string(), "executable": false, "rentEpoch": 0, "space": sig.len()}});
+            std::fs::write(dir.join(format!("{name}.json")), dump.to_string()).expect("write staged account");
+            let staged = json!({"ctx": CTX255.to_vec(), "msg": message(0), "sig": sig, "account": account.to_string()});
+            json!({"set": name, "id": id, "pk": signer.public_key(), "cases": cases, "staged": staged})
         })
         .collect();
     std::fs::write(file, Value::from(sets).to_string()).expect("write signatures");
@@ -179,12 +200,12 @@ fn send(url: &str, payer: &str, program: &str, elf_path: &str, file: &str) {
         .unwrap_or_default()
         .lines()
         .filter_map(|s| serde_json::from_str::<Value>(s).ok())
-        .filter(|r| r["elf_sha256"] == json!(elf_sha256) && r["case"].is_u64())
+        .filter(|r| r["elf_sha256"] == json!(elf_sha256))
         .collect();
     let mut out = File::create(concat!(env!("CARGO_MANIFEST_DIR"), "/measurements.jsonl")).expect("measurements");
     let mut record = |v: &Value| writeln!(out, "{v}").expect("write");
     let mut failures = 0;
-    let (mut summary, mut extra) = (Vec::new(), Vec::new());
+    let (mut summary, mut extra, mut staged) = (Vec::new(), Vec::new(), Vec::new());
     let custom1 = json!(TransactionError::InstructionError(0, InstructionError::Custom(1)));
     let bad_data = json!(TransactionError::InstructionError(0, InstructionError::InvalidInstructionData));
     record(&json!({"validator": version, "rpc": url, "program": program.to_string(), "elf_bytes": elf.len(), "elf_sha256": elf_sha256}));
@@ -198,12 +219,12 @@ fn send(url: &str, payer: &str, program: &str, elf_path: &str, file: &str) {
             let ctx: Vec<u8> = serde_json::from_value(case["ctx"].clone()).expect("context");
             let msg: [u8; 32] = serde_json::from_value(case["msg"].clone()).expect("message");
             let sig: Vec<u8> = serde_json::from_value(case["sig"].clone()).expect("signature");
-            let mut row = l.run(&ix_data(id, &ctx, &pk, &msg, &sig), bench_config());
+            let mut row = l.run(&ix_data(id, &ctx, &pk, &msg, &sig), vec![], bench_config());
             let fits = u(&row["tx_bytes"]) <= MAX_WIRE;
             let bench_cu = bench.iter().find(|r| ctx.is_empty() && r["set"] == json!(name) && r["case"] == json!(i)).map(|r| r["cu"].clone());
             let ok = if fits {
                 let c = &row["chain"];
-                c["err"].is_null() && c["cu"].is_u64() && row["litesvm"]["err"].is_null()
+                c["err"].is_null() && c["cu"].is_u64() && row["litesvm"]["err"].is_null() && c["cu"] == row["litesvm"]["cu"]
                     && bench_cu.as_ref().is_none_or(|b| *b == row["litesvm"]["cu"])
             } else {
                 !row["chain"]["rpc_error"].is_null()
@@ -218,6 +239,26 @@ fn send(url: &str, payer: &str, program: &str, elf_path: &str, file: &str) {
             rows.push((row, msg, sig));
         }
         summary.push((name, rows.iter().map(|r| r.0.clone()).collect::<Vec<_>>()));
+        let st = &set["staged"];
+        let ctx: Vec<u8> = serde_json::from_value(st["ctx"].clone()).expect("context");
+        let msg: [u8; 32] = serde_json::from_value(st["msg"].clone()).expect("message");
+        let sig: Vec<u8> = serde_json::from_value(st["sig"].clone()).expect("signature");
+        let account: Address = st["account"].as_str().expect("account").parse().expect("account address");
+        let stage = Account { lamports: STAGED_LAMPORTS, data: sig.clone(), owner: Address::default(), executable: false, rent_epoch: 0 };
+        l.svm.set_account(account, stage).expect("stage");
+        let r = l.run(&ix_data(id, &ctx, &pk, &msg, &[]), vec![AccountMeta::new_readonly(account, false)], bench_config());
+        let bench_cu = bench.iter().find(|b| b["set"] == json!(name) && b["case"] == json!("staged_ctx255")).map(|b| b["cu"].clone());
+        let c = &r["chain"];
+        let ok = c["err"].is_null() && c["cu"].is_u64() && r["litesvm"]["err"].is_null() && c["cu"] == r["litesvm"]["cu"]
+            && bench_cu.as_ref().is_none_or(|b| *b == r["litesvm"]["cu"]);
+        if !ok {
+            failures += 1;
+            eprintln!("{name} staged_ctx255: {r}");
+        }
+        let row = json!({"set": name, "case": "staged_ctx255", "ctx_bytes": ctx.len(), "sig_bytes": sig.len(), "staged": true,
+            "account": account.to_string(), "bench_cu": bench_cu, "ok": ok, "run": r});
+        record(&row);
+        staged.push(row);
         if !extra.is_empty() {
             continue;
         }
@@ -235,7 +276,7 @@ fn send(url: &str, payer: &str, program: &str, elf_path: &str, file: &str) {
             ("truncated_signature", ix_data(id, b"", &pk, msg, &sig[..sig.len() - 16]), &custom1),
         ];
         for (case, data, expected) in negatives {
-            let r = l.run(&data, bench_config());
+            let r = l.run(&data, vec![], bench_config());
             let ok = r["chain"]["err"] == *expected && r["litesvm"]["err"] == *expected && r["simulate"]["err"] == *expected;
             if !ok {
                 failures += 1;
@@ -257,7 +298,7 @@ fn send(url: &str, payer: &str, program: &str, elf_path: &str, file: &str) {
             ("data_limit_minus_1", limits(cu, loaded.saturating_sub(1))),
         ];
         for (case, config) in probes {
-            let r = l.run(&good, config);
+            let r = l.run(&good, vec![], config);
             if case == "exact_limits" && !r["chain"]["err"].is_null() {
                 failures += 1;
                 eprintln!("{name} {case}: {r}");
@@ -288,7 +329,7 @@ fn send(url: &str, payer: &str, program: &str, elf_path: &str, file: &str) {
             med as i64 - svm as i64, u(&landed[0]["run"]["chain"]["fee"]), u(&landed[0]["run"]["litesvm"]["loaded_bytes"]));
     }
     println!("{:<22} {:>5} {:>7} {:>7} {:>7} {:>5}  chain error", "case", "tx_B", "cu", "sim_cu", "svm_cu", "fee");
-    for r in &extra {
+    for r in staged.iter().chain(&extra) {
         let x = &r["run"];
         let err = if x["chain"]["rpc_error"].is_null() { x["chain"]["err"].to_string() } else { format!("rpc: {}", x["chain"]["rpc_error"]) };
         println!("{:<22} {:>5} {:>7} {:>7} {:>7} {:>5}  {err}", r["case"].as_str().unwrap_or(""), u(&x["tx_bytes"]),

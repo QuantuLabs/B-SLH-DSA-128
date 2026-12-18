@@ -2170,6 +2170,7 @@ dependencies = [
  "sha2 0.10.9",
  "slh-dsa-fv",
  "slh-dsa-fv-sign",
+ "solana-account",
  "solana-address 2.7.0",
  "solana-hash",
  "solana-instruction 3.5.1",

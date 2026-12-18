@@ -21,6 +21,8 @@ const STAGE: Address = Address::new_from_array([0x5e; 32]);
 const MAX_WIRE: usize = 4096;
 /// Signatures timed on a single thread per set when `PASSES` is not set.
 const SINGLE: usize = 16;
+/// Context of the signature sent staged in an account: the longest allowed.
+const CTX255: [u8; 255] = [0xc5; 255];
 
 /// Heap bytes in use and the highest value since the last `mark`.
 static HEAP: AtomicUsize = AtomicUsize::new(0);
@@ -103,8 +105,8 @@ impl Bench {
     }
 }
 
-fn head(set: u8, pk: &[u8; 32], msg: &[u8; 32]) -> Vec<u8> {
-    [&[set, 0][..], pk, msg].concat()
+fn head(set: u8, ctx: &[u8], pk: &[u8; 32], msg: &[u8; 32]) -> Vec<u8> {
+    [&[set, ctx.len() as u8][..], ctx, pk, msg].concat()
 }
 
 fn message(i: usize) -> [u8; 32] {
@@ -191,7 +193,7 @@ fn main() {
             let sig = signer.sign(b"", &msg, Some(seed)).expect("sign");
             let ms = t.elapsed().as_secs_f64() * 1e3;
             sign_ms.push(ms);
-            let s = b.send(&head(id, &pk, &msg), &sig, None);
+            let s = b.send(&head(id, b"", &pk, &msg), &sig, None);
             let accepted = s.error.is_none();
             if !accepted {
                 failures += 1;
@@ -205,6 +207,17 @@ fn main() {
             sigs.push(sig.clone());
             last = Some((msg, sig, s.tx_bytes));
         }
+        let staged_sig = signer.sign(&CTX255, &message(0), Some(seed)).expect("sign");
+        let staged_head = head(id, &CTX255, &pk, &message(0));
+        let s = b.send(&staged_head, &staged_sig, Some(true));
+        if s.error.is_some() {
+            failures += 1;
+            eprintln!("{name} staged_ctx255: {:?}", s.error);
+        }
+        let staged_cu = s.cu;
+        record(row(json!({"set": name, "case": "staged_ctx255", "ctx_bytes": CTX255.len(), "sig_bytes": staged_sig.len(),
+            "tx_bytes": s.tx_bytes, "staged": s.staged, "cu": s.cu, "hash_calls": hash_calls, "accepted": s.error.is_none(),
+            "elf_bytes": elf.len(), "elf_sha256": elf_sha256})));
         let (mut pass_stats, mut transient) = (Vec::new(), 0);
         for (threads, n, pool) in &pools {
             let mut ms = Vec::new();
@@ -230,12 +243,15 @@ fn main() {
         let mut wrong_pk = pk;
         wrong_pk[31] ^= 1;
         let stage = Some(staged_set);
+        let mut staged_flipped = staged_sig.clone();
+        staged_flipped[staged_sig.len() / 2] ^= 1;
         let negatives = [
-            ("flipped_bit", head(id, &pk, &msg), flipped, stage, &invalid_sig),
-            ("wrong_message", head(id, &pk, &message(count)), sig.clone(), stage, &invalid_sig),
-            ("wrong_public_key", head(id, &wrong_pk, &msg), sig.clone(), stage, &invalid_sig),
-            ("unknown_set", head(ALL.len() as u8, &pk, &msg), sig.clone(), stage, &invalid_data),
-            ("truncated", head(id, &pk, &msg)[..40].to_vec(), Vec::new(), Some(false), &invalid_data),
+            ("flipped_bit", head(id, b"", &pk, &msg), flipped, stage, &invalid_sig),
+            ("wrong_message", head(id, b"", &pk, &message(count)), sig.clone(), stage, &invalid_sig),
+            ("wrong_public_key", head(id, b"", &wrong_pk, &msg), sig.clone(), stage, &invalid_sig),
+            ("unknown_set", head(ALL.len() as u8, b"", &pk, &msg), sig.clone(), stage, &invalid_data),
+            ("truncated", head(id, b"", &pk, &msg)[..40].to_vec(), Vec::new(), Some(false), &invalid_data),
+            ("staged_flipped_bit", staged_head, staged_flipped, Some(true), &invalid_sig),
         ];
         for (case, h, s_bytes, force, expected) in negatives {
             let s = b.send(&h, &s_bytes, force);
@@ -256,10 +272,11 @@ fn main() {
             "cu_max": cu_max, "tx_bytes": tx_bytes, "sig_bytes": sig.len(), "staged": staged_set, "hash_calls": hash_calls,
             "keygen_ms": keygen_ms, "keygen_cpu_s": keygen_cpu_s, "threads": threads, "sign_ms": sign_ms_median, "sign_p95_ms": sign_p95, "sign_max_ms": sign_max,
             "passes": pass_stats, "keygen_peak_mb": mb(keygen_peak), "signer_mb": mb(held), "sign_transient_mb": mb(transient),
-            "elf_bytes": elf.len(), "elf_sha256": elf_sha256});
+            "staged_ctx255_cu": staged_cu, "elf_bytes": elf.len(), "elf_sha256": elf_sha256});
         record(row(summary));
-        let extra: String = pass_stats.iter().map(|s| format!(" | t{} {:.1}/{:.1}/{:.1}", s["threads"], s["median_ms"].as_f64().unwrap(),
+        let mut extra: String = pass_stats.iter().map(|s| format!(" | t{} {:.1}/{:.1}/{:.1}", s["threads"], s["median_ms"].as_f64().unwrap(),
             s["p95_ms"].as_f64().unwrap(), s["max_ms"].as_f64().unwrap())).collect();
+        extra += &format!(" | staged ctx255 {staged_cu} CU");
         rows.push((name, [cu_min, cu_median, cu_max, tx_bytes as u64, sig.len() as u64, hash_calls as u64], staged_set,
             [keygen_ms / 1e3, keygen_cpu_s, sign_ms_median, sign_p95, sign_max, mb(held + transient)], extra));
     }
