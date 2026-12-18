@@ -1,6 +1,6 @@
-//! Verifies one SLH-DSA-FV signature per instruction.
+//! Verifies one SLH-DSA-128B signature per instruction.
 //!
-//! Instruction data: `set (1) ∥ public key (32) ∥ message (32) ∥ signature`.
+//! Instruction data: `set (1) ∥ len(ctx) (1) ∥ ctx ∥ public key (32) ∥ message (32) ∥ signature`.
 //! With one account, the signature is that account's data and the instruction data ends after the message.
 #![cfg_attr(target_os = "solana", no_std)]
 
@@ -9,7 +9,7 @@ use pinocchio::{
     error::ProgramError,
     ProgramResult,
 };
-use slh_dsa_fv::{sets::*, verify, FV_128_4K, FV_128_8K};
+use slh_dsa_fv::{sets::*, verify};
 
 #[cfg(target_os = "solana")]
 mod entry {
@@ -18,8 +18,17 @@ mod entry {
     pinocchio::nostd_panic_handler!();
 }
 
-const HEAD: usize = 1 + 32 + 32;
 const INVALID_SIGNATURE: u32 = 1;
+
+#[inline(never)]
+fn verify_b24_a(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B24_A, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b28_a(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B28_A, pk, ctx, msg, sig)
+}
 
 pub fn process(mut context: InstructionContext) -> ProgramResult {
     let account = match context.remaining() {
@@ -31,27 +40,27 @@ pub fn process(mut context: InstructionContext) -> ProgramResult {
         _ => return Err(ProgramError::InvalidInstructionData),
     };
     let data = context.instruction_data()?;
-    if data.len() < HEAD || (account.is_some() && data.len() != HEAD) {
+    if data.len() < 2 {
         return Err(ProgramError::InvalidInstructionData);
     }
-    let pk: &[u8; 32] = data[1..33].try_into().unwrap();
-    let msg = &data[33..HEAD];
+    let head = 2 + data[1] as usize + 64;
+    if data.len() < head || (account.is_some() && data.len() != head) {
+        return Err(ProgramError::InvalidInstructionData);
+    }
+    let ctx = &data[2..head - 64];
+    let pk: &[u8; 32] = data[head - 64..head - 32].try_into().unwrap();
+    let msg = &data[head - 32..head];
     let staged;
     let sig = match &account {
         Some(account) => {
             staged = account.try_borrow()?;
             &*staged
         }
-        None => &data[HEAD..],
+        None => &data[head..],
     };
     let ok = match data[0] {
-        0 => verify(&FV_128_4K, pk, b"", msg, sig),
-        1 => verify(&FV_128_8K, pk, b"", msg, sig),
-        2 => verify(&Q28_B, pk, b"", msg, sig),
-        3 => verify(&Q28_C, pk, b"", msg, sig),
-        4 => verify(&Q24_A, pk, b"", msg, sig),
-        5 => verify(&Q24_B, pk, b"", msg, sig),
-        6 => verify(&Q24_C, pk, b"", msg, sig),
+        0 => verify_b24_a(pk, ctx, msg, sig),
+        1 => verify_b28_a(pk, ctx, msg, sig),
         _ => return Err(ProgramError::InvalidInstructionData),
     };
     if ok {
