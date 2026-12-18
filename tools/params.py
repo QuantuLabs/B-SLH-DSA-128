@@ -112,15 +112,23 @@ def fors_choices(logq, h, target, zs=(0, 16, 18, 20, 22, 24), a_range=range(8, 2
             k = next((kk for kk in range(2, 17) if bits(logq, h, a, kk, z) >= target), None)
             if k is None or k * a + h + z > 256:
                 continue
-            for bf in (1, 2, 3, 4):
+            for bf, q4 in [(1, q) for q in range(a // 2 + 1)] + [(3, 0), (4, 0)]:
                 if a % bf:
                     continue
-                af, levels = 1 << bf, a // bf
-                out.append(dict(a=a, k=k, z=z, bf=bf,
-                                size=k * N * (1 + levels * (af - 1)),
-                                calls=k * (1 + levels) + 1,
-                                cu=k * (cu(PREFIX + N) + levels * cu(PREFIX + N * af)) + cu(PREFIX + N * k),
-                                sign=k * (1 << a) * (2 + 1 / (af - 1)) + DIGEST_TRY * (1 << z)))
+                if bf == 1:
+                    calls, sibs = a - q4, a + q4
+                    climb = (a - 2 * q4) * cu(PREFIX + 2 * N) + q4 * cu(PREFIX + 4 * N)
+                    nodes = 2 - 2.0 ** (-2 * q4) * (2 / 3) if q4 else 2
+                else:
+                    af = 1 << bf
+                    calls, sibs = a // bf, (a // bf) * (af - 1)
+                    climb = calls * cu(PREFIX + N * af)
+                    nodes = 1 + 1 / (af - 1)
+                out.append(dict(a=a, k=k, z=z, bf=bf, fq=q4,
+                                size=k * N * (1 + sibs),
+                                calls=k * (1 + calls) + 1,
+                                cu=k * (cu(PREFIX + N) + climb) + cu(PREFIX + N * k),
+                                sign=k * (1 << a) * (1 + nodes) + DIGEST_TRY * (1 << z)))
     keep = []
     for r in sorted(out, key=lambda r: (r["cu"], r["size"], r["sign"])):
         if not any(o["size"] <= r["size"] and o["sign"] <= r["sign"] for o in keep):
@@ -145,13 +153,18 @@ def search(budget, logq, max_sign, max_keygen, target=128.0):
         fors = fors_choices(logq, h, target)
         if not fors:
             continue
-        for bx in (1, 2, 3, 4):
+        for bx, tq in [(1, q) for q in range(sum(x // 2 for x in heights) + 1)] + [(3, 0), (4, 0)]:
             if any(x % bx for x in heights):
                 continue
             ax = 1 << bx
-            levels = h // bx
-            path_size = N * levels * (ax - 1)
-            path_cu = levels * cu(PREFIX + N * ax)
+            if bx == 1:
+                levels = h - tq
+                path_size = N * (h + tq)
+                path_cu = (h - 2 * tq) * cu(PREFIX + 2 * N) + tq * cu(PREFIX + 4 * N)
+            else:
+                levels = h // bx
+                path_size = N * levels * (ax - 1)
+                path_cu = levels * cu(PREFIX + N * ax)
             for wc in WOTS:
                 top = heights[-1]
                 keygen = (1 << top) * wc["leaf"]
@@ -167,7 +180,7 @@ def search(budget, logq, max_sign, max_keygen, target=128.0):
                     sign = sign_ht + f["sign"]
                     if size > budget or sign > max_sign:
                         continue
-                    rows.append(dict(heights=heights, h=h, d=d, bx=bx, size=size, sign=sign, keygen=keygen,
+                    rows.append(dict(heights=heights, h=h, d=d, bx=bx, tq=tq, fq=f['fq'], size=size, sign=sign, keygen=keygen,
                                      calls=f["calls"] + d * wc["calls"] + levels + 1,
                                      cu=cu_ht + f["cu"], a=f["a"], k=f["k"], z=f["z"], bf=f["bf"],
                                      w=wc["w"], l=wc["l"], T=wc["T"], wgrind=wc["grind"]))
@@ -178,8 +191,10 @@ def search(budget, logq, max_sign, max_keygen, target=128.0):
 def fmt(r, logqs=(24, 28, 32, 40)):
     sec = " ".join(f"{min(128.0, bits(q, r['h'], r['a'], r['k'], r['z'])):4.0f}" for q in logqs)
     hs = "+".join(str(x) for x in r["heights"])
-    return (f"h={hs:<5} | FORS k={r['k']:>2} a={r['a']:>2} z={r['z']:>2} ar={1 << r['bf']:>2}"
-            f" | WOTS w={r['w']:>2} l={r['l']:>3} T={r['T']:>3} g=2^{r['wgrind']:.0f} | tree ar={1 << r['bx']:>2}"
+    far = f"2+{r['fq']}x4" if r["bf"] == 1 else str(1 << r["bf"])
+    tar = f"2+{r['tq']}x4" if r["bx"] == 1 else str(1 << r["bx"])
+    return (f"h={hs:<5} | FORS k={r['k']:>2} a={r['a']:>2} z={r['z']:>2} ar={far:>6}"
+            f" | WOTS w={r['w']:>2} l={r['l']:>3} T={r['T']:>3} g=2^{r['wgrind']:.0f} | tree ar={tar:>6}"
             f" | {r['size']:>5} B {r['calls']:>4} calls {r['cu'] / 1000:5.1f}k CU"
             f" | sign 2^{math.log2(r['sign']):.1f} keygen 2^{math.log2(r['keygen']):.1f} | bits@2^(24,28,32,40): {sec}")
 
@@ -188,7 +203,7 @@ def distinct(rows, n):
     """First n rows that differ in shape or WOTS choice, to show alternatives."""
     seen, out = set(), []
     for r in rows:
-        key = (r["heights"], r["w"], r["bx"], r["bf"])
+        key = (r["heights"], r["w"], r["k"], r["a"])
         if key not in seen:
             seen.add(key)
             out.append(r)
@@ -204,7 +219,11 @@ if __name__ == "__main__":
     ap.add_argument("--sign", type=float, nargs="*", default=[22, 25.5, 28])
     ap.add_argument("--keygen", type=float, nargs="*", default=[25, 32])
     ap.add_argument("--show", type=int, default=3)
+    ap.add_argument("--prefix", type=int, default=PREFIX, help="bytes hashed before the payload")
+    ap.add_argument("--glue", type=int, default=GLUE, help="sBPF instructions per hash call")
     args = ap.parse_args()
+    PREFIX, GLUE = args.prefix, args.glue
+    WOTS = wots_choices()
     print(f"check: SLH-DSA-128s at 2^64 signatures -> {bits(64, 63, 12, 14, 0):.1f} bits (expected 133.7)")
     for logq in args.cap:
         for budget in args.budget:
