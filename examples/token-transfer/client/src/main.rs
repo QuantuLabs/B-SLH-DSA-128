@@ -1,20 +1,20 @@
-//! Measures the sample wallet of `../program`: bytes and compute units of SOL and SPL Token transfers authorised by a
-//! B-SLH-DSA-128 signature in one version-1 transaction.
+//! Measures the example wallet of `../program`: bytes and compute units of SOL and SPL Token transfers authorised by
+//! a B-SLH-DSA-128 signature in one version-1 transaction, and the requests the wallet must refuse.
 //!
 //! Usage:
-//! - `token-transfer-client verifier-id`
-//! - `token-transfer-client litesvm <OUT> <LABEL=WALLET_ELF,VERIFIER_ELF>...`: runs every transaction in one LiteSVM
-//!   per lane, the first lane being the reference. A lane whose label starts with `measure` runs a wallet built
-//!   with `--features measure`, which logs the compute units around the verifier.
-//! - `token-transfer-client localnet <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF> <VERIFIER_ELF>`: lands
-//!   every transaction that fits on a local validator (127.0.0.1 only) and runs it in a LiteSVM mirror.
-//! - `token-transfer-client devnet <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF> <VERIFIER_ELF>`: about 75
-//!   spaced transactions of the linked pattern on devnet (genesis checked) or a local rehearsal, with compute unit and
-//!   loaded-data limits taken from a LiteSVM simulation, each mirrored in LiteSVM.
-//! - `token-transfer-client load <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF> <VERIFIER_ELF> <WALLETS>
-//!   <PER_WALLET> <OP> <GAP_US>`: on a local validator, pre-signs PER_WALLET transfers (OP 0 SOL, 1 `Transfer`, 2
-//!   `TransferChecked`) for each of WALLETS wallets with their own fee payers, sends them one nonce level at a time,
-//!   GAP_US microseconds apart, as fast as the RPC accepts, then reads every block of the run.
+//! - `token-transfer-client litesvm <OUT> <LABEL=WALLET_ELF>...`: runs every transaction in one LiteSVM per lane, the
+//!   first lane being the reference. A lane whose label starts with `measure` runs a wallet built with
+//!   `--features measure`, which logs the compute units around the verifier.
+//! - `token-transfer-client localnet <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF>`: lands every
+//!   transaction that fits on a local validator (127.0.0.1 only) and runs it in a LiteSVM mirror.
+//! - `token-transfer-client devnet <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF>`: about 75 spaced
+//!   transactions on devnet (genesis checked) or a local rehearsal, each mirrored in LiteSVM.
+//! - `token-transfer-client load <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF> <WALLETS> <PER_WALLET> <OP>
+//!   <GAP_US>`: on a local validator, pre-signs PER_WALLET transfers (OP 0 SOL, 1 `Transfer`, 2 `TransferChecked`)
+//!   for each of WALLETS wallets with their own fee payers, sends them one nonce level at a time, GAP_US
+//!   microseconds apart, as fast as the RPC accepts, then reads every block of the run.
+//!
+//! On a validator, each transaction carries the compute unit and loaded-data limits of its LiteSVM simulation.
 #![allow(clippy::needless_range_loop)]
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -39,7 +39,7 @@ use std::{
     thread::{self, sleep},
     time::{Duration, Instant},
 };
-use token_transfer_sample::{DOMAIN, SEED, SETS, VERIFIER, VERIFIER_SET};
+use token_transfer_sample::{DOMAIN, INVALID_SIGNATURE, SEED, SETS};
 
 const MAX_WIRE: usize = 4096;
 const CASES: usize = 8;
@@ -47,12 +47,10 @@ const DECIMALS: u8 = 6;
 const TOKEN: Address = Address::from_str_const("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 const ATA: Address = Address::from_str_const("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 const SYSTEM: Address = Address::from_str_const("11111111111111111111111111111111");
-const SYSVAR_INSTRUCTIONS: Address = Address::from_str_const("Sysvar1nstructions1111111111111111111111111");
 const LOADER_V3: Address = Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
 const OPS: [&str; 3] = ["sol", "transfer", "transfer_checked"];
 const DEVNET: &str = "https://api.devnet.solana.com";
 const DEVNET_GENESIS: &str = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
-const PATTERNS: [&str; 3] = ["a_linked", "b_cpi", "c_sysvar"];
 
 struct Wallet {
     name: &'static str,
@@ -83,12 +81,11 @@ struct Sent {
     res: Vec<Res>,
 }
 
-/// One summarised transaction: group, set, op, pattern, sizes, and compute units by lane (`chain` for the validator).
+/// One summarised transaction: group, set, op, sizes, and compute units by lane (`chain` for the validator).
 struct Row {
     group: &'static str,
     set: usize,
     op: usize,
-    pattern: usize,
     bytes: usize,
     bytes_fee: usize,
     cu: Vec<(String, u64)>,
@@ -152,27 +149,18 @@ fn u(v: &Value) -> u64 {
     v.as_u64().unwrap_or(0)
 }
 
-/// Compute units of the verification: the logs of a `measure` wallet (pattern a), or what the verify program
-/// consumed (patterns b and c).
-fn verify_cu(logs: &[String], measure: bool, pattern: usize) -> Option<u64> {
-    if pattern == 0 {
-        if !measure {
-            return None;
-        }
-        let r: Vec<u64> = logs
-            .iter()
-            .filter_map(|l| l.strip_prefix("Program consumption: ")?.strip_suffix(" units remaining")?.parse().ok())
-            .collect();
-        return (r.len() == 2).then(|| r[0] - r[1] - 100);
-    }
-    let prefix = format!("Program {VERIFIER} consumed ");
-    logs.iter().find_map(|l| l.strip_prefix(&prefix)?.split(' ').next()?.parse().ok())
+/// Compute units of the verification, from the logs of a `measure` wallet.
+fn verify_cu(logs: &[String]) -> Option<u64> {
+    let r: Vec<u64> = logs
+        .iter()
+        .filter_map(|l| l.strip_prefix("Program consumption: ")?.strip_suffix(" units remaining")?.parse().ok())
+        .collect();
+    (r.len() == 2).then(|| r[0] - r[1] - 100)
 }
 
-fn lane(label: &str, wallet_elf: &str, verifier_elf: &str, program: Address, payer: &Address) -> Lane {
+fn lane(label: &str, wallet_elf: &str, program: Address, payer: &Address) -> Lane {
     let mut svm = LiteSVM::new().with_sigverify(true).with_blockhash_check(false);
     svm.add_program(program, &std::fs::read(wallet_elf).expect("wallet ELF")).expect("load wallet");
-    svm.add_program(VERIFIER, &std::fs::read(verifier_elf).expect("verifier ELF")).expect("load verifier");
     svm.airdrop(payer, 10_000_000_000_000).expect("airdrop");
     Lane { label: label.to_string(), svm }
 }
@@ -407,19 +395,19 @@ fn message(program: &Address, w: &Wallet, nonce: u64, tag: u8, source: &Address,
     h.finalize().into()
 }
 
-/// A transfer request: wallet, operation (0 SOL, 1 `Transfer`, 2 `TransferChecked`), pattern, destination
-/// (a system account for SOL, a token account otherwise) and amount.
+/// A transfer request: wallet, operation (0 SOL, 1 `Transfer`, 2 `TransferChecked`), destination (a system
+/// account for SOL, a token account otherwise) and amount.
+#[derive(Clone, Copy)]
 struct Req<'a> {
     w: &'a Wallet,
     op: usize,
-    pattern: usize,
     dest: Address,
     amount: u64,
 }
 
 impl Req<'_> {
     fn tag(&self) -> u8 {
-        1 + self.op as u8 + 3 * self.pattern as u8
+        1 + self.op as u8
     }
 
     fn source(&self) -> Address {
@@ -435,8 +423,8 @@ impl Req<'_> {
         message(&env.program, self.w, env.nonce(self.w), self.tag(), &self.source(), &self.dest, mint, self.amount)
     }
 
-    /// The wallet instruction, preceded for pattern c by the verify instruction of `signer` for `msg`.
-    fn ixs(&self, env: &Env, signer: &Wallet, msg: &[u8; 32], sig: &[u8]) -> Vec<Instruction> {
+    /// The wallet instruction carrying `sig`.
+    fn ix(&self, env: &Env, sig: &[u8]) -> Instruction {
         let mut accounts = vec![AccountMeta::new(self.w.state, false)];
         match self.op {
             0 => accounts.push(AccountMeta::new(self.dest, false)),
@@ -452,26 +440,13 @@ impl Req<'_> {
                 AccountMeta::new_readonly(TOKEN, false),
             ]),
         }
-        match self.pattern {
-            1 => accounts.push(AccountMeta::new_readonly(VERIFIER, false)),
-            2 => accounts.push(AccountMeta::new_readonly(SYSVAR_INSTRUCTIONS, false)),
-            _ => {}
-        }
         let mut data = vec![self.tag()];
         data.extend(self.amount.to_le_bytes());
         if self.op == 2 {
             data.push(DECIMALS);
         }
-        if self.pattern < 2 {
-            data.extend(sig);
-        }
-        let ix = Instruction { program_id: env.program, accounts, data };
-        if self.pattern < 2 {
-            return vec![ix];
-        }
-        let set = VERIFIER_SET[signer.set].unwrap_or(u8::MAX);
-        let data = [&[set, 0][..], &signer.pk, msg, sig].concat();
-        vec![Instruction { program_id: VERIFIER, accounts: vec![], data }, ix]
+        data.extend(sig);
+        Instruction { program_id: env.program, accounts, data }
     }
 }
 
@@ -483,8 +458,6 @@ fn roles<'a>(env: &Env, ws: &'a [Wallet], extra: &[(Address, &'a str)]) -> Vec<(
         (TOKEN, "token program"),
         (ATA, "associated token program"),
         (SYSTEM, "system program"),
-        (VERIFIER, "verify program"),
-        (SYSVAR_INSTRUCTIONS, "instructions sysvar"),
     ];
     for w in ws {
         r.push((w.state, "wallet state"));
@@ -496,49 +469,41 @@ fn roles<'a>(env: &Env, ws: &'a [Wallet], extra: &[(Address, &'a str)]) -> Vec<(
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let usage = "usage: token-transfer-client verifier-id | litesvm <OUT> <LABEL=WALLET_ELF,VERIFIER_ELF>... | \
-        localnet|devnet <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF> <VERIFIER_ELF> | \
-        load <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF> <VERIFIER_ELF> <WALLETS> <PER_WALLET> <OP> <GAP_US>";
+    let usage = "usage: token-transfer-client litesvm <OUT> <LABEL=WALLET_ELF>... | \
+        localnet|devnet <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF> | \
+        load <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF> <WALLETS> <PER_WALLET> <OP> <GAP_US>";
     let (env, elfs) = match &args[1..] {
-        [cmd] if cmd == "verifier-id" => return println!("{VERIFIER}"),
         [cmd, out, specs @ ..] if cmd == "litesvm" && !specs.is_empty() => {
             let payer = Keypair::new();
             let program = Address::new_from_array([0x77; 32]);
             let mut lanes = Vec::new();
             let mut elfs = Vec::new();
             for spec in specs {
-                let (label, files) = spec.split_once('=').expect(usage);
-                let (w, v) = files.split_once(',').expect(usage);
-                lanes.push(lane(label, w, v, program, &payer.pubkey()));
-                elfs.push(json!({"lane": label, "wallet": elf_info(w), "verifier": elf_info(v)}));
+                let (label, w) = spec.split_once('=').expect(usage);
+                lanes.push(lane(label, w, program, &payer.pubkey()));
+                elfs.push(json!({"lane": label, "wallet": elf_info(w)}));
             }
             (Env::new(payer, program, lanes, None, out), elfs)
         }
-        [cmd, out, url, payer, program, w, v] if cmd == "devnet" => {
+        [cmd, out, url, payer, program, w] if cmd == "devnet" => {
             assert!(url == DEVNET || url.starts_with("http://127.0.0.1:"), "devnet, or a local rehearsal");
-            let (env, elfs) = connect(out, url, payer, program, w, v);
+            let (env, elfs) = connect(out, url, payer, program, w);
             let genesis = env.rpc("getGenesisHash", json!([]))["result"].as_str().unwrap_or_default().to_string();
             assert!(url != DEVNET || genesis == DEVNET_GENESIS, "not devnet: genesis {genesis}");
             let (_, deployed) = env.fetch_elf(env.program);
             assert!(deployed == std::fs::read(w).expect("wallet ELF"), "the deployed wallet differs from {w}");
             devnet(env, elfs, genesis);
         }
-        [cmd, out, url, payer, program, w, v, k, m, op, gap] if cmd == "load" => {
+        [cmd, out, url, payer, program, w, k, m, op, gap] if cmd == "load" => {
             assert!(url.starts_with("http://127.0.0.1:"), "local validator only");
-            let env = connect(out, url, payer, program, w, v);
+            let env = connect(out, url, payer, program, w);
             let gap = Duration::from_micros(gap.parse().expect("gap"));
             load(env, k.parse().expect("wallets"), m.parse().expect("per wallet"), op.parse().expect("op"), gap);
         }
-        [cmd, out, url, payer, program, w, v] if cmd == "localnet" => {
+        [cmd, out, url, payer, program, w] if cmd == "localnet" => {
             assert!(url.starts_with("http://127.0.0.1:"), "local validator only");
-            let payer = read_keypair_file(payer).expect("payer keypair");
-            let program: Address = program.parse().expect("wallet program id");
-            let lanes = vec![lane("litesvm", w, v, program, &payer.pubkey())];
-            let mut env = Env::new(payer, program, lanes, Some(url.clone()), out);
-            let version = env.rpc("getVersion", json!([]))["result"].clone();
-            let mirrored = [env.mirror(TOKEN), env.mirror(ATA)];
-            let elfs = vec![json!({"lane": "litesvm", "wallet": elf_info(w), "verifier": elf_info(v), "validator": version,
-                "rpc": url, "mirrored": mirrored})];
+            let (mut env, elfs) = connect(out, url, payer, program, w);
+            env.tight = true;
             (env, elfs)
         }
         _ => panic!("{usage}"),
@@ -616,8 +581,8 @@ fn keygen(env: &Env, name: &'static str, set: usize, seed: u8) -> Wallet {
 fn run(mut env: Env, elfs: Vec<Value>) {
     let payer = env.payer.pubkey();
     env.record(json!({"mode": if env.rpc.is_some() { "localnet" } else { "litesvm" }, "program": env.program.to_string(),
-        "verifier": VERIFIER.to_string(), "elfs": elfs}));
-    let ws = [keygen(&env, "W_B", 0, 1), keygen(&env, "W_B2", 0, 2), keygen(&env, "W_C", 1, 3)];
+        "elfs": elfs}));
+    let ws = [keygen(&env, "W_B34", 0, 1), keygen(&env, "W_B34_2", 0, 2), keygen(&env, "W_B32", 1, 3)];
 
     env.setup("create mint", &create_mint(&env));
     for w in &ws {
@@ -634,81 +599,50 @@ fn run(mut env: Env, elfs: Vec<Value>) {
 
     for w in [&ws[0], &ws[2]] {
         for op in 0..3 {
-            for pattern in 0..3 {
-                let built_only = VERIFIER_SET[w.set].is_none() && pattern > 0;
-                let before = env.balance(op, &dests[op]);
-                let mut moved = 0;
-                for case in 0..if built_only { 1 } else { CASES } {
-                    let req = Req { w, op, pattern, dest: dests[op], amount: 1_000 + case as u64 };
-                    let what = format!("{} {} {} case {case}", w.name, OPS[op], PATTERNS[pattern]);
-                    let msg = req.message(&env);
-                    let sig = w.signer.sign(b"", &msg, None).expect("sign");
-                    let ixs = req.ixs(&env, w, &msg, &sig);
-                    let r = roles(&env, &ws, &extra);
-                    let s = if built_only { env.send_built(&ixs, &r) } else { env.expect(&what, &ixs, &r, &Value::Null) };
-                    if !s.res.is_empty() {
-                        moved += req.amount;
-                    }
-                    env.row("transfer", w.set, op, pattern, case, &s, sig.len());
+            let before = env.balance(op, &dests[op]);
+            let mut moved = 0;
+            for case in 0..CASES {
+                let req = Req { w, op, dest: dests[op], amount: 1_000 + case as u64 };
+                let sig = w.signer.sign(b"", &req.message(&env), None).expect("sign");
+                let s = env.expect(&format!("{} {} case {case}", w.name, OPS[op]), &[req.ix(&env, &sig)], &roles(&env, &ws, &extra), &Value::Null);
+                if !s.res.is_empty() {
+                    moved += req.amount;
                 }
-                let after = env.balance(op, &dests[op]);
-                if after.checked_sub(before) != Some(moved) {
-                    env.fail(format!("{} {} {}: destination went from {before} to {after}, {moved} sent", w.name, OPS[op], PATTERNS[pattern]));
-                }
+                env.row("transfer", w.set, op, case, &s, sig.len());
+            }
+            let after = env.balance(op, &dests[op]);
+            if after.checked_sub(before) != Some(moved) {
+                env.fail(format!("{} {}: destination went from {before} to {after}, {moved} sent", w.name, OPS[op]));
             }
         }
     }
 
     for w in [&ws[0], &ws[2]] {
         for op in 1..3 {
-            for pattern in 0..3 {
-                let built_only = VERIFIER_SET[w.set].is_none() && pattern > 0;
-                for case in 0..if built_only { 1 } else { CASES } {
-                    let owner = Address::new_from_array(sha(&[b"new recipient", &[w.set as u8, op as u8, pattern as u8, case as u8]]));
-                    let dest = ata_of(&owner, &env.mint);
-                    let req = Req { w, op, pattern, dest, amount: 1_000 + case as u64 };
-                    let what = format!("{} {} {} with account creation, case {case}", w.name, OPS[op], PATTERNS[pattern]);
-                    let msg = req.message(&env);
-                    let sig = w.signer.sign(b"", &msg, None).expect("sign");
-                    let mut ixs = vec![ata_create(&payer, &owner, &env.mint)];
-                    ixs.extend(req.ixs(&env, w, &msg, &sig));
-                    let r = roles(&env, &ws, &[(owner, "recipient owner"), (dest, "recipient token account")]);
-                    let s = if built_only { env.send_built(&ixs, &r) } else { env.expect(&what, &ixs, &r, &Value::Null) };
-                    if !s.res.is_empty() && env.balance(op, &dest) != req.amount {
-                        env.fail(format!("{what}: recipient balance {}", env.balance(op, &dest)));
-                    }
-                    env.row("ata", w.set, op, pattern, case, &s, sig.len());
+            for case in 0..CASES {
+                let owner = Address::new_from_array(sha(&[b"new recipient", &[w.set as u8, op as u8, case as u8]]));
+                let dest = ata_of(&owner, &env.mint);
+                let req = Req { w, op, dest, amount: 1_000 + case as u64 };
+                let what = format!("{} {} with account creation, case {case}", w.name, OPS[op]);
+                let sig = w.signer.sign(b"", &req.message(&env), None).expect("sign");
+                let ixs = [ata_create(&payer, &owner, &env.mint), req.ix(&env, &sig)];
+                let r = roles(&env, &ws, &[(owner, "recipient owner"), (dest, "recipient token account")]);
+                let s = env.expect(&what, &ixs, &r, &Value::Null);
+                if !s.res.is_empty() && env.balance(op, &dest) != req.amount {
+                    env.fail(format!("{what}: recipient balance {}", env.balance(op, &dest)));
                 }
+                env.row("ata", w.set, op, case, &s, sig.len());
             }
         }
     }
 
     let (wf, other) = (&ws[0], &ws[1]);
     for op in 0..3 {
-        for pattern in 0..3 {
-            let req = Req { w: wf, op, pattern, dest: dests[op], amount: 7_000 };
-            let msg = req.message(&env);
-            let sig = wf.signer.sign(b"", &msg, None).expect("sign");
-            let index = if pattern == 2 { 1 } else { 0 };
-            let refused = json!({"InstructionError": [index, {"Custom": 1}]});
-            let other_dest = if op == 0 { Address::new_from_array(sha(&[b"other destination"])) } else { other.ata };
-            let cases = [
-                ("other_amount", Req { amount: 7_001, ..req }, &refused),
-                ("other_destination", Req { dest: other_dest, ..req }, &refused),
-                ("other_wallet", Req { w: other, ..req }, &refused),
-                ("signed", Req { ..req }, &Value::Null),
-                ("replayed", Req { ..req }, &refused),
-            ];
-            for (case, r, expected) in cases {
-                let what = format!("{} {} {case}", OPS[op], PATTERNS[pattern]);
-                let ixs = r.ixs(&env, wf, &msg, &sig);
-                let rl = roles(&env, &ws, &[(other_dest, "other destination")]);
-                let s = env.expect(&what, &ixs, &rl, expected);
-                let res: Vec<Value> = s.res.iter().map(|x| json!({"lane": x.label, "cu": x.cu, "err": x.err, "extra": x.extra})).collect();
-                env.record(json!({"negative": case, "op": OPS[op], "pattern": PATTERNS[pattern], "tx_bytes": s.bytes,
-                    "expected": expected, "results": res}));
-            }
-        }
+        let req = Req { w: wf, op, dest: dests[op], amount: 7_000 };
+        let sig = wf.signer.sign(b"", &req.message(&env), None).expect("sign");
+        let other_dest = if op == 0 { Address::new_from_array(sha(&[b"other destination"])) } else { other.ata };
+        let r = roles(&env, &ws, &[(other_dest, "other destination")]);
+        env.negatives(req, &sig, Some(other), other_dest, &r);
     }
     for w in &ws {
         env.record(json!({"wallet": w.name, "set": SETS[w.set].0, "state": w.state.to_string(), "nonce": env.nonce(w)}));
@@ -721,25 +655,41 @@ fn run(mut env: Env, elfs: Vec<Value>) {
 }
 
 impl Env {
-    /// Builds a transaction without running it (the verify program has no compact set).
-    fn send_built(&self, ixs: &[Instruction], roles: &[(Address, &str)]) -> Sent {
-        self.build(ixs, roles, Hash::new_from_array([7; 32])).2
+    /// Requests around one signed transfer `req`: another amount, destination or wallet (`other`), a changed
+    /// signature, all refused; the signed request, accepted; then its replay, refused.
+    fn negatives<'a>(&mut self, req: Req<'a>, sig: &[u8], other: Option<&'a Wallet>, other_dest: Address, roles: &[(Address, &str)]) {
+        let refused = json!({"InstructionError": [0, {"Custom": INVALID_SIGNATURE}]});
+        let mut changed = sig.to_vec();
+        *changed.last_mut().expect("signature") ^= 1;
+        let mut cases = vec![
+            ("other_amount", Req { amount: req.amount + 1, ..req }, sig, &refused),
+            ("other_destination", Req { dest: other_dest, ..req }, sig, &refused),
+            ("changed_signature", req, &changed[..], &refused),
+            ("signed", req, sig, &Value::Null),
+            ("replayed", req, sig, &refused),
+        ];
+        if let Some(w) = other {
+            cases.insert(2, ("other_wallet", Req { w, ..req }, sig, &refused));
+        }
+        for (case, r, s, expected) in cases {
+            let ix = r.ix(self, s);
+            let sent = self.expect(&format!("{} {case}", OPS[req.op]), &[ix], roles, expected);
+            let res: Vec<Value> = sent.res.iter().map(|x| json!({"lane": x.label, "cu": x.cu, "err": x.err, "extra": x.extra})).collect();
+            self.record(json!({"negative": case, "op": OPS[req.op], "tx_bytes": sent.bytes, "expected": expected,
+                "cu_limit": self.cu_limit, "loaded_limit": self.data_limit, "results": res}));
+        }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn row(&mut self, group: &'static str, set: usize, op: usize, pattern: usize, case: usize, s: &Sent, sig_len: usize) {
+    fn row(&mut self, group: &'static str, set: usize, op: usize, case: usize, s: &Sent, sig_len: usize) {
         let cu: Vec<(String, u64)> = s.res.iter().map(|r| (r.label.clone(), r.cu)).collect();
-        let verify: Vec<(String, u64)> = s
-            .res
-            .iter()
-            .filter_map(|r| Some((r.label.clone(), verify_cu(&r.logs, r.label.starts_with("measure"), pattern)?)))
-            .collect();
+        let verify: Vec<(String, u64)> =
+            s.res.iter().filter(|r| r.label.starts_with("measure")).filter_map(|r| Some((r.label.clone(), verify_cu(&r.logs)?))).collect();
         let results: Vec<Value> = s.res.iter().map(|r| json!({"lane": r.label, "cu": r.cu, "err": r.err, "extra": r.extra})).collect();
-        self.record(json!({"group": group, "set": SETS[set].0, "op": OPS[op], "pattern": PATTERNS[pattern], "case": case,
+        self.record(json!({"group": group, "set": SETS[set].0, "op": OPS[op], "case": case,
             "tx_bytes": s.bytes, "tx_bytes_priority_fee": s.bytes_fee, "fits": s.bytes <= MAX_WIRE, "sig_bytes": sig_len,
             "cu_limit": self.cu_limit, "loaded_limit": self.data_limit,
             "executed": !s.res.is_empty(), "layout": s.layout, "results": results, "verify_cu": verify}));
-        self.rows.push(Row { group, set, op, pattern, bytes: s.bytes, bytes_fee: s.bytes_fee, cu, verify });
+        self.rows.push(Row { group, set, op, bytes: s.bytes, bytes_fee: s.bytes_fee, cu, verify });
     }
 
     fn report(&mut self) {
@@ -752,45 +702,38 @@ impl Env {
         let mut summaries = Vec::new();
         for group in ["transfer", "ata", "ata_2tx"] {
             lines.push(format!(
-                "\n{group}: {:<16} {:<8} {:<9} {:>5} {:>5} {:>8} {:>4}  {:>7} {:>7} {:>7} {:>7} {:>6}  {}",
-                "op", "set", "pattern", "tx_B", "left", "left_fee", "fits", "cu_min", "cu_med", "cu_max", "verify", "rest",
+                "\n{group}: {:<16} {:<8} {:>5} {:>5} {:>8} {:>4}  {:>7} {:>7} {:>7} {:>7} {:>6}  {}",
+                "op", "set", "tx_B", "left", "left_fee", "fits", "cu_min", "cu_med", "cu_max", "verify", "rest",
                 labels.iter().skip(1).map(|l| format!("{l:>9}")).collect::<Vec<_>>().join(" ")
             ));
             for op in 0..3 {
                 for set in 0..SETS.len() {
-                    for pattern in 0..3 {
-                        let rows: Vec<&Row> = self
-                            .rows
-                            .iter()
-                            .filter(|r| r.group == group && r.op == op && r.set == set && r.pattern == pattern)
-                            .collect();
-                        let Some(first) = rows.first() else { continue };
-                        let pick = |label: &str, verify: bool| -> Vec<u64> {
-                            rows.iter()
-                                .filter_map(|r| (if verify { &r.verify } else { &r.cu }).iter().find(|x| x.0 == label).map(|x| x.1))
-                                .collect()
-                        };
-                        let cu = pick(&reference, false);
-                        let verify_label = if pattern == 0 { "measure" } else { reference.as_str() };
-                        let verify = pick(verify_label, true);
-                        let fits = first.bytes <= MAX_WIRE;
-                        let left = MAX_WIRE as i64 - first.bytes as i64;
-                        let left_fee = MAX_WIRE as i64 - first.bytes_fee as i64;
-                        let (min, med, max) = if cu.is_empty() { (0, 0, 0) } else { (*cu.iter().min().unwrap(), median(&cu), *cu.iter().max().unwrap()) };
-                        let vmed = if verify.is_empty() { 0 } else { median(&verify) };
-                        let others: Vec<u64> = labels.iter().skip(1).map(|l| { let v = pick(l, false); if v.is_empty() { 0 } else { median(&v) } }).collect();
-                        summaries.push(json!({"summary": group, "op": OPS[op], "set": SETS[set].0, "pattern": PATTERNS[pattern],
-                            "tx_bytes": first.bytes, "left": left, "left_priority_fee": left_fee, "fits": fits, "cases": cu.len(),
-                            "cu_min": min, "cu_median": med, "cu_max": max, "verify_median": vmed,
-                            "rest_median": if vmed > 0 { med - vmed } else { 0 },
-                            "medians": labels.iter().skip(1).zip(&others).map(|(l, c)| json!({"lane": l, "cu_median": c})).collect::<Vec<_>>()}));
-                        lines.push(format!(
-                            "{:>8} {:<16} {:<8} {:<9} {:>5} {:>5} {:>8} {:>4}  {:>7} {:>7} {:>7} {:>7} {:>6}  {}",
-                            "", OPS[op], SETS[set].0, PATTERNS[pattern], first.bytes, left, left_fee, if fits { "yes" } else { "no" },
-                            min, med, max, vmed, if vmed > 0 { med - vmed } else { 0 },
-                            others.iter().map(|c| format!("{c:>9}")).collect::<Vec<_>>().join(" ")
-                        ));
-                    }
+                    let rows: Vec<&Row> = self.rows.iter().filter(|r| r.group == group && r.op == op && r.set == set).collect();
+                    let Some(first) = rows.first() else { continue };
+                    let pick = |label: &str, verify: bool| -> Vec<u64> {
+                        rows.iter()
+                            .filter_map(|r| (if verify { &r.verify } else { &r.cu }).iter().find(|x| x.0 == label).map(|x| x.1))
+                            .collect()
+                    };
+                    let cu = pick(&reference, false);
+                    let verify = pick("measure", true);
+                    let fits = first.bytes <= MAX_WIRE;
+                    let left = MAX_WIRE as i64 - first.bytes as i64;
+                    let left_fee = MAX_WIRE as i64 - first.bytes_fee as i64;
+                    let (min, med, max) = if cu.is_empty() { (0, 0, 0) } else { (*cu.iter().min().unwrap(), median(&cu), *cu.iter().max().unwrap()) };
+                    let vmed = if verify.is_empty() { 0 } else { median(&verify) };
+                    let others: Vec<u64> = labels.iter().skip(1).map(|l| { let v = pick(l, false); if v.is_empty() { 0 } else { median(&v) } }).collect();
+                    summaries.push(json!({"summary": group, "op": OPS[op], "set": SETS[set].0,
+                        "tx_bytes": first.bytes, "left": left, "left_priority_fee": left_fee, "fits": fits, "cases": cu.len(),
+                        "cu_min": min, "cu_median": med, "cu_max": max, "verify_median": vmed,
+                        "rest_median": if vmed > 0 { med - vmed } else { 0 },
+                        "medians": labels.iter().skip(1).zip(&others).map(|(l, c)| json!({"lane": l, "cu_median": c})).collect::<Vec<_>>()}));
+                    lines.push(format!(
+                        "{:>8} {:<16} {:<8} {:>5} {:>5} {:>8} {:>4}  {:>7} {:>7} {:>7} {:>7} {:>6}  {}",
+                        "", OPS[op], SETS[set].0, first.bytes, left, left_fee, if fits { "yes" } else { "no" },
+                        min, med, max, vmed, if vmed > 0 { med - vmed } else { 0 },
+                        others.iter().map(|c| format!("{c:>9}")).collect::<Vec<_>>().join(" ")
+                    ));
                 }
             }
         }
@@ -802,15 +745,14 @@ impl Env {
 }
 
 /// An environment on a validator, with a LiteSVM mirror holding the validator's Token and ATA programs.
-fn connect(out: &str, url: &str, payer: &str, program: &str, w: &str, v: &str) -> (Env, Vec<Value>) {
+fn connect(out: &str, url: &str, payer: &str, program: &str, w: &str) -> (Env, Vec<Value>) {
     let payer = read_keypair_file(payer).expect("payer keypair");
     let program: Address = program.parse().expect("wallet program id");
-    let lanes = vec![lane("litesvm", w, v, program, &payer.pubkey())];
+    let lanes = vec![lane("litesvm", w, program, &payer.pubkey())];
     let mut env = Env::new(payer, program, lanes, Some(url.to_string()), out);
     let version = env.rpc("getVersion", json!([]))["result"].clone();
     let mirrored = [env.mirror(TOKEN), env.mirror(ATA)];
-    let elfs = vec![json!({"lane": "litesvm", "wallet": elf_info(w), "verifier": elf_info(v), "validator": version,
-        "rpc": url, "mirrored": mirrored})];
+    let elfs = vec![json!({"lane": "litesvm", "wallet": elf_info(w), "validator": version, "rpc": url, "mirrored": mirrored})];
     (env, elfs)
 }
 
@@ -851,13 +793,14 @@ fn token_ix(tag: u8, from: &Address, mint: Option<&Address>, to: &Address, owner
 }
 
 /// The devnet measurement: 30 transfers, 10 transfers to a token account created just before, 2 attempts to create
-/// the account in the same transaction, 12 negative or replay checks and 6 Ed25519 baselines, one at a time.
+/// the account in the same transaction, 15 refused, accepted or replayed requests and 6 Ed25519 baselines, one at a
+/// time.
 fn devnet(mut env: Env, elfs: Vec<Value>, genesis: String) -> ! {
     let payer = env.payer.pubkey();
     (env.tight, env.pause) = (true, Duration::from_millis(1500));
     env.record(json!({"mode": "devnet", "program": env.program.to_string(), "payer": payer.to_string(), "genesis": genesis,
         "elfs": elfs}));
-    let w = keygen(&env, "W_B", 0, 1);
+    let w = keygen(&env, "W_B34", 0, 1);
     let ws = std::slice::from_ref(&w);
     env.setup("create mint", &create_mint(&env));
     let payer_ata = ata_of(&payer, &env.mint);
@@ -875,12 +818,11 @@ fn devnet(mut env: Env, elfs: Vec<Value>, genesis: String) -> ! {
         let before = env.balance(op, &dests[op]);
         let mut moved = 0;
         for case in 0..10 {
-            let req = Req { w: &w, op, pattern: 0, dest: dests[op], amount: 1_000 + case as u64 };
-            let msg = req.message(&env);
-            let sig = w.signer.sign(b"", &msg, None).expect("sign");
-            let s = env.expect(&format!("{} case {case}", OPS[op]), &req.ixs(&env, &w, &msg, &sig), &roles(&env, ws, &extra), &Value::Null);
+            let req = Req { w: &w, op, dest: dests[op], amount: 1_000 + case as u64 };
+            let sig = w.signer.sign(b"", &req.message(&env), None).expect("sign");
+            let s = env.expect(&format!("{} case {case}", OPS[op]), &[req.ix(&env, &sig)], &roles(&env, ws, &extra), &Value::Null);
             moved += req.amount;
-            env.row("transfer", 0, op, 0, case, &s, sig.len());
+            env.row("transfer", 0, op, case, &s, sig.len());
         }
         let after = env.balance(op, &dests[op]);
         if after.checked_sub(before) != Some(moved) {
@@ -893,24 +835,21 @@ fn devnet(mut env: Env, elfs: Vec<Value>, genesis: String) -> ! {
         let owner = Address::new_from_array(sha(&[b"devnet new recipient", env.program.as_ref(), &[case as u8]]));
         let dest = ata_of(&owner, &env.mint);
         env.setup(&format!("create recipient account {case}"), &[ata_create(&payer, &owner, &env.mint)]);
-        let req = Req { w: &w, op, pattern: 0, dest, amount: 2_000 + case as u64 };
-        let msg = req.message(&env);
-        let sig = w.signer.sign(b"", &msg, None).expect("sign");
+        let req = Req { w: &w, op, dest, amount: 2_000 + case as u64 };
+        let sig = w.signer.sign(b"", &req.message(&env), None).expect("sign");
         let r = roles(&env, ws, &[(owner, "recipient owner"), (dest, "recipient token account")]);
-        let s = env.expect(&format!("{} to a new account, case {case}", OPS[op]), &req.ixs(&env, &w, &msg, &sig), &r, &Value::Null);
+        let s = env.expect(&format!("{} to a new account, case {case}", OPS[op]), &[req.ix(&env, &sig)], &r, &Value::Null);
         if env.balance(op, &dest) != req.amount {
             env.fail(format!("{} to a new account, case {case}: recipient balance {}", OPS[op], env.balance(op, &dest)));
         }
-        env.row("ata_2tx", 0, op, 0, case, &s, sig.len());
+        env.row("ata_2tx", 0, op, case, &s, sig.len());
     }
 
     for op in 1..3 {
         let owner = Address::new_from_array(sha(&[b"devnet oversized", env.program.as_ref(), &[op as u8]]));
-        let req = Req { w: &w, op, pattern: 0, dest: ata_of(&owner, &env.mint), amount: 3_000 };
-        let msg = req.message(&env);
-        let sig = w.signer.sign(b"", &msg, None).expect("sign");
-        let mut ixs = vec![ata_create(&payer, &owner, &env.mint)];
-        ixs.extend(req.ixs(&env, &w, &msg, &sig));
+        let req = Req { w: &w, op, dest: ata_of(&owner, &env.mint), amount: 3_000 };
+        let sig = w.signer.sign(b"", &req.message(&env), None).expect("sign");
+        let ixs = [ata_create(&payer, &owner, &env.mint), req.ix(&env, &sig)];
         let blockhash = env.fresh_blockhash();
         env.tighten(&ixs, blockhash);
         let (_, _, wire) = env.compile(&ixs, blockhash, None);
@@ -921,24 +860,11 @@ fn devnet(mut env: Env, elfs: Vec<Value>, genesis: String) -> ! {
     }
 
     for op in 0..3 {
-        let req = Req { w: &w, op, pattern: 0, dest: dests[op], amount: 7_000 };
-        let msg = req.message(&env);
-        let sig = w.signer.sign(b"", &msg, None).expect("sign");
-        let refused = json!({"InstructionError": [0, {"Custom": 1}]});
+        let req = Req { w: &w, op, dest: dests[op], amount: 7_000 };
+        let sig = w.signer.sign(b"", &req.message(&env), None).expect("sign");
         let other = Address::new_from_array(sha(&[b"devnet other destination", env.program.as_ref(), &[op as u8]]));
-        let cases = [
-            ("other_amount", Req { amount: 7_001, ..req }, &refused),
-            ("other_destination", Req { dest: other, ..req }, &refused),
-            ("signed", Req { ..req }, &Value::Null),
-            ("replayed", Req { ..req }, &refused),
-        ];
-        for (case, r, expected) in cases {
-            let ixs = r.ixs(&env, &w, &msg, &sig);
-            let s = env.expect(&format!("{} {case}", OPS[op]), &ixs, &roles(&env, ws, &[(other, "other destination")]), expected);
-            let res: Vec<Value> = s.res.iter().map(|x| json!({"lane": x.label, "cu": x.cu, "err": x.err, "extra": x.extra})).collect();
-            env.record(json!({"negative": case, "op": OPS[op], "pattern": PATTERNS[0], "tx_bytes": s.bytes, "expected": expected,
-                "cu_limit": env.cu_limit, "loaded_limit": env.data_limit, "results": res}));
-        }
+        let r = roles(&env, ws, &[(other, "other destination")]);
+        env.negatives(req, &sig, None, other, &r);
     }
 
     for k in 0..2u64 {
@@ -1065,7 +991,7 @@ fn load(env: (Env, Vec<Value>), k: usize, m: usize, op: usize, gap: Duration) ->
     eprintln!("signed {} transfers in {sign_s:.1} s", signed.len());
 
     let ixs_of = |env: &Env, (i, r, sig): &(usize, usize, Vec<u8>)| {
-        Req { w: &ws[*i], op, pattern: 0, dest: dests[*i], amount: 1_000 + *r as u64 }.ixs(env, &ws[*i], &[0; 32], sig)
+        [Req { w: &ws[*i], op, dest: dests[*i], amount: 1_000 + *r as u64 }.ix(env, sig)]
     };
     let config = |cu: u32, data: u32, r: usize| {
         v1::TransactionConfig::empty().with_compute_unit_limit(cu).with_loaded_accounts_data_size_limit(data).with_priority_fee(10 * (m - r) as u64)

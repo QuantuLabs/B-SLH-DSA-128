@@ -2199,7 +2199,7 @@ dependencies = [
 name = "slh-dsa-fv-sign"
 version = "0.1.0"
 dependencies = [
- "hmac 0.12.1",
+ "getrandom 0.2.17",
  "rayon",
  "sha2 0.10.9",
  "slh-dsa-fv",
