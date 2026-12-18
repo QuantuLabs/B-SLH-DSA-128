@@ -146,7 +146,7 @@ impl Signer {
             Some(x) => *r = x,
             None => getrandom::getrandom(&mut r[..]).map_err(|_| SignError::RandomUnavailable)?,
         }
-        let mut sig = rayon::scope(|_| self.signature(ctx, msg, &r))?;
+        let mut sig = self.signature(ctx, msg, &r)?;
         if !verify(&self.p, &self.public_key(), ctx, msg, &sig) {
             return Err(SignError::SelfCheckFailed);
         }
@@ -224,7 +224,7 @@ impl Signer {
                 pj = lv[to].as_flattened().to_vec();
             } else {
                 let first = (leaf >> sh.s(self.cut)) << sh.s(self.cut);
-                let sub = self.tree_part(j, 0, first, 1 << sh.s(self.cut), self.cut, false);
+                let sub = if self.cut > 0 { self.tree_part(j, 0, first, 1 << sh.s(self.cut), self.cut, false) } else { Vec::new() };
                 let get = |t: usize, m: u64| {
                     if t >= self.cut {
                         self.top[t - self.cut][m as usize]
