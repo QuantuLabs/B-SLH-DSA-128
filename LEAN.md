@@ -67,6 +67,10 @@ Theorems in `Fv/Security/` (pure Lean 4 core, no Mathlib).
 | `Fv.Security.wots_layer_extract` | single-layer WOTS+C extraction: `TargetCollision` (types 0, 1, 5), `WotsPreimage` (signed or unused key), or exact equality of `(P, ctr, chains)` with the honest signer | deterministic, any `HashModel` | valid `Params`, `(j, g)` in domain, 4-byte `ctr`, `16·l`-byte `chains`, valid `wctr` if signed |
 | `Fv.Security.rawDigits_eq_implies_take16_eq` | two 32-byte WOTS+C digests with equal digits agree on their first 16 bytes (`Trunc16`) | deterministic, pure bits | valid `Params` (`128 ≤ l·lgw ≤ 256`), 32-byte digests |
 | `Fv.Security.verifyT_log_inDomain` | every hash input logged by `verifyT` is `tweakInput (pk.take 16) a payload` with `a.InDomain p` | deterministic, any `HashModel` | none |
+| `Fv.Security.fors_fixed_transcript_count_32` `Fv.Security.fors_fixed_transcript_prob` | exact fraction of all `2^256` 32-byte digests satisfying Event (d) for a fixed transcript: `Σ_ℓ 2^(−h) · (∏_i |S_{ℓ,i}| / 2^a) · 2^(−z)` | exact finite combinatorics | valid `Params` (`k·a + h + z ≤ 256`) |
+| `Fv.Security.fors_avg_binomial_nat` `Fv.Security.fors_avg_binomial` | exact average of Event (d) over all `(2^(k·a + h))^q` uniform independent `q`-signature transcripts equals `epsBin q h a k z` | exact finite combinatorics | none |
+| `Fv.Security.fors_binomial_le_touchard` `Fv.Security.epsBin_mono` | unconditional upper bound `epsBin q h a k z ≤ epsTouchard q h a k z = 2^(−z−k·a) · Σ_{j=0}^k S(k,j)·(q/2^h)^j`; `epsBin` is monotone in `q` | exact finite combinatorics | none |
+| `Fv.Security.epsBin_gt_poisson_example` | counterexample (`q = 2, h = 1, a = 1, k = 1, z = 0`): `epsBin = 7/16 > 19/48 > 1 − e^(−1/2) = epsPois`, proving the Poisson form is not a universal upper bound on `epsBin` | exact rational arithmetic | none |
 
 ## Assumed
 
