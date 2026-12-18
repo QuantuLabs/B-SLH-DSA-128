@@ -1,0 +1,62 @@
+/-! # Declaration audit
+
+`audit_owned` checks every declaration of the given modules: it is neither an assumption nor an
+uninterpreted constant, it is kernel-checked and has no implementation override or foreign implementation
+(except the constructor-index pairs that Lean generates for inductive types), and it depends on `propext`,
+`Classical.choice` and `Quot.sound` only.
+`audit_listed` checks that each given name is a theorem of one of the given modules. -/
+
+open Lean Elab Command in
+elab "audit_owned " mods:str : command => do
+  let env ← getEnv
+  let ctorIndexPair := fun (src impl : Name) =>
+    match env.find? src.getPrefix with
+    | some (.inductInfo ind) =>
+      ind.numCtors > 1 && src == ind.name.str "ctorIdx" && impl == src.str "_impl" &&
+        ((env.find? impl).bind (·.value?)).any fun value =>
+          let body := value.getLambdaBody
+          body.isAppOfArity ``getObjTagNat 2 && body.appArg! == .bvar 0
+    | _ => false
+  let wanted := (mods.getString.splitOn " " |>.map String.toName) ++ [env.mainModule]
+  let mut counts : Array Nat := Array.replicate wanted.length 0
+  for (decl, ci) in env.constants.toList do
+    let owner := ((env.getModuleIdxFor? decl).map fun idx => env.header.moduleNames[idx.toNat]!).getD env.mainModule
+    if wanted.contains owner then
+      let idx := wanted.toArray.idxOf owner
+      counts := counts.modify idx (· + 1)
+      match ci with
+      | .axiomInfo _ => throwError "assumption declaration: {decl}"
+      | .opaqueInfo _ => throwError "blocked declaration kind: {decl}"
+      | _ => pure ()
+      if ci.isUnsafe then
+        let src := decl.getPrefix
+        unless ctorIndexPair src decl && Lean.Compiler.getImplementedBy? env src == some decl do
+          throwError "blocked declaration safety: {decl}"
+      if let some impl := Lean.Compiler.getImplementedBy? env decl then
+        unless ctorIndexPair decl impl do
+          throwError "implementation override: {decl}"
+      if Lean.isExtern env decl then
+        throwError "foreign implementation: {decl}"
+      let axs ← Lean.collectAxioms decl
+      for ax in axs do
+        unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+          throwError "{decl} depends on {ax}"
+  for i in [:wanted.length] do
+    if counts[i]! == 0 then throwError "no declarations in {wanted[i]!}"
+    logInfo m!"AUDITED {wanted[i]!}: {counts[i]!} declarations"
+
+open Lean Elab Command in
+elab "audit_listed " mods:str names:str : command => do
+  let env ← getEnv
+  let owned := mods.getString.splitOn " " |>.map String.toName
+  for s in names.getString.splitOn " " do
+    let n := s.toName
+    let some ci := env.find? n | throwError "not found: {n}"
+    unless ci matches .thmInfo _ do throwError "not a theorem: {n}"
+    let some idx := env.getModuleIdxFor? n | throwError "not in an owned module: {n}"
+    unless owned.contains env.header.moduleNames[idx.toNat]! do throwError "not in an owned module: {n}"
+    let axs ← Lean.collectAxioms n
+    for ax in axs do
+      unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+        throwError "{n} depends on {ax}"
+    logInfo m!"LISTED {n}: {axs}"
