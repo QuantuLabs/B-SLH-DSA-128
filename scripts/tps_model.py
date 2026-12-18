@@ -52,7 +52,9 @@ def anza_model():
         a = ANZA.get(name)
         print(f"| {name} | {b:,} | {tps:,.0f} | {a:,} | {tps / a:.3f} |" if a else f"| {name} | {b:,} | {tps:,.0f} | | |")
     b, ml = SIGNERS["B34_37C"] + V1_TRANSFER_MESSAGE, SIGNERS["ML-DSA-44"] + V1_TRANSFER_MESSAGE
-    print(f"\nScaled from Anza's ML-DSA-44 ceiling by bytes: {ANZA['ML-DSA-44']:,} x {ml:,} / {b:,} = "
+    print(f"\nFalcon-512: the run of 2026-12-01 also signed shreds with Falcon-512; the row assumes each data shred carried"
+          f" a 666-B signature instead of 64 B, leaving {SHRED_PAYLOAD - 602} B of entries per shred.")
+    print(f"Scaled from Anza's ML-DSA-44 ceiling by bytes: {ANZA['ML-DSA-44']:,} x {ml:,} / {b:,} = "
           f"{ANZA['ML-DSA-44'] * ml / b:,.0f} TPS.\n")
 
 
@@ -138,27 +140,73 @@ def ceilings(found):
               f" transfers per block, {ACCOUNT_CU // one / SLOT_S:,.0f} per second.\n")
 
 
+def datapoints(path):
+    """Fields of the validator's `cost_tracker_stats`, `broadcast-process-shreds-stats` and scheduler datapoints, by slot."""
+    by_slot = {}
+    if not os.path.exists(path):
+        return by_slot
+    for line in open(path):
+        name, _, rest = line.partition("datapoint: ")[2].partition(" ")
+        name = name.split(",")[0]
+        if name not in ("cost_tracker_stats", "broadcast-process-shreds-stats", "banking_stage_scheduler_slot_counts"):
+            continue
+        f = {}
+        for kv in rest.split():
+            k, _, v = kv.partition("=")
+            if v.endswith("i") and v[:-1].lstrip("-").isdigit():
+                f[k] = int(v[:-1])
+        slot = f.get("bank_slot", f.get("slot"))
+        by_slot.setdefault(slot, {}).update({f"{name}.{k}": v for k, v in f.items()})
+    return by_slot
+
+
 def load(run):
     files = sorted(glob.glob(os.path.join(run, "load-*.jsonl")))
     if not files:
         return
     print("## Sustained rate on one local validator (measured locally; one node on a laptop, not a network)\n")
-    print("| run | block limit | tx sent | sent per s | landed ok | failed | not seen | slot ms | blocks |"
-          " ours per block (mean, max) | max cost units per block | max bytes per block | TPS ok | load |")
-    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
+    print("Full blocks: blocks whose cost reached 90% of the block limit. TPS at 200 ms = transfers per full block / 0.2 s.\n")
+    print("| run | block limit | slot ms | tx sent | sent per s | landed ok | failed | full blocks |"
+          " transfers per full block | cost units per full block | data shreds per full block | shreds per transfer |"
+          " entry bytes per shred | retried (did not fit) | TPS at the local slot | TPS at 200 ms | load |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
     for p in files:
         rs = rows(p)
         s = next((r for r in rs if r.get("summary") == "load"), None)
         if not s:
             continue
-        limit = 2 * BLOCK_CU if "raised" in p else BLOCK_CU
-        busy = [r for r in rs if "block" in r and r.get("ours")]
-        mean = statistics.mean([r["ours_ok"] for r in busy]) if busy else 0
-        print(f"| {os.path.basename(p)[5:-6]} | {limit:,} | {s['transactions']:,} | {s.get('send_rate', 0):,.0f} |"
-              f" {s['landed_ok']:,} | {s['landed_failed']:,} | {s['not_seen']:,} | {s['slot_ms']:.0f} |"
-              f" {s['blocks_with_ours']} | {mean:,.0f}, {s['max_ours_per_block']:,} |"
-              f" {s['max_cost_units_per_block']:,} ({100 * s['max_cost_units_per_block'] / limit:.0f}%) |"
-              f" {s['max_bytes_per_block']:,} | {s['tps_ok']:,.0f} | {s['load_avg'][0]:.1f}-{s['load_avg'][1]:.1f} |")
+        tag = os.path.basename(p)[5:-6]
+        limit = 2 * BLOCK_CU if "raised" in tag else BLOCK_CU
+        dp = datapoints(os.path.join(run, f"validator-{tag}.datapoints"))
+        full = [r for r in rs if "block" in r and r.get("cost_units", 0) >= 0.9 * limit]
+        n = len(full)
+        mean = lambda key: statistics.mean([r[key] for r in full]) if full else 0
+        shreds = [dp.get(r["block"], {}).get("broadcast-process-shreds-stats.num_data_shreds", 0) for r in full]
+        data = [dp.get(r["block"], {}).get("broadcast-process-shreds-stats.data_bytes", 0) for r in full]
+        retried = sum(dp.get(r["block"], {}).get("banking_stage_scheduler_slot_counts.num_retryable", 0) for r in full)
+        per_block = mean("ours_ok")
+        txs = mean("txs")
+        sh = statistics.mean(shreds) if shreds else 0
+        print(f"| {tag} | {limit:,} | {s['slot_ms']:.0f} | {s['transactions']:,} | {s.get('send_rate', 0):,.0f} |"
+              f" {s['landed_ok']:,} | {s['landed_failed']:,} | {n} | {per_block:,.0f} ({txs:,.0f} with failed) |"
+              f" {mean('cost_units'):,.0f} | {sh:,.0f} | {sh / txs if txs else 0:.2f} |"
+              f" {sum(data) / sum(shreds) if sum(shreds) else 0:,.0f} | {retried:,} |"
+              f" {per_block / s['slot_ms'] * 1000:,.0f} | {per_block / SLOT_S:,.0f} |"
+              f" {s['load_avg'][0]:.1f}-{s['load_avg'][1]:.1f} |")
+    print()
+    for p in files:
+        rs = rows(p)
+        tag = os.path.basename(p)[5:-6]
+        print(f"{tag} blocks holding transfers of the run (slot: transactions, of which ours ok, cost units, bytes):")
+        print("  " + "; ".join(f"{r['block']}: {r['txs']}, {r['ours_ok']}, {r['cost_units']:,}, {r['bytes']:,}"
+                               for r in rs if "block" in r and r.get("ours")))
+        f = next((r for r in rs if "fails" in r), None)
+        if f and f["fails"]:
+            ws = {}
+            for x in f["fails"]:
+                ws.setdefault(x["wallet"], []).append(x["nonce"])
+            print(f"  failed: {len(ws)} wallets, first failed nonce per wallet: "
+                  + ", ".join(f"{w}:{min(v)}" for w, v in sorted(ws.items())))
     print()
 
 

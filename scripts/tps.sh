@@ -7,6 +7,7 @@
 #   TPS_PARTS     parts to run, among speed,slots,load,devnet,model (default all)
 #   TPS_WALLETS   wallets of each local run (default 48), TPS_PER_WALLET transfers each (default 200), sent one nonce
 #                 level at a time, TPS_GAP_US microseconds apart (default 3000)
+#   TPS_TICKS     ticks per slot of the raised run (default 45)
 #   TPS_DEVNET    1 to send the devnet part, "local" to rehearse it on the local validator (default: skip)
 #   TPS_KEYS      throwaway keys: devnet-payer.json, devnet-program.json (default ~/.cache/slh-dsa-fv-tps/keys)
 set -euo pipefail
@@ -111,6 +112,7 @@ start() {
     "${cli[@]}" > /dev/null
   log "local validator pid $pid, $("$bin/solana-test-validator" --version) $*"
   local s0 s1
+  until [ "$("$bin/solana" slot "${cli[@]}")" -ge 40 ]; do sleep 0.5; done
   s0=$("$bin/solana" slot "${cli[@]}")
   sleep 10
   s1=$("$bin/solana" slot "${cli[@]}")
@@ -121,15 +123,16 @@ start() {
 
 slot_time=(iBRL5RuWhw4yqaAZu96RUULHckHTZAoe2b77qaV38JZ iBRLL3k18HST852F1Mf3Lv83waTNQmmqvKDxvYGwQFL
   iBRLMc81UjRa8fn8A6eE8bJTnRbgQoPTynM51akENCV iBRLjhJnkmDZgNoZRDMW11d8ZV7HvsL3vAyRjZB5npW)
-# The test validator's slot lasts its ticks per slot, about 4.45 ms each here; the slot-time features only set the
-# block limits: 50M compute units per block with the 200 ms features (as on mainnet), 100M without them.
-ticks=(--ticks-per-slot "${TPS_TICKS:-45}")
-raised=(--deactivate-feature "${slot_time[@]}" "${ticks[@]}")
+# Slot-time features take effect at the first slot of the epoch after their activation, slot 0 here: a 32-slot epoch
+# applies the 200 ms parameters of mainnet from slot 32 (50M compute units per block). The raised run turns them off,
+# for the legacy 100M per block, with slots of TPS_TICKS ticks (default 45, about 200 ms).
+mainnet=(--slots-per-epoch 32)
+raised=(--deactivate-feature "${slot_time[@]}" --ticks-per-slot "${TPS_TICKS:-45}")
 
 if has slots; then
   start
   stop slots-default
-  start "${ticks[@]}"
+  start "${mainnet[@]}"
   stop slots-mainnet
   start "${raised[@]}"
   stop slots-raised
@@ -147,8 +150,8 @@ load() {
 }
 
 if has load; then
-  load sol-200ms 0 "${ticks[@]}"
-  load transfer-200ms 1 "${ticks[@]}"
+  load sol-mainnet 0 "${mainnet[@]}"
+  load transfer-mainnet 1 "${mainnet[@]}"
   load sol-raised 0 "${raised[@]}"
 fi
 
