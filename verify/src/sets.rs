@@ -32,6 +32,24 @@ const _: () = assert!(B32_D1.is_valid() && B32_D1.signature_len() == 3688 && B32
 const _: () = assert!(B32_A.is_valid() && B32_A.signature_len() == 3692 && B32_A.hash_calls() == 308);
 const _: () = assert!(B32_F.is_valid() && B32_F.signature_len() == 3692 && B32_F.hash_calls() == 413);
 
+pub const B34_37A: Params = set([12, 23], [0, 2], 8, 15, 0, 18, 4, 32, 128);
+pub const B34_37B: Params = set([12, 23], [0, 2], 8, 15, 0, 18, 4, 32, 136);
+pub const B34_37C: Params = set([13, 22], [0, 2], 8, 15, 0, 18, 4, 32, 136);
+pub const B34_35: Params = set([14, 22], [0, 3], 6, 18, 0, 22, 4, 32, 132);
+pub const B34_33: Params = set([13, 23], [0, 2], 6, 18, 0, 22, 5, 26, 208);
+pub const B32_37: Params = set([12, 21], [0, 4], 8, 15, 0, 18, 4, 32, 128);
+pub const B32_35: Params = set([12, 22], [0, 0], 7, 16, 0, 20, 4, 32, 128);
+pub const B32_33: Params = set([12, 22], [0, 4], 6, 18, 0, 22, 5, 26, 201);
+
+const _: () = assert!(B34_37A.is_valid() && B34_37A.signature_len() == 3692 && B34_37A.hash_calls() == 413);
+const _: () = assert!(B34_37B.is_valid() && B34_37B.signature_len() == 3692 && B34_37B.hash_calls() == 429);
+const _: () = assert!(B34_37C.is_valid() && B34_37C.signature_len() == 3692 && B34_37C.hash_calls() == 429);
+const _: () = assert!(B34_35.is_valid() && B34_35.signature_len() == 3500 && B34_35.hash_calls() == 409);
+const _: () = assert!(B34_33.is_valid() && B34_33.signature_len() == 3292 && B34_33.hash_calls() == 562);
+const _: () = assert!(B32_37.is_valid() && B32_37.signature_len() == 3692 && B32_37.hash_calls() == 409);
+const _: () = assert!(B32_35.is_valid() && B32_35.signature_len() == 3500 && B32_35.hash_calls() == 406);
+const _: () = assert!(B32_33.is_valid() && B32_33.signature_len() == 3292 && B32_33.hash_calls() == 544);
+
 pub const TOY_A: Params = set([3, 4], [1, 2], 3, 3, 1, 4, 2, 64, 96);
 pub const TOY_B: Params = set([4, 2], [0, 0], 4, 1, 0, 0, 3, 43, 150);
 pub const TOY_C: Params = set([6, 0], [3, 0], 5, 4, 1, 3, 4, 32, 240);
@@ -42,10 +60,18 @@ const _: () = assert!(TOY_A.is_valid() && TOY_B.is_valid() && TOY_C.is_valid() &
 pub const TOYS: [(&str, &Params); 4] = [("TOY_A", &TOY_A), ("TOY_B", &TOY_B), ("TOY_C", &TOY_C), ("TOY_D", &TOY_D)];
 
 /// Full sets, in the order of the program's set byte.
-pub const ALL: [(&str, &Params); 5] = [
+pub const ALL: [(&str, &Params); 13] = [
     ("B24_A", &B24_A),
     ("B28_A", &B28_A),
     ("B32_D1", &B32_D1),
     ("B32_A", &B32_A),
     ("B32_F", &B32_F),
+    ("B34_37A", &B34_37A),
+    ("B34_37B", &B34_37B),
+    ("B34_37C", &B34_37C),
+    ("B34_35", &B34_35),
+    ("B34_33", &B34_33),
+    ("B32_37", &B32_37),
+    ("B32_35", &B32_35),
+    ("B32_33", &B32_33),
 ];

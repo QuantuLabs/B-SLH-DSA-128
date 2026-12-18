@@ -45,6 +45,46 @@ fn verify_b32_f(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
     verify(&B32_F, pk, ctx, msg, sig)
 }
 
+#[inline(never)]
+fn verify_b34_37a(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B34_37A, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b34_37b(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B34_37B, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b34_37c(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B34_37C, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b34_35(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B34_35, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b34_33(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B34_33, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b32_37(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B32_37, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b32_35(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B32_35, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b32_33(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B32_33, pk, ctx, msg, sig)
+}
+
 pub fn process(mut context: InstructionContext) -> ProgramResult {
     let account = match context.remaining() {
         0 => None,
@@ -79,6 +119,14 @@ pub fn process(mut context: InstructionContext) -> ProgramResult {
         2 => verify_b32_d1(pk, ctx, msg, sig),
         3 => verify_b32_a(pk, ctx, msg, sig),
         4 => verify_b32_f(pk, ctx, msg, sig),
+        5 => verify_b34_37a(pk, ctx, msg, sig),
+        6 => verify_b34_37b(pk, ctx, msg, sig),
+        7 => verify_b34_37c(pk, ctx, msg, sig),
+        8 => verify_b34_35(pk, ctx, msg, sig),
+        9 => verify_b34_33(pk, ctx, msg, sig),
+        10 => verify_b32_37(pk, ctx, msg, sig),
+        11 => verify_b32_35(pk, ctx, msg, sig),
+        12 => verify_b32_33(pk, ctx, msg, sig),
         _ => return Err(ProgramError::InvalidInstructionData),
     };
     if ok {
