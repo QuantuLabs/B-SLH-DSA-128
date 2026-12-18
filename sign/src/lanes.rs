@@ -121,7 +121,7 @@ pub fn hash4<const L: usize>(m: &[[u8; L]; 4]) -> [[u8; 32]; 4] {
     h.map(digest)
 }
 
-/// The padded block of a 44-byte message `PK.seed ∥ ADRS ∥ value`; the value is at bytes 28..44.
+/// The padded block of a 44-byte message `PK.seed′ ∥ ADRS ∥ value`; the value is at bytes 28..44.
 pub fn block44(prefix: &[u8; 28], value: &[u8; 16]) -> [u8; 64] {
     let mut b = [0u8; 64];
     b[..28].copy_from_slice(prefix);

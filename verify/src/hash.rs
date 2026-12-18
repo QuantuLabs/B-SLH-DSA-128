@@ -6,7 +6,7 @@
 
 /// Bytes per hash value.
 pub const N: usize = 16;
-/// Length of `PK.seed ∥ ADRS`, the prefix of every hash input.
+/// Length of the 16-byte seed and the 12-byte ADRS that start every hash input.
 pub const PREFIX: usize = N + 12;
 
 pub const WOTS_HASH: u8 = 0;
@@ -17,6 +17,7 @@ pub const WOTS_DIGEST: u8 = 5;
 pub const MSG_DIGEST: u8 = 6;
 pub const WOTS_PRF: u8 = 7;
 pub const FORS_PRF: u8 = 8;
+pub const PARAMS: u8 = 9;
 
 /// Number of SHA-256 calls made by the verifier since start.
 #[cfg(feature = "count")]

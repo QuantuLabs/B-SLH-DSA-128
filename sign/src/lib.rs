@@ -87,6 +87,8 @@ pub struct Signer {
     sk_seed: Zeroizing<[u8; 16]>,
     sk_prf: Zeroizing<[u8; 16]>,
     pk_seed: [u8; 16],
+    /// `PK.seed′`, the seed of every hash input.
+    seed: [u8; 16],
     /// Levels `cut ..= L` of the top tree.
     top: Levels,
     /// Lowest level of the top tree with at most `CACHE` nodes.
@@ -97,11 +99,15 @@ impl Signer {
     /// Key generation, or rebuilding the signer of an existing key.
     pub fn new(params: &Params, sk_seed: [u8; 16], sk_prf: [u8; 16], pk_seed: [u8; 16]) -> Self {
         assert!(params.is_valid(), "invalid parameters");
+        let mut pre = [0u8; PREFIX];
+        pre[..N].copy_from_slice(&pk_seed);
+        set_adrs(&mut pre, PARAMS, 0, 1);
         let mut s = Signer {
             p: *params,
             sk_seed: Zeroizing::new(sk_seed),
             sk_prf: Zeroizing::new(sk_prf),
             pk_seed,
+            seed: trunc(sha256_uncounted(&[&pre, &params.encode()])),
             top: Vec::new(),
             cut: 0,
         };
@@ -253,15 +259,15 @@ impl Signer {
         mac.finalize().into_bytes()[..N].try_into().unwrap()
     }
 
-    /// `PK.seed ∥ ADRS` with bytes 7..12 zero.
+    /// `PK.seed′ ∥ ADRS` with bytes 7..12 zero.
     fn prefix(&self, typ: u8, layer: u8, index: u64) -> [u8; PREFIX] {
         let mut pre = [0u8; PREFIX];
-        pre[..N].copy_from_slice(&self.pk_seed);
+        pre[..N].copy_from_slice(&self.seed);
         set_adrs(&mut pre, typ, layer, index);
         pre
     }
 
-    /// One hash call `Trunc16(SHA-256(PK.seed ∥ ADRS ∥ payload))`.
+    /// One hash call `Trunc16(SHA-256(PK.seed′ ∥ ADRS ∥ payload))`.
     fn h(&self, typ: u8, layer: u8, index: u64, b7: u8, b8: u32, payload: &[u8]) -> Node {
         let mut pre = self.prefix(typ, layer, index);
         set_b7(&mut pre, b7);
@@ -285,7 +291,7 @@ impl Signer {
         v
     }
 
-    /// `PK.seed ∥ ADRS`.
+    /// `PK.seed′ ∥ ADRS`.
     fn pre(&self, typ: u8, layer: u8, index: u64, b7: u8, b8: u32) -> [u8; PREFIX] {
         let mut p = self.prefix(typ, layer, index);
         set_b7(&mut p, b7);
@@ -293,7 +299,7 @@ impl Signer {
         p
     }
 
-    /// `PK.seed ∥ ADRS ∥ payload` in `L` bytes.
+    /// `PK.seed′ ∥ ADRS ∥ payload` in `L` bytes.
     fn input<const L: usize>(&self, typ: u8, layer: u8, index: u64, b7: u8, b8: u32, payload: &[u8]) -> [u8; L] {
         let mut b = [0u8; L];
         b[..PREFIX].copy_from_slice(&self.pre(typ, layer, index, b7, b8));

@@ -92,11 +92,32 @@ impl Params {
         let (k, a, fq) = (self.fors_trees as usize, self.fors_height as usize, self.fors_quat as usize);
         let (h, q) = (self.height() as usize, self.tree_quat[0] as usize + self.tree_quat[1] as usize);
         let d = self.layers as usize;
-        1 + k * (a - fq) + d * (self.wots_steps as usize + 2) + h - q - (d - 1)
+        2 + k * (a - fq) + d * (self.wots_steps as usize + 2) + h - q - (d - 1)
+    }
+
+    /// `ENC`: every field in declaration order, one byte each, `wots_steps` in two bytes big-endian.
+    #[inline(always)]
+    pub const fn encode(&self) -> [u8; 13] {
+        let t = self.wots_steps.to_be_bytes();
+        [
+            self.layers,
+            self.tree_heights[0],
+            self.tree_heights[1],
+            self.tree_quat[0],
+            self.tree_quat[1],
+            self.fors_trees,
+            self.fors_height,
+            self.fors_quat,
+            self.zero_bits,
+            self.wots_bits,
+            self.wots_chains,
+            t[0],
+            t[1],
+        ]
     }
 }
 
-/// Bytes of the shared buffer: `PK.seed ∥ ADRS ∥` up to 128 chain ends (or `P_j ∥ counter`), plus 16-byte tail for 32-byte hash outputs.
+/// Bytes of the shared buffer: `PK.seed′ ∥ ADRS ∥` up to 128 chain ends (or `P_j ∥ counter`), plus 16-byte tail for 32-byte hash outputs.
 const BUF: usize = PREFIX + N * 128 + N;
 /// Bytes of each of the two node buffers shared by tree levels and WOTS chains: prefix, two binary slots + 16-byte hash tail.
 const NB: usize = PREFIX + 3 * N;
@@ -185,12 +206,23 @@ fn put(dst: &mut [u8], o: usize, src: &[u8], so: usize) {
     dst[o..o + N].copy_from_slice(&src[so..so + N]);
 }
 
-/// `SHA-256(PK.seed ∥ ADRS(6) ∥ R ∥ PK.root ∥ 0x00 ∥ len(ctx) ∥ ctx ∥ M ∥ ctr)` with `R ∥ ctr` the first 20
-/// bytes of `sig`; `ctx` is at most 255 bytes and `sig` at least 20.
+/// `SHA-256(PK.seed ∥ ADRS(9) ∥ ENC)`, whose first `N` bytes are `PK.seed′`. ADRS(9) carries index 1, the format
+/// number.
 #[inline(always)]
-fn message_digest(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> [u8; 32] {
-    let mut pre = [0u8; PREFIX + 2 * N + 2];
+fn bound_seed(p: &Params, pk: &[u8; 32]) -> [u8; 32] {
+    let mut pre = [0u8; PREFIX + 13];
     put(&mut pre, 0, pk, 0);
+    set_adrs(&mut pre, PARAMS, 0, 1);
+    pre[PREFIX..].copy_from_slice(&p.encode());
+    sha256(&[&pre[..]])
+}
+
+/// `SHA-256(PK.seed′ ∥ ADRS(6) ∥ R ∥ PK.root ∥ 0x00 ∥ len(ctx) ∥ ctx ∥ M ∥ ctr)` with `PK.seed′` the first `N` bytes of
+/// `seed`, `R ∥ ctr` the first 20 bytes of `sig`; `ctx` is at most 255 bytes and `sig` at least 20.
+#[inline(always)]
+fn message_digest(seed: &[u8; 32], pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> [u8; 32] {
+    let mut pre = [0u8; PREFIX + 2 * N + 2];
+    put(&mut pre, 0, seed, 0);
     pre[N] = MSG_DIGEST;
     put(&mut pre, PREFIX, sig, 0);
     put(&mut pre, PREFIX + N, pk, N);
@@ -574,7 +606,7 @@ fn chain_w16(uv: &mut [u8; 2 * NB], src: &[u8; N], dst: &mut [u8; 32], i: u8, c:
 }
 
 /// Walks chain `i` from `src[so..]` through positions `c ..= w1 − 1` and writes its end to `dst[do_off..]`.
-/// `uv = u ∥ v`; `u` and `v` carry `PK.seed ∥ ADRS(WOTS_HASH, j, g)` with bytes `N + 8 .. N + 11` zero (`w1 ≤ 255`); position `p`
+/// `uv = u ∥ v`; `u` and `v` carry `PK.seed′ ∥ ADRS(WOTS_HASH, j, g)` with bytes `N + 8 .. N + 11` zero (`w1 ≤ 255`); position `p`
 /// is hashed from `u` when `p` is even and from `v` when `p` is odd (`w1 − 1` is even).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
@@ -792,7 +824,8 @@ pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
     }
     let (k, a, fq, z) = (p.fors_trees as usize, p.fors_height as usize, p.fors_quat as usize, p.zero_bits as usize);
     let h = p.height() as usize;
-    let md_raw = message_digest(pk, ctx, msg, sig);
+    let seed = bound_seed(p, pk);
+    let md_raw = message_digest(&seed, pk, ctx, msg, sig);
     let wd = words(&md_raw);
     if z > 0 && bits(&wd, k * a + h, z) != 0 {
         return false;
@@ -801,9 +834,9 @@ pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
     let mut work = [0u8; WORK];
     let (xy_s, buf) = work.split_at_mut(2 * NB);
     let xy: &mut [u8; 2 * NB] = xy_s.try_into().unwrap();
-    put(buf, 0, pk, 0);
-    put(xy, 0, pk, 0);
-    put(xy, NB, pk, 0);
+    put(buf, 0, &seed, 0);
+    put(xy, 0, &seed, 0);
+    put(xy, NB, &seed, 0);
 
     let fsz = N * (1 + a + fq);
     set_adrs2(xy, FORS_TREE, 0, idx);
