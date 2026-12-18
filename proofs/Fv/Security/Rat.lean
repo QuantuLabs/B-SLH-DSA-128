@@ -102,8 +102,8 @@ instance : Mul NNQ := ⟨mul⟩
 /-- Division by a positive natural number. -/
 def divNat (x : NNQ) (k : Nat) (hk : 0 < k) : NNQ := x * ofFrac 1 k hk
 
-/-- Order on `NNQ`. -/
-def le : NNQ → NNQ → Prop :=
+/-- Raw order on `NNQ`. -/
+private def leRaw : NNQ → NNQ → Prop :=
   Quotient.lift₂
     (fun a b => a.num * b.den ≤ b.num * a.den)
     (fun a1 b1 a2 b2 ha hb => by
@@ -144,6 +144,10 @@ def le : NNQ → NNQ → Prop :=
         rw [hL, hR] at hmul
         exact Nat.le_of_mul_le_mul_right hmul hp1)
 
+/-- Order on `NNQ` (wrapped as a `structure` so `whnf` does not reduce its arguments). -/
+structure le (a b : NNQ) : Prop where
+  val : leRaw a b
+
 instance : LE NNQ := ⟨le⟩
 
 def lt (a b : NNQ) : Prop := a ≤ b ∧ a ≠ b
@@ -151,12 +155,13 @@ def lt (a b : NNQ) : Prop := a ≤ b ∧ a ≠ b
 instance : LT NNQ := ⟨lt⟩
 
 theorem le_iff {n1 d1 n2 d2 : Nat} {h1 : 0 < d1} {h2 : 0 < d2} :
-    ofFrac n1 d1 h1 ≤ ofFrac n2 d2 h2 ↔ n1 * d2 ≤ n2 * d1 := Iff.rfl
+    ofFrac n1 d1 h1 ≤ ofFrac n2 d2 h2 ↔ n1 * d2 ≤ n2 * d1 :=
+  ⟨fun h => h.val, fun h => ⟨h⟩⟩
 
 theorem lt_iff {n1 d1 n2 d2 : Nat} {h1 : 0 < d1} {h2 : 0 < d2} :
     ofFrac n1 d1 h1 < ofFrac n2 d2 h2 ↔ n1 * d2 < n2 * d1 := by
-  change (n1 * d2 ≤ n2 * d1 ∧ ofFrac n1 d1 h1 ≠ ofFrac n2 d2 h2) ↔ _
-  rw [ne_eq, eq_iff]
+  change (ofFrac n1 d1 h1 ≤ ofFrac n2 d2 h2 ∧ ofFrac n1 d1 h1 ≠ ofFrac n2 d2 h2) ↔ _
+  rw [le_iff, ne_eq, eq_iff]
   omega
 
 theorem add_ofFrac {n1 d1 n2 d2 : Nat} {h1 : 0 < d1} {h2 : 0 < d2} :
@@ -244,10 +249,10 @@ theorem right_distrib (a b c : NNQ) : (a + b) * c = a * c + b * c := by
   rw [mul_comm, left_distrib, mul_comm c a, mul_comm c b]
 
 theorem le_refl (a : NNQ) : a ≤ a :=
-  Quotient.inductionOn a fun _ => Nat.le_refl _
+  ⟨Quotient.inductionOn a fun _ => Nat.le_refl _⟩
 
 theorem le_trans {a b c : NNQ} (h1 : a ≤ b) (h2 : b ≤ c) : a ≤ c := by
-  refine Quotient.inductionOn₃ a b c (fun x y z h1 h2 => ?_) h1 h2
+  refine ⟨Quotient.inductionOn₃ a b c (fun x y z h1 h2 => ?_) h1.val h2.val⟩
   change x.num * y.den ≤ y.num * x.den at h1
   change y.num * z.den ≤ z.num * y.den at h2
   change x.num * z.den ≤ z.num * x.den
@@ -260,11 +265,13 @@ theorem le_trans {a b c : NNQ} (h1 : a ≤ b) (h2 : b ≤ c) : a ≤ c := by
       _ = z.num * x.den * y.den := by rw [Nat.mul_right_comm]
   exact Nat.le_of_mul_le_mul_right hmul y.den_pos
 
+instance : Trans (· ≤ · : NNQ → NNQ → Prop) (· ≤ ·) (· ≤ ·) := ⟨le_trans⟩
+
 theorem zero_le (a : NNQ) : 0 ≤ a :=
-  Quotient.inductionOn a fun x => by change 0 * x.den ≤ x.num * 1; simp
+  ⟨Quotient.inductionOn a fun x => by change 0 * x.den ≤ x.num * 1; simp⟩
 
 theorem add_le_add {a b c d : NNQ} (h1 : a ≤ b) (h2 : c ≤ d) : a + c ≤ b + d := by
-  refine Quotient.inductionOn₂ a b (fun w x => Quotient.inductionOn₂ c d (fun y z h1 h2 => ?_)) h1 h2
+  refine ⟨Quotient.inductionOn₂ a b (fun w x => Quotient.inductionOn₂ c d (fun y z h1 h2 => ?_)) h1.val h2.val⟩
   change w.num * x.den ≤ x.num * w.den at h1
   change y.num * z.den ≤ z.num * y.den at h2
   change (w.num * y.den + y.num * w.den) * (x.den * z.den) ≤
@@ -287,7 +294,7 @@ theorem le_add_left (a b : NNQ) : b ≤ a + b := by
   exact le_add_right b a
 
 theorem mul_le_mul {a b c d : NNQ} (h1 : a ≤ b) (h2 : c ≤ d) : a * c ≤ b * d := by
-  refine Quotient.inductionOn₂ a b (fun w x => Quotient.inductionOn₂ c d (fun y z h1 h2 => ?_)) h1 h2
+  refine ⟨Quotient.inductionOn₂ a b (fun w x => Quotient.inductionOn₂ c d (fun y z h1 h2 => ?_)) h1.val h2.val⟩
   change w.num * x.den ≤ x.num * w.den at h1
   change y.num * z.den ≤ z.num * y.den at h2
   change w.num * y.num * (x.den * z.den) ≤ x.num * z.num * (w.den * y.den)
@@ -306,9 +313,8 @@ theorem ofNat_add (m n : Nat) : ofNat (m + n) = ofNat m + ofNat n := by
 
 theorem ofNat_mul (m n : Nat) : ofNat (m * n) = ofNat m * ofNat n := rfl
 
-theorem ofNat_le {m n : Nat} (h : m ≤ n) : ofNat m ≤ ofNat n := by
-  change m * 1 ≤ n * 1
-  exact Nat.mul_le_mul_right 1 h
+theorem ofNat_le {m n : Nat} (h : m ≤ n) : ofNat m ≤ ofNat n :=
+  ⟨Nat.mul_le_mul_right 1 h⟩
 
 /-- Finite sum `∑_{i=0}^{n-1} f i` in `NNQ`. -/
 def sumFin : Nat → (Nat → NNQ) → NNQ
