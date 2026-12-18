@@ -18,7 +18,7 @@ const CHUNK: u64 = 1 << 10;
 /// Fewest tree nodes hashed per parallel task.
 const NODES_PER_TASK: usize = 64;
 /// FORS leaves hashed per pass, unless one tree has more.
-const FORS_PASS: u64 = 1 << 16;
+const FORS_PASS: u64 = 1 << 18;
 /// Largest level of the top tree kept by a `Signer`.
 const CACHE: u64 = 1 << 20;
 
