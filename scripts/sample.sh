@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Token-transfer sample: builds the wallet of examples/token-transfer, measures it in LiteSVM, then on a throwaway
 # local validator (127.0.0.1 only, ports 28001-28100, 28899-28900, 29900).
-# Usage: bash scripts/sample.sh [TUNED]. TUNED is a checkout whose verify/src/lib.rs and verify/src/hash.rs replace
-# the verifier in a scratch copy, measured as a third LiteSVM lane.
+# Usage: bash scripts/sample.sh [TUNED]. TUNED is a revision of this repository whose verify/src/lib.rs and
+# verify/src/hash.rs replace the verifier in a scratch copy, measured as two more LiteSVM lanes.
 set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -35,14 +35,15 @@ client="$CARGO_TARGET_DIR/release/token-transfer-client"
 lanes=("current=$wallet,$verifier" "measure=$CARGO_TARGET_DIR/sample-measure/token_transfer_sample.so,$verifier")
 
 if [ $# -ge 1 ]; then
-  tuned=$(cd -- "$1" && pwd -P)
+  rev=$(git -C "$repo" rev-parse --short "$1^{commit}")
   scratch="$HOME/.cache/slh-dsa-fv-sample-tuned"
   rm -rf "$scratch"
   mkdir -p "$scratch/examples/token-transfer"
   cp -R "$repo/verify" "$repo/program" "$scratch/"
   cp -R "$ex/program" "$scratch/examples/token-transfer/"
-  cp "$tuned/verify/src/lib.rs" "$tuned/verify/src/hash.rs" "$scratch/verify/src/"
-  echo "tuned verifier from $tuned at $(git -C "$tuned" rev-parse --short HEAD)" >&2
+  git -C "$repo" show "$rev:verify/src/lib.rs" > "$scratch/verify/src/lib.rs"
+  git -C "$repo" show "$rev:verify/src/hash.rs" > "$scratch/verify/src/hash.rs"
+  echo "tuned verifier from $rev" >&2
   CARGO_TARGET_DIR="$scratch/target" sbf "$scratch/program/Cargo.toml" "$scratch/out-verifier"
   CARGO_TARGET_DIR="$scratch/target" sbf "$scratch/examples/token-transfer/program/Cargo.toml" "$scratch/out-wallet"
   CARGO_TARGET_DIR="$scratch/target" sbf "$scratch/examples/token-transfer/program/Cargo.toml" "$scratch/out-measure" \
