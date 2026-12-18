@@ -103,14 +103,19 @@ const NB: usize = PREFIX + 5 * N;
 /// Bytes of a chain buffer: prefix, one value, room for a 32-byte hash output.
 const CB: usize = PREFIX + 2 * N;
 
+/// Loads one big-endian `u64` from `d[o..o + 8]`.
+#[inline(always)]
+fn be64(d: &[u8; 32], o: usize) -> u64 {
+    u64::from_be_bytes([d[o], d[o + 1], d[o + 2], d[o + 3], d[o + 4], d[o + 5], d[o + 6], d[o + 7]])
+}
+
 /// A 32-byte digest as four big-endian words followed by a zero word.
 #[inline(always)]
 pub fn words(d: &[u8; 32]) -> [u64; 5] {
     let mut w = [0u64; 5];
     let mut i = 0;
     while i < 4 {
-        let o = 8 * i;
-        w[i] = u64::from_be_bytes([d[o], d[o + 1], d[o + 2], d[o + 3], d[o + 4], d[o + 5], d[o + 6], d[o + 7]]);
+        w[i] = be64(d, 8 * i);
         i += 1;
     }
     w
@@ -152,15 +157,60 @@ fn word_digit_sum(v: u64, lgw: usize) -> u64 {
     v
 }
 
+/// Sums 64 two-bit digits packed across `c0` and `c1` (max sum 192; no intermediate overflows).
+#[inline(always)]
+fn sum_2bit_pair(c0: u64, c1: u64) -> u64 {
+    const M2: u64 = 0x3333_3333_3333_3333;
+    const M4: u64 = 0x0f0f_0f0f_0f0f_0f0f;
+    let s = ((c0 & M2) + ((c0 >> 2) & M2)) + ((c1 & M2) + ((c1 >> 2) & M2));
+    let s = (s & M4) + ((s >> 4) & M4);
+    let s = s + (s >> 8);
+    let s = s + (s >> 16);
+    (s + (s >> 32)) & 0xff
+}
+
+/// Sums 42 three-bit digits packed in the low 63 bits of `v0` and `v1` (bit 63 of each must be 0; max sum 294).
+#[inline(always)]
+fn sum_3bit_pair(v0: u64, v1: u64) -> u64 {
+    const M6: u64 = 0x71c7_1c71_c71c_71c7;
+    const M12: u64 = 0xf03f_03f0_3f03_f03f;
+    const M24: u64 = 0x00ff_0000_ff00_00ff;
+    let s = ((v0 & M6) + ((v0 >> 3) & M6)) + ((v1 & M6) + ((v1 >> 3) & M6));
+    let s = (s & M12) + ((s >> 6) & M12);
+    let s = (s & M24) + ((s >> 12) & M24);
+    (s + (s >> 24) + (s >> 48)) & 0x1ff
+}
+
+/// Sums 32 four-bit digits packed across `c0` and `c1` (max sum 480; no intermediate overflows).
+#[inline(always)]
+fn sum_4bit_pair(c0: u64, c1: u64) -> u64 {
+    const M4: u64 = 0x0f0f_0f0f_0f0f_0f0f;
+    const M8: u64 = 0x00ff_00ff_00ff_00ff;
+    let s = ((c0 & M4) + ((c0 >> 4) & M4)) + ((c1 & M4) + ((c1 >> 4) & M4));
+    let s = (s & M8) + ((s >> 8) & M8);
+    let s = s + (s >> 16);
+    (s + (s >> 32)) & 0x3ff
+}
+
 /// `Σ (w − 1 − c_i)` over the first `l` digits `c_i` of `lgw` bits of the digest `c`.
 #[inline(always)]
 pub fn wots_sum(c: &[u64; 5], l: usize, lgw: usize) -> u32 {
     let w1 = (1u64 << lgw) - 1;
-    let mut s = 0u64;
-    if 64 % lgw == 0 {
+    let s = if lgw == 2 && l == 64 {
+        sum_2bit_pair(c[0], c[1])
+    } else if lgw == 4 && l == 32 {
+        sum_4bit_pair(c[0], c[1])
+    } else if lgw == 3 && l == 43 {
+        let c0 = c[0];
+        let c1 = c[1];
+        let d21 = ((c0 & 1) << 2) | (c1 >> 62);
+        let d42 = ((c1 & 3) << 1) | (c[2] >> 63);
+        sum_3bit_pair(c0 >> 1, (c1 >> 2) & ((1u64 << 60) - 1)) + d21 + d42
+    } else if 64 % lgw == 0 {
         let nb = l * lgw;
         let full = nb / 64;
         let rem = nb % 64;
+        let mut s = 0u64;
         let mut i = 0;
         while i < full {
             s += word_digit_sum(c[i], lgw);
@@ -169,13 +219,16 @@ pub fn wots_sum(c: &[u64; 5], l: usize, lgw: usize) -> u32 {
         if rem > 0 {
             s += word_digit_sum((c[full] >> (64 - rem)) << (64 - rem), lgw);
         }
+        s
     } else {
+        let mut s = 0u64;
         let mut i = 0;
         while i < l {
             s += bits(c, i * lgw, lgw);
             i += 1;
         }
-    }
+        s
+    };
     (l as u64 * w1 - s) as u32
 }
 
@@ -323,19 +376,89 @@ fn layer(
     buf[PREFIX + plen..PREFIX + plen + 4].copy_from_slice(&sig[o..o + 4]);
     let mut cd = [0u8; 32];
     sha256_into(&[&buf[..PREFIX + plen + 4]], &mut cd);
-    let cw = words(&cd);
-    if wots_sum(&cw, l, lgw) != p.wots_steps as u32 {
-        return false;
-    }
     let mut u = [0u8; CB];
     let mut v = [0u8; CB];
-    put(&mut u, 0, buf, 0);
-    set_adrs(&mut u, WOTS_HASH, j as u8, g);
-    v[..PREFIX].copy_from_slice(&u[..PREFIX]);
-    let mut i = 0;
-    while i < l {
-        chain(&mut u, &mut v, sig, o + 4 + N * i, i, bits(&cw, i * lgw, lgw), w1, buf);
-        i += 1;
+    if lgw == 2 && l == 64 {
+        let c0 = be64(&cd, 0);
+        let c1 = be64(&cd, 8);
+        if (64 * 3 - sum_2bit_pair(c0, c1)) as u32 != p.wots_steps as u32 {
+            return false;
+        }
+        put(&mut u, 0, buf, 0);
+        set_adrs(&mut u, WOTS_HASH, j as u8, g);
+        v[..PREFIX].copy_from_slice(&u[..PREFIX]);
+        let mut w = c0;
+        let mut i = 0;
+        while i < 64 {
+            if i == 32 {
+                w = c1;
+            }
+            let d = w >> 62;
+            w <<= 2;
+            chain(&mut u, &mut v, sig, o + 4 + N * i, i, d, 3, buf);
+            i += 1;
+        }
+    } else if lgw == 4 && l == 32 {
+        let c0 = be64(&cd, 0);
+        let c1 = be64(&cd, 8);
+        if (32 * 15 - sum_4bit_pair(c0, c1)) as u32 != p.wots_steps as u32 {
+            return false;
+        }
+        put(&mut u, 0, buf, 0);
+        set_adrs(&mut u, WOTS_HASH, j as u8, g);
+        v[..PREFIX].copy_from_slice(&u[..PREFIX]);
+        let mut w = c0;
+        let mut i = 0;
+        while i < 32 {
+            if i == 16 {
+                w = c1;
+            }
+            let d = w >> 60;
+            w <<= 4;
+            chain(&mut u, &mut v, sig, o + 4 + N * i, i, d, 15, buf);
+            i += 1;
+        }
+    } else if lgw == 3 && l == 43 {
+        let c0 = be64(&cd, 0);
+        let c1 = be64(&cd, 8);
+        let b16 = (cd[16] >> 7) as u64;
+        let d21 = ((c0 & 1) << 2) | (c1 >> 62);
+        let d42 = ((c1 & 3) << 1) | b16;
+        if (43 * 7 - (sum_3bit_pair(c0 >> 1, (c1 >> 2) & ((1u64 << 60) - 1)) + d21 + d42)) as u32 != p.wots_steps as u32 {
+            return false;
+        }
+        put(&mut u, 0, buf, 0);
+        set_adrs(&mut u, WOTS_HASH, j as u8, g);
+        v[..PREFIX].copy_from_slice(&u[..PREFIX]);
+        let mut w = c0;
+        let mut i = 0;
+        while i < 43 {
+            let d = if i == 21 {
+                w = c1 << 2;
+                d21
+            } else if i == 42 {
+                d42
+            } else {
+                let d = w >> 61;
+                w <<= 3;
+                d
+            };
+            chain(&mut u, &mut v, sig, o + 4 + N * i, i, d, 7, buf);
+            i += 1;
+        }
+    } else {
+        let cw = words(&cd);
+        if wots_sum(&cw, l, lgw) != p.wots_steps as u32 {
+            return false;
+        }
+        put(&mut u, 0, buf, 0);
+        set_adrs(&mut u, WOTS_HASH, j as u8, g);
+        v[..PREFIX].copy_from_slice(&u[..PREFIX]);
+        let mut i = 0;
+        while i < l {
+            chain(&mut u, &mut v, sig, o + 4 + N * i, i, bits(&cw, i * lgw, lgw), w1, buf);
+            i += 1;
+        }
     }
     let leaf = g % (1u64 << h);
     set_adrs(x, TREE, j as u8, g >> h);
