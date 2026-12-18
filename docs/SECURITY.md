@@ -63,7 +63,16 @@ enough to graft a tree and sign arbitrary messages. Standard SLH-DSA has the
 same class of problem under fault injection; WOTS+C adds the counter as one
 more thing that must be deterministic.
 
-### 5. Signer cost
+### 5. Message binding is the same as SLH-DSA-128s, and weak
+
+A signer who wants one signature valid for two messages does not need the two message digests to
+agree: it is enough that the two verifications meet again on one 16-byte node, which a collision
+search finds in about 2^64 hash calls. This holds for every scheme with 16-byte nodes, SLH-DSA-128s
+included. The digest here uses k·a + h + z bits (160 for FV-128-4K), so agreeing on it would cost
+about 2^80: it is not the weak link, and a wider digest would change nothing. The scheme claims
+unforgeability only, like SHRINCS.
+
+### 6. Signer cost
 
 The verifier's savings are paid by the signer: larger trees, larger FORS, and
 grinding. The model in `tools/params.py` gives about 2^24.5 hash calls per

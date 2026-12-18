@@ -1,7 +1,7 @@
 # References (annotated)
 
 Scope: what matters for a verification-optimized, capped-signature SLH-DSA variant verified
-inside a Solana sBPF program. Compiled 2026-12-18.
+inside a Solana sBPF program. Compiled 2026-12-18, second pass the same day (section 7).
 
 How each number was checked (repository snapshots are named by short commit id):
 - **[P]** confirmed in a primary source read in full during this compilation (a file on GitHub:
@@ -396,6 +396,53 @@ Ren, Yu (Tsinghua). ePrint 2026/2502. <https://eprint.iacr.org/2026/2502>
   that targets Solana's cost model. At 85 CU per call plus half a unit per byte, a 4-ary node
   replaces two binary levels (two calls) by one call, but its path carries 3 siblings instead of
   2: it trades signature bytes for compute units [D].
+
+## 7. Second pass, 18 December 2026
+
+The ePrint abstract pages below were read directly this time (tag [A]: confirmed in the abstract;
+the PDFs still could not be downloaded). What changed for this design is stated per entry.
+
+- **ePrint 2025/889** (Khovratovich, Kudinov, Wagner) [A]: "20 % to 40 % improvement in the
+  verification cost ... while keeping the same security level and the same size", by mapping into
+  the top layers of a larger hypercube with a non-injective encoding. WOTS+C with a low target sum
+  takes the same direction by rejection sampling: the signer grinds until the digits land in a
+  layer that costs the verifier few steps. At equal bytes, rejection needs fewer steps than a direct
+  map into a layer of 2^128 codewords, because the layer only has to be reachable, not large [D].
+- **ePrint 2025/2236**, Qin, Sun, Zheng, "Extending the SPHINCS+ Framework: Varying the Tree Heights
+  and Chain Lengths" [A]. New here. Trees of different heights per layer and chains of different
+  lengths, with a reduction for the generalised structure; includes sets for fewer than 2^64
+  signatures. Used here: the top tree is built once and cached, so it can be taller than the trees
+  rebuilt at every signature (`tools/params.py` now searches unequal heights).
+- **ePrint 2025/2203** (Kudinov, Nick) [A]: applies SPHINCS+C, TL-WOTS-TW and PORS+FP with a reduced
+  signature count, with public scripts. Tables still not seen.
+- **ePrint 2025/2069** (Abri, Katz) [A]: forced pruning improves on SPHINCS+C "in all respects" and
+  cuts the Fluhrer–Dang sets by up to 20% "with minimal effect on signing time".
+- **ePrint 2026/1328** (Ren, Zhang, Yu) [A], **2026/2374** (Wang, Liu, Cui, Hu, Yu) [A]: figures as
+  listed in section 6. 2026/2374 adds, for three limited-use settings, 32.5% to 36.5% smaller
+  complete signatures against FORS (22.0% to 26.0% for BPORS+FP).
+- **ePrint 2026/2502** (Ren, Yu) [A]: complete signatures of 2,228 B at 128 bits for 2^24 signatures.
+- **ePrint 2026/1708** (Ren, Zhang, Cui, Yu) [A]: online signatures 24% to 48% smaller for short
+  profiles when the verifier caches the upper certificate.
+- **Blockstream cost model** (`docs/model.md`, read in full) [P]: its WOTS+C target sum is the middle
+  of the digit-sum distribution (240 for w = 16), chosen for signing speed, so its verification
+  counts are not minimal. PORS+FP there costs the verifier `k + mmax` values and `2k + mmax − 1`
+  calls, with `mmax` starting at `(k − 1)·a − 22`: fewer bytes and fewer calls than FORS+C.
+
+What the few-time literature gives a verifier that pays per hash call [D]:
+
+- These constructions shrink signatures; none targets the number of verifier hash calls. On
+  Blockstream's data for 2^24 signatures (`bgs_cc/q24_sets.csv`, h = 22) BGS-CC offers 1,028 B with
+  142 calls or 1,876 B with 117 calls, against 2,128 B and 134 calls for FORS+C (k = 7, a = 18).
+- Saved bytes convert back into calls only through wider Merkle nodes (16 B per call saved going
+  from arity 2 to 4) or a smaller Winternitz base (about 7 B per call from w = 16 to w = 4, 64 B per
+  call from w = 4 to w = 2). With BGS-CC in place of FORS+C a 3.7 KB signature goes from about 199
+  to about 191 calls: 4% for a construction published weeks ago. Not adopted.
+- PORS+FP (peer review status of the venue not checked) is the reasonable next step: about 16%
+  fewer bytes and 11% fewer calls on the few-time part, at the price of an Octopus path walk in
+  the verifier.
+- The largest lever left outside the signature scheme is the one of ePrint 2026/1708: an on-chain
+  account that keeps the verified upper certificate. It needs a signer that chooses the tree, so a
+  different security analysis; not part of this scheme.
 
 ## Open questions / things I could not confirm
 
