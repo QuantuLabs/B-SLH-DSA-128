@@ -227,11 +227,7 @@ fn message_digest(seed: &[u8; 32], pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &
     put(&mut pre, PREFIX, sig, 0);
     put(&mut pre, PREFIX + N, pk, N);
     pre[PREFIX + 2 * N + 1] = ctx.len() as u8;
-    if ctx.is_empty() {
-        sha256(&[&pre[..], msg, &sig[N..N + 4]])
-    } else {
-        sha256(&[&pre[..], ctx, msg, &sig[N..N + 4]])
-    }
+    sha256(&[&pre[..], ctx, msg, &sig[N..N + 4]])
 }
 
 /// Copies 16 bytes via two 8-byte `u64` little-endian roundtrips (distinct IR from [`put_2x8`], compiles to 2 `ldxdw` + 2 `stxdw`).
@@ -311,12 +307,15 @@ fn bin_level(xy: &mut [u8; 2 * NB], sibs: &[u8], next_s: usize, node: u64, t: us
 }
 
 /// Climbs `count` inner binary levels from level `t`, level `t + k` loading its next sibling from `sibs[k * N..]`.
-#[inline(never)]
+#[inline(always)]
 fn bin_levels(xy: &mut [u8; 2 * NB], sibs: &[u8], mut node: u64, t: usize, count: usize) -> u64 {
     let mut k = 0;
-    while k < count {
+    while k + 2 <= count {
+        node = bin_pair(xy, sibs, k * N, node, t + k);
+        k += 2;
+    }
+    if k < count {
         node = bin_level(xy, sibs, k * N, node, t + k);
-        k += 1;
     }
     node
 }
@@ -326,31 +325,6 @@ fn bin_levels(xy: &mut [u8; 2 * NB], sibs: &[u8], mut node: u64, t: usize, count
 fn bin_pair(xy: &mut [u8; 2 * NB], sibs: &[u8], s: usize, node: u64, t: usize) -> u64 {
     let node = bin_level(xy, sibs, s, node, t);
     bin_level(xy, sibs, s + N, node, t + 1)
-}
-
-/// Climbs 16 consecutive inner binary tree levels (`T .. T + 16`).
-#[inline(never)]
-fn climb_bin16<const T: u8>(xy: &mut [u8; 2 * NB], next_sibs: &[u8; 16 * N], mut node: u64) -> u64 {
-    let t = T as usize;
-    node = bin_pair(xy, next_sibs, 0, node, t);
-    node = bin_pair(xy, next_sibs, 2 * N, node, t + 2);
-    node = bin_pair(xy, next_sibs, 4 * N, node, t + 4);
-    node = bin_pair(xy, next_sibs, 6 * N, node, t + 6);
-    node = bin_pair(xy, next_sibs, 8 * N, node, t + 8);
-    node = bin_pair(xy, next_sibs, 10 * N, node, t + 10);
-    node = bin_pair(xy, next_sibs, 12 * N, node, t + 12);
-    bin_pair(xy, next_sibs, 14 * N, node, t + 14)
-}
-
-/// Climbs 10 consecutive inner binary tree levels (`T .. T + 10`).
-#[inline(never)]
-fn climb_bin10<const T: u8>(xy: &mut [u8; 2 * NB], next_sibs: &[u8; 10 * N], mut node: u64) -> u64 {
-    let t = T as usize;
-    node = bin_pair(xy, next_sibs, 0, node, t);
-    node = bin_pair(xy, next_sibs, 2 * N, node, t + 2);
-    node = bin_pair(xy, next_sibs, 4 * N, node, t + 4);
-    node = bin_pair(xy, next_sibs, 6 * N, node, t + 6);
-    bin_pair(xy, next_sibs, 8 * N, node, t + 8)
 }
 
 /// Writes the hash of `x[..PREFIX] ∥ sb[..cut] ∥ x[PREFIX..PREFIX + N] ∥ sb[cut..]` to `out[o..o + 32]`, where
@@ -370,7 +344,7 @@ fn quat_hash(x: &[u8; NB], sibs: &[u8], s: usize, node: u64, out: &mut [u8], o: 
 
 /// Hashes inner quaternary level `t` of `x` with its 3 siblings at `sibs[s..s + 3 * N]` into `y[out_off..out_off + 32]`.
 #[inline(always)]
-fn quat_step(x: &mut [u8; NB], y: &mut [u8; NB], sibs: &[u8], s: usize, node: u64, t: u8, out_off: usize) -> u64 {
+fn quat_step(x: &mut [u8; NB], y: &mut [u8], sibs: &[u8], s: usize, node: u64, t: u8, out_off: usize) -> u64 {
     set_b7(x, t);
     set_b8(x, (node >> 2) as u32);
     quat_hash(x, sibs, s, node, y, out_off);
@@ -386,21 +360,6 @@ fn quat_level(xy: &mut [u8; 2 * NB], sibs: &[u8], s: usize, node: u64, t: usize,
     } else {
         quat_step(y, x, sibs, s, node, t as u8, out_off)
     }
-}
-
-/// Climbs `q` inner quaternary levels (`1 ..= q`, with `q > 0` and `q < n`) with the buffer parity of [`quat_level`],
-/// writing level `q`'s output directly into its binary slot `PREFIX + N * ((parent & 1) as usize)`.
-#[inline(always)]
-fn quat_levels(xy: &mut [u8; 2 * NB], sibs: &[u8], mut node: u64, q: usize) -> u64 {
-    let mut s = 0;
-    let mut t = 1;
-    while t < q {
-        node = quat_level(xy, sibs, s, node, t, PREFIX);
-        s += 3 * N;
-        t += 1;
-    }
-    let out_off = PREFIX + N * (((node >> 2) & 1) as usize);
-    quat_level(xy, sibs, s, node, q, out_off)
 }
 
 /// Loads the sibling `sig[s..s + N]` of `node` into the other binary slot of `z`.
@@ -434,39 +393,12 @@ fn bin_top_pair(z: &mut [u8; NB], n: usize, node: u64, sig: &[u8], s: usize, out
     }
 }
 
-/// Hashes the quaternary top level `n` of `z` into `out[o..o + 32]`, with the siblings at `sig[s..s + 3 * N]`.
-#[allow(clippy::too_many_arguments)]
-#[inline(always)]
-fn quat_top(z: &mut [u8; NB], sig: &[u8], s: usize, n: usize, node: u64, out: &mut [u8], o: usize) {
-    set_b7(z, n as u8);
-    set_b8(z, (node >> 2) as u32);
-    quat_hash(z, sig, s, node, out, o);
-}
-
-/// Climbs inner binary levels `t .. n` with level `t`'s sibling `sig[s..s + N]` already loaded in `xy`, leaving level
-/// `n`'s two children ready and returning the node index at level `n`.
-#[inline(always)]
-fn climb_bin_inner(xy: &mut [u8; 2 * NB], sig: &[u8], s: usize, node: u64, t: usize, n: usize) -> u64 {
-    match (t, n) {
-        (1, 11) => climb_bin10::<1>(xy, sig[s + N..s + 11 * N].try_into().unwrap(), node),
-        (1, 12) => {
-            let node = climb_bin10::<1>(xy, sig[s + N..s + 11 * N].try_into().unwrap(), node);
-            bin_level(xy, sig, s + 11 * N, node, 11)
-        }
-        (3, 20) => {
-            let node = climb_bin16::<3>(xy, sig[s + N..s + 17 * N].try_into().unwrap(), node);
-            bin_level(xy, sig, s + 17 * N, node, 19)
-        }
-        _ => bin_levels(xy, &sig[s + N..], node, t, n - t),
-    }
-}
-
 /// Climbs binary levels `t ..= n` with level `t`'s sibling already loaded in `xy`, writing level `n`'s 32-byte digest
 /// to `out[o..o + 32]`.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn climb_bin_tail(xy: &mut [u8; 2 * NB], sig: &[u8], s: usize, node: u64, t: usize, n: usize, out: &mut [u8], o: usize) {
-    let node = climb_bin_inner(xy, sig, s, node, t, n);
+    let node = bin_levels(xy, &sig[s + N..], node, t, n - t);
     let (x, y) = halves(xy);
     if n % 2 == 1 {
         bin_top(x, n, node, out, o);
@@ -475,7 +407,7 @@ fn climb_bin_tail(xy: &mut [u8; 2 * NB], sig: &[u8], s: usize, node: u64, t: usi
     }
 }
 
-/// Hashes levels `1 ..= n` of a tree with `q` quaternary levels above the leaf at position `pos`, with siblings
+/// Hashes levels `1 ..= n` of a tree with `q ≤ n` quaternary levels above the leaf at position `pos`, with siblings
 /// at `sig[so..]`. Level `t` is hashed from `x` when `t` is odd and from `y` when `t` is even (`xy = x ∥ y`), each into
 /// the other buffer. `x` holds the leaf at `PREFIX + N * (pos & 1)` when `q == 0 && n > 0`, at `PREFIX` otherwise. Writes the
 /// 32-byte digest of level `n` to `out[o..o + 32]` (or copies `x[PREFIX..PREFIX + N]` to `out[o..o + N]` when
@@ -487,33 +419,35 @@ fn climb(xy: &mut [u8; 2 * NB], sig: &[u8], so: usize, pos: u64, q: usize, n: us
         put(out, o, xy, PREFIX);
         return;
     }
-    if n <= q {
-        let mut node = pos;
-        let mut s = so;
-        let mut t = 1;
-        while t < n {
-            node = quat_level(xy, sig, s, node, t, PREFIX);
-            s += 3 * N;
-            t += 1;
-        }
+    let mut node = pos;
+    let mut s = so;
+    let mut t = 1;
+    while t < q {
+        node = quat_level(xy, sig, s, node, t, PREFIX);
+        s += 3 * N;
+        t += 1;
+    }
+    if n == q {
         let (x, y) = halves(xy);
         if n % 2 == 1 {
-            quat_top(x, sig, s, n, node, out, o);
+            quat_step(x, out, sig, s, node, n as u8, o);
         } else {
-            quat_top(y, sig, s, n, node, out, o);
+            quat_step(y, out, sig, s, node, n as u8, o);
         }
-    } else {
-        let node = if q > 0 { quat_levels(xy, &sig[so..so + 3 * N * q], pos, q) } else { pos };
-        let s = so + 3 * N * q;
-        let t = q + 1;
-        let (x, y) = halves(xy);
-        if t % 2 == 1 {
-            load_sibling(x, sig, s, node);
-        } else {
-            load_sibling(y, sig, s, node);
-        }
-        climb_bin_tail(xy, sig, s, node, t, n, out, o);
+        return;
     }
+    if q > 0 {
+        node = quat_level(xy, sig, s, node, q, PREFIX + N * (((node >> 2) & 1) as usize));
+        s += 3 * N;
+        t += 1;
+    }
+    let (x, y) = halves(xy);
+    if t % 2 == 1 {
+        load_sibling(x, sig, s, node);
+    } else {
+        load_sibling(y, sig, s, node);
+    }
+    climb_bin_tail(xy, sig, s, node, t, n, out, o);
 }
 
 /// Chain step at position `p`: hashes `a`'s value into `b`'s value slot.
@@ -738,31 +672,14 @@ fn layer(
     buf[N] = WOTS_PK;
     let n = if j + 1 < p.layers as usize { h - q - 1 } else { h - q };
     let so = o + 4 + N * l;
-    let pure_bin = (q == 0) & (n > 0);
-    if pure_bin {
-        if leaf & 1 == 0 {
-            sha256_to(&[&buf[..PREFIX + N * l]], xy, PREFIX);
-            put_2x8_le(xy, PREFIX + N, sig, so);
-        } else {
-            sha256_to(&[&buf[..PREFIX + N * l]], xy, PREFIX + N);
-            put_2x8(xy, PREFIX, sig, so);
-        }
-        if j + 1 < p.layers as usize {
-            let top = ((leaf >> (h - 1)) % 2) as usize;
-            climb_bin_tail(xy, sig, so, leaf, 1, n, buf, PREFIX + N * top);
-            put(buf, PREFIX + N * (1 - top), sig, so + N * (h - 1));
-        } else {
-            climb_bin_tail(xy, sig, so, leaf, 1, n, buf, 0);
-        }
+    let leaf_off = if (q == 0) & (n > 0) { PREFIX + N * ((leaf & 1) as usize) } else { PREFIX };
+    sha256_to(&[&buf[..PREFIX + N * l]], xy, leaf_off);
+    if j + 1 < p.layers as usize {
+        let top = ((leaf >> (h - 1)) % 2) as usize;
+        climb(xy, sig, so, leaf, q, n, buf, PREFIX + N * top);
+        put(buf, PREFIX + N * (1 - top), sig, so + N * (h + q - 1));
     } else {
-        sha256_to(&[&buf[..PREFIX + N * l]], xy, PREFIX);
-        if j + 1 < p.layers as usize {
-            let top = ((leaf >> (h - 1)) % 2) as usize;
-            climb(xy, sig, so, leaf, q, n, buf, PREFIX + N * top);
-            put(buf, PREFIX + N * (1 - top), sig, so + N * (h + q - 1));
-        } else {
-            climb(xy, sig, so, leaf, q, n, buf, 0);
-        }
+        climb(xy, sig, so, leaf, q, n, buf, 0);
     }
     true
 }
@@ -865,10 +782,5 @@ pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
             return false;
         }
     }
-    let buf = &work[2 * NB..];
-    let r0 = u64::from_le_bytes([buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7]]);
-    let p0 = u64::from_le_bytes([pk[N], pk[N + 1], pk[N + 2], pk[N + 3], pk[N + 4], pk[N + 5], pk[N + 6], pk[N + 7]]);
-    let r1 = u64::from_le_bytes([buf[8], buf[9], buf[10], buf[11], buf[12], buf[13], buf[14], buf[15]]);
-    let p1 = u64::from_le_bytes([pk[N + 8], pk[N + 9], pk[N + 10], pk[N + 11], pk[N + 12], pk[N + 13], pk[N + 14], pk[N + 15]]);
-    ((r0 ^ p0) | (r1 ^ p1)) == 0
+    work[2 * NB..2 * NB + N] == pk[N..]
 }
