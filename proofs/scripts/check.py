@@ -155,6 +155,7 @@ def aeneas_env():
 
 
 REQUIRED_MODULES = (
+    "Fv.Theorems.Binding",
     "Fv.Security.Statements",
 )
 
@@ -207,6 +208,23 @@ PROVED_THEOREMS = [
     "Fv.Sets.checked",
     "Fv.sign_complete",
     "Fv.sign_complete_honest",
+    "Fv.Params.enc_length",
+    "Fv.Params.enc_B34_37C",
+    "Fv.Params.enc_B32_37",
+    "Fv.Params.decode_enc",
+    "Fv.Params.enc_injective",
+    "Fv.bindInput_injective",
+    "Fv.boundSeed_sep",
+    "Fv.verifyT_log_tail_tweakInput",
+    "Fv.verifyT_log_tail_take16",
+    "Fv.verifyT_log_mem",
+    "Fv.verifyT_tail_first16_ne",
+    "Fv.verifyT_log_disjoint",
+    "Fv.verifyT_sep",
+    "Fv.pkRoot_eq_trunc_honestRootInput",
+    "Fv.verifyT_accept_root_preimage",
+    "Fv.cross_set_forgery",
+    "Fv.cross_set_replay",
 ]
 
 REFINE_THEOREMS = [
