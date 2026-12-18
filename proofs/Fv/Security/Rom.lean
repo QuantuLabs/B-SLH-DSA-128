@@ -264,7 +264,7 @@ theorem verifyT_log_head1 {p : Params} {seed root ctx msg sig : Bytes}
   simp only [Traced.log_bind, boundSeedT_val, boundSeedT_log, hash_log]
   split <;> simp
 
-private theorem nnq_le_antisymm {a b : NNQ} (h1 : a ≤ b) (h2 : b ≤ a) : a = b := by
+theorem nnq_le_antisymm {a b : NNQ} (h1 : a ≤ b) (h2 : b ≤ a) : a = b := by
   refine Quotient.inductionOn₂ a b (fun x y h1 h2 => ?_) h1 h2
   have h1' : x.num * y.den ≤ y.num * x.den := h1.val
   have h2' : y.num * x.den ≤ x.num * y.den := h2.val
@@ -272,11 +272,11 @@ private theorem nnq_le_antisymm {a b : NNQ} (h1 : a ≤ b) (h2 : b ≤ a) : a = 
   change x.num * y.den = y.num * x.den
   omega
 
-private theorem prob_eq_one_imp {α : Type} {d : Dist α} {P Q : α → Prop}
+theorem prob_eq_one_imp {α : Type} {d : Dist α} {P Q : α → Prop}
     (hP : prob d P = 1) (himp : ∀ a, P a → Q a) : prob d Q = 1 :=
   nnq_le_antisymm (prob_le_one d Q) (hP ▸ prob_mono d himp)
 
-private theorem prob_not_eq_zero {α : Type} {d : Dist α} {P : α → Prop}
+theorem prob_not_eq_zero {α : Type} {d : Dist α} {P : α → Prop}
     (hP : prob d P = 1) : prob d (fun a => ¬ P a) = 0 := by
   have hadd : prob d P + prob d (fun a => ¬ P a) = 1 := by
     calc prob d P + prob d (fun a => ¬ P a)
@@ -295,7 +295,7 @@ private theorem prob_not_eq_zero {α : Type} {d : Dist α} {P : α → Prop}
   rw [eq_iff]
   omega
 
-private theorem prob_and_of_prob_one {α : Type} {d : Dist α} {P Q : α → Prop}
+theorem prob_and_of_prob_one {α : Type} {d : Dist α} {P Q : α → Prop}
     (hP : prob d P = 1) : prob d Q = prob d (fun a => P a ∧ Q a) := by
   have h1 : prob d (fun a => P a ∧ Q a) ≤ prob d Q := prob_mono d fun _ h => h.2
   have h2 : prob d Q ≤ prob d (fun a => P a ∧ Q a) := by
@@ -312,7 +312,7 @@ private theorem prob_and_of_prob_one {α : Type} {d : Dist α} {P Q : α → Pro
   exact nnq_le_antisymm h2 h1
 
 /-- Soundness invariant of `evalVerify`. -/
-private theorem evalVerify_invariant (p : Params) (pk ctx msg sig : Bytes)
+theorem evalVerify_invariant (p : Params) (pk ctx msg sig : Bytes)
     (detLookup : Bytes → Option (Vector UInt8 32)) :
     ∀ (fuel n : Nat) (tbl : List (Bytes × Vector UInt8 32)),
       p.hashCalls ≤ n + fuel →
@@ -677,7 +677,7 @@ def EvForsHit (p : Params) (Ds : List (Vector UInt8 32)) (o : IdealOutcome) : Pr
 
 /-! ## Agreement between `lookupHonest` and `lookupExposed` outside hidden inputs -/
 
-private theorem lookupExposed_eq_some_iff {p : Params} (hv : p.Valid) {seed : Bytes}
+theorem lookupExposed_eq_some_iff {p : Params} (hv : p.Valid) {seed : Bytes}
     (hseed : seed.length = 16)
     {Y_pub Y_exp : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     {Ds : List (Vector UInt8 32)} {u : Bytes} {v : Vector UInt8 32} :
@@ -737,7 +737,7 @@ theorem lookupHonest_eq_lookupExposed {p : Params} (hv : p.Valid) {seed skSeed :
       have hnone := lookupHonest_eq_none_iff.mp hL a hdom
       exact absurd (hu.trans hin.symm) hnone
 
-private theorem detReal_eq_detIdeal {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+theorem detReal_eq_detIdeal {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
     (hseed : seed.length = 16)
     {Y_pub Y_exp Y_hid : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     (hpub : ValidPubTable p Y_pub wctr) {Ds : List (Vector UInt8 32)}
@@ -747,7 +747,7 @@ private theorem detReal_eq_detIdeal {p : Params} (hv : p.Valid) {seed skSeed : B
       detIdeal p seed Y_pub Y_exp wctr Ds signed u := by
   simp only [detReal, detIdeal, lookupHonest_eq_lookupExposed hv hseed hpub hnot]
 
-private theorem detIdeal_bindInput {p : Params} (hv : p.Valid) {seed : Bytes}
+theorem detIdeal_bindInput {p : Params} (hv : p.Valid) {seed : Bytes}
     (hseed : seed.length = 16) {Y_pub Y_exp : Adrs → Vector UInt8 32}
     {wctr : Nat → Nat → Bytes → Bytes} {Ds : List (Vector UInt8 32)}
     (signed : List (Bytes × Vector UInt8 32)) :
@@ -757,7 +757,7 @@ private theorem detIdeal_bindInput {p : Params} (hv : p.Valid) {seed : Bytes}
     exact ⟨.params, ⟨trivial, fun h => by cases h⟩, rfl, rfl, rfl⟩
   simp [detIdeal, hle]
 
-private theorem detReal_bindInput {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+theorem detReal_bindInput {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
     (hseed : seed.length = 16) {Y_pub Y_sec : Adrs → Vector UInt8 32}
     {wctr : Nat → Nat → Bytes → Bytes} (signed : List (Bytes × Vector UInt8 32)) :
     detReal p seed skSeed Y_pub Y_sec wctr signed (bindInput p seed) = some (Y_pub .params) := by
@@ -766,7 +766,7 @@ private theorem detReal_bindInput {p : Params} (hv : p.Valid) {seed skSeed : Byt
     lookupHonest_honestInputY hv hseed hdom
   simp [detReal, hlh]
 
-private theorem boundSeed_tmpHashModel_detIdeal {p : Params} (hv : p.Valid) {seed : Bytes}
+theorem boundSeed_tmpHashModel_detIdeal {p : Params} (hv : p.Valid) {seed : Bytes}
     (hseed : seed.length = 16) {Y_pub Y_exp : Adrs → Vector UInt8 32}
     {wctr : Nat → Nat → Bytes → Bytes} {Ds : List (Vector UInt8 32)}
     (signed tbl : List (Bytes × Vector UInt8 32)) :
@@ -927,7 +927,7 @@ private theorem runAdvIdeal_inv (p : Params) (seed : Bytes)
 
 /-! ## Step 1: Coupling `realInner` to `idealInner` until `EvBadR ∨ EvBadSec` -/
 
-private theorem evalVerify_coupled {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+theorem evalVerify_coupled {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
     (hseed : seed.length = 16)
     {Y_pub Y_exp Y_hid : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     (hpub : ValidPubTable p Y_pub wctr) {Ds : List (Vector UInt8 32)}
@@ -1148,7 +1148,7 @@ private theorem evalVerify_coupled {p : Params} (hv : p.Valid) {seed skSeed : By
         exact evalVerify_coupled hv hseed hpub signed ctx msg sig entries hsigned_nh fuel (idx0 + 1)
           ((u0, v) :: tbl) (by omega) hpref' htbl_nh'
 
-private theorem finishVerify_coupled {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+theorem finishVerify_coupled {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
     (hseed : seed.length = 16)
     {Y_pub Y_exp Y_hid : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     (hpub : ValidPubTable p Y_pub wctr) {Ds : List (Vector UInt8 32)}
@@ -1961,7 +1961,7 @@ def isMsgInputFor (seed root ctx msg u : Bytes) : Bool :=
   u.length == 66 + ctx.length + msg.length &&
   u == msgInput seed root (slice u 28 16) ctx msg (u.drop (62 + ctx.length + msg.length))
 
-private theorem isMsgInputFor_of_eq {seed root r ctx msg ctr : Bytes}
+theorem isMsgInputFor_of_eq {seed root r ctx msg ctr : Bytes}
     (hs : seed.length = 16) (hroot : root.length = 16) (hr : r.length = 16) (hc : ctr.length = 4) :
     isMsgInputFor seed root ctx msg (msgInput seed root r ctx msg ctr) = true := by
   have hpre : (seed ++ Adrs.msgDigest.encode ++ (r ++ root ++ [0, UInt8.ofNat ctx.length] ++ ctx ++ msg)).length =
@@ -1981,7 +1981,7 @@ private theorem isMsgInputFor_of_eq {seed root r ctx msg ctr : Bytes}
   simp only [isMsgInputFor, hlen, beq_self_eq_true, Bool.true_and, beq_iff_eq]
   rw [slice_msgInput_r hs hr, hdrop]
 
-private theorem isMsgInputFor_disj {seed root ctx1 msg1 ctx2 msg2 u : Bytes}
+theorem isMsgInputFor_disj {seed root ctx1 msg1 ctx2 msg2 u : Bytes}
     (hs : seed.length = 16) (hroot : root.length = 16)
     (hc1 : ctx1.length ≤ 255) (hc2 : ctx2.length ≤ 255)
     (h1 : isMsgInputFor seed root ctx1 msg1 u = true)
@@ -2204,7 +2204,7 @@ private theorem prob_ideal_badR_le {p : Params} {seed : Bytes} (hseed : seed.len
   exact h
 
 /-- Bound 3 helper: a single fresh uniform digest hits `HitsTargetCol` with probability `≤ 2^(−128)`. -/
-private theorem prob_unifDigestVec_hitsTargetCol_le {p : Params} (hv : p.Valid)
+theorem prob_unifDigestVec_hitsTargetCol_le {p : Params} (hv : p.Valid)
     (Y_pub Y_sec : Adrs → Vector UInt8 32) (u : Bytes) :
     prob unifDigestVec (fun v => HitsTargetCol p Y_pub Y_sec u v) ≤
       ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) := by
@@ -2221,7 +2221,7 @@ private theorem prob_unifDigestVec_hitsTargetCol_le {p : Params} (hv : p.Valid)
     exact zero_le _
 
 /-- Generic fresh-draw union bound over `evalVerify`. -/
-private theorem evalVerify_fresh_event_le (p : Params) (pk ctx msg sig : Bytes)
+theorem evalVerify_fresh_event_le (p : Params) (pk ctx msg sig : Bytes)
     (detLookup : Bytes → Option (Vector UInt8 32))
     (E : Bytes → Vector UInt8 32 → Prop) (B : NNQ)
     (hE : ∀ u, prob unifDigestVec (fun v => E u v) ≤ B) :
@@ -2267,7 +2267,7 @@ private theorem evalVerify_fresh_event_le (p : Params) (pk ctx msg sig : Bytes)
 
 /-- Generic fresh-draw union bound over `finishVerify` (`tblFinal` gets `≤ p.hashCalls − 1 ≤ p.hashCalls`
 fresh draws; `tblPre` gets `≤ 1` fresh draw). -/
-private theorem finishVerify_fresh_final_le {p : Params} (hv : p.Valid) (seed root : Bytes)
+theorem finishVerify_fresh_final_le {p : Params} (hv : p.Valid) (seed root : Bytes)
     (detLookup : Bytes → Option (Vector UInt8 32)) (ctx msg sig : Bytes)
     (E : Bytes → Vector UInt8 32 → Prop) (B : NNQ)
     (hE : ∀ u, prob unifDigestVec (fun v => E u v) ≤ B)
@@ -2315,7 +2315,7 @@ private theorem finishVerify_fresh_final_le {p : Params} (hv : p.Valid) (seed ro
     have hf : ¬ (∃ kv ∈ tbl, E kv.1 kv.2) := fun ⟨kv, hmem, h⟩ => hnone kv hmem h
     rw [ite_eq_right hf]; exact zero_le _
 
-private theorem finishVerify_fresh_pre_le (p : Params) (seed root : Bytes)
+theorem finishVerify_fresh_pre_le (p : Params) (seed root : Bytes)
     (detLookup : Bytes → Option (Vector UInt8 32)) (ctx msg sig : Bytes)
     (E : Bytes → Vector UInt8 32 → Prop) (B : NNQ)
     (hE : ∀ u, prob unifDigestVec (fun v => E u v) ≤ B)
@@ -2481,7 +2481,7 @@ private theorem prob_ideal_forsHit_le {p : Params} (hv : p.Valid) (seed : Bytes)
   rw [one_mul]
   exact le_refl _
 
-private theorem expect_le_of_prob_one {α : Type} {d : Dist α} {P : α → Prop} {f : α → NNQ} {B : NNQ}
+theorem expect_le_of_prob_one {α : Type} {d : Dist α} {P : α → Prop} {f : α → NNQ} {B : NNQ}
     (hP : prob d P = 1) (hf1 : ∀ a, f a ≤ 1) (hB : ∀ a, P a → f a ≤ B) :
     expect d f ≤ B := by
   have hnot0 : prob d (fun a => ¬ P a) = 0 := prob_not_eq_zero hP
