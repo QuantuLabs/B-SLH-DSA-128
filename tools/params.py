@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Parameter search for SLH-DSA-128B (docs/SPEC.md, draft v0.2).
+"""Parameter search for B-SLH-DSA-128 (docs/SPEC.md, draft v0.2).
 
 Enumerates hypertree shapes (1 or 2 layers), FORS+C and WOTS+C parameters and
 the number of quaternary tree levels, and reports, for a signature cap, a

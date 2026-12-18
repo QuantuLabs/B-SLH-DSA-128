@@ -1,4 +1,4 @@
-# SLH-DSA-128B
+# B-SLH-DSA-128
 
 A hash-based signature scheme for onchain verification on Solana, derived from
 SLH-DSA-SHA2-128s. Same design, same hash function and the same 128-bit level,

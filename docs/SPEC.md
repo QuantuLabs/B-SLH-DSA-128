@@ -1,10 +1,10 @@
-# SLH-DSA-128B — specification draft v0.2
+# B-SLH-DSA-128 — specification draft v0.2
 
 Status: design draft, unaudited. The byte layouts below are the ones the
 reference crates implement; they can still change before a first release. Not
 a NIST parameter set.
 
-SLH-DSA-128B keeps the structure of SLH-DSA-SHA2-128s (FIPS 205): a hypertree
+B-SLH-DSA-128 keeps the structure of SLH-DSA-SHA2-128s (FIPS 205): a hypertree
 of one-time WOTS keys certifying a few-time FORS key that signs the message
 digest, with SHA-256 as the only primitive and 16-byte hash values. Five things
 change, all to reduce the number and the size of the SHA-256 calls the verifier
