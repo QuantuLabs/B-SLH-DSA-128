@@ -77,7 +77,7 @@ if __name__ == "__main__":
     print(f"\nWOTS+C toy (w=4, l=4, sum=6): dominating pairs = {bad} of {len(words) ** 2}")
 
     rnd = random.Random(7)
-    for w, l, steps in [(16, 32, 197), (16, 32, 128), (4, 64, 56)]:
+    for w, l, steps in [(16, 32, 136), (16, 32, 197), (16, 32, 128), (4, 64, 56)]:
         digit_sum = l * (w - 1) - steps
         valid = _counts(l, w)[steps]
         bits_total = l * math.log2(w)

@@ -11,7 +11,7 @@ Model
 -----
 * n = 16 bytes everywhere (NIST category 1, as SLH-DSA-128).
 * Security of the few-time layer, per hash query of the adversary, after q
-  signing operations (SPHINCS+ submission, section 9.3.1, adapted to FORS+C).
+  signing operations (SPHINCS+ submission, section 9.3.3, adapted to FORS+C).
   The reference is the binomial form
 
       eps(q) = sum_{g >= 1} Bin(g; q, 2^-h) * (1 - (1 - 2^-a)^g)^k * 2^-z
