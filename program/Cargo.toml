@@ -1,0 +1,23 @@
+[package]
+name = "slh-dsa-fv-program"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+slh-dsa-fv = { path = "../verify" }
+pinocchio = { version = "=0.10.2", default-features = false }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+overflow-checks = true
+panic = "abort"
+
+[workspace]
