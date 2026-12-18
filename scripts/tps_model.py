@@ -1,4 +1,4 @@
-"""Throughput model of the token-transfer sample, from the measurements of `scripts/tps.sh`.
+"""Throughput model of the token-transfer example, from the measurements of `scripts/tps.sh`.
 
 Usage: python3 scripts/tps_model.py RUN_DIR. Reads RUN_DIR/{devnet,load-*,speed}.jsonl when present and prints the
 computed figures with their inputs. The limits are those of Agave 4.5.0-rc.1 (runtime/src/slot_params.rs, 200 ms slot
@@ -11,6 +11,7 @@ import statistics
 import sys
 
 SLOT_S = 0.2                       # reduce_slot_time_to_200ms
+MAINNET_SLOT_S = 0.217             # mainnet average on 18 December 2026 (getRecentPerformanceSamples)
 BLOCK_CU = 30_000_000 * 100 // 60  # 50M cost units per block
 ACCOUNT_CU = 12_000_000 * 100 // 60  # 20M per writable account per block
 ENTRY_BYTES = 10_485_760           # max_entry_bytes_per_slot
@@ -113,27 +114,31 @@ def ceilings(found):
         return
     label, per_op, base = found
     print(f"## Today's network, verified by a program (computed from the {label} figures)\n")
-    print(f"Limits: {BLOCK_CU:,} cost units per block and {ACCOUNT_CU:,} per writable account (block), {ENTRY_BYTES:,} entry"
-          f" bytes and {DATA_SHREDS:,} data shreds per {SLOT_S * 1000:.0f} ms slot; votes are not in blocks (Alpenglow).\n")
+    print(f"Limits: {BLOCK_CU:,} cost units per block, then twice that, and {ACCOUNT_CU:,} per writable account (block),"
+          f" {ENTRY_BYTES:,} entry bytes and {DATA_SHREDS:,} data shreds per slot; slots of {SLOT_S * 1000:.0f} ms (nominal)"
+          f" and {MAINNET_SLOT_S * 1000:.0f} ms (mainnet average); votes are not in blocks (Alpenglow).\n")
     print("| transfer | bytes | CU | cost units | per block by CU | by entry bytes | by data shreds | binding |"
-          " TPS (whole block) | 50% | 25% | 10% | fee (lamports) | CU / Ed25519 | cost / Ed25519 |")
-    print("|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|")
+          f" TPS at {SLOT_S * 1000:.0f} ms | at {MAINNET_SLOT_S * 1000:.0f} ms | per block, CU limit doubled | binding |"
+          f" TPS at {SLOT_S * 1000:.0f} ms | at {MAINNET_SLOT_S * 1000:.0f} ms | fee (lamports) | CU / Ed25519 | cost / Ed25519 |")
+    print("|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---|---:|---:|---:|---:|---:|")
     ed = {k: (med([x[1] for x in v]), med([x[2] for x in v])) for k, v in base.items()}
     for op, v in per_op.items():
         b, cu, cost, fee = max(x[0] for x in v), med([x[1] for x in v]), med([x[2] for x in v]), med([x[3] for x in v])
         limits = {"block CU": int(BLOCK_CU // cost) if cost else 0, "entry bytes": ENTRY_BYTES // b,
                   "data shreds": DATA_SHREDS * SHRED_PAYLOAD // b}
         binding = min(limits, key=limits.get)
-        tps = limits[binding] / SLOT_S
+        doubled = dict(limits, **{"block CU": int(2 * BLOCK_CU // cost) if cost else 0})
+        binding2 = min(doubled, key=doubled.get)
+        n, n2 = limits[binding], doubled[binding2]
         ref = ed.get("ed25519 " + op)
         ratios = f"{cu / ref[0]:,.0f} | {cost / ref[1]:.1f}" if ref else " | "
         print(f"| {op} | {b:,} | {cu:,.0f} | {cost:,.0f} | {limits['block CU']:,} | {limits['entry bytes']:,} |"
-              f" {limits['data shreds']:,} | {binding} | {tps:,.0f} | {tps / 2:,.0f} | {tps / 4:,.0f} | {tps / 10:,.0f} |"
-              f" {fee:,.0f} | {ratios} |")
+              f" {limits['data shreds']:,} | {binding} | {n / SLOT_S:,.0f} | {n / MAINNET_SLOT_S:,.0f} | {n2:,} | {binding2} |"
+              f" {n2 / SLOT_S:,.0f} | {n2 / MAINNET_SLOT_S:,.0f} | {fee:,.0f} | {ratios} |")
     for k, v in base.items():
         b, cost = max(x[0] for x in v), med([x[2] for x in v])
         print(f"| {k} (baseline) | {b:,} | {med([x[1] for x in v]):,.0f} | {cost:,.0f} | {BLOCK_CU // cost:,.0f} |"
-              f" {ENTRY_BYTES // b:,} | {DATA_SHREDS * SHRED_PAYLOAD // b:,} | | | | | | {med([x[3] for x in v]):,.0f} | 1 | 1 |")
+              f" {ENTRY_BYTES // b:,} | {DATA_SHREDS * SHRED_PAYLOAD // b:,} | | | | | | | | {med([x[3] for x in v]):,.0f} | 1 | 1 |")
     one = max((med([x[2] for x in v]) for v in per_op.values()), default=0)
     if one:
         print(f"\nOne wallet (its state account is written by each of its transfers): at most {ACCOUNT_CU // one:,.0f}"
@@ -168,8 +173,9 @@ def load(run):
     print("Full blocks: blocks whose cost reached 90% of the block limit. TPS at 200 ms = transfers per full block / 0.2 s.\n")
     print("| run | block limit | slot ms | tx sent | sent per s | landed ok | failed | full blocks |"
           " transfers per full block | cost units per full block | data shreds per full block | shreds per transfer |"
-          " entry bytes per shred | retried (did not fit) | TPS at the local slot | TPS at 200 ms | load |")
-    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
+          f" entry bytes per shred | retried (did not fit) | TPS at the local slot | TPS at {SLOT_S * 1000:.0f} ms |"
+          f" TPS at {MAINNET_SLOT_S * 1000:.0f} ms | load |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
     for p in files:
         rs = rows(p)
         s = next((r for r in rs if r.get("summary") == "load"), None)
@@ -191,7 +197,7 @@ def load(run):
               f" {s['landed_ok']:,} | {s['landed_failed']:,} | {n} | {per_block:,.0f} ({txs:,.0f} with failed) |"
               f" {mean('cost_units'):,.0f} | {sh:,.0f} | {sh / txs if txs else 0:.2f} |"
               f" {sum(data) / sum(shreds) if sum(shreds) else 0:,.0f} | {retried:,} |"
-              f" {per_block / s['slot_ms'] * 1000:,.0f} | {per_block / SLOT_S:,.0f} |"
+              f" {per_block / s['slot_ms'] * 1000:,.0f} | {per_block / SLOT_S:,.0f} | {per_block / MAINNET_SLOT_S:,.0f} |"
               f" {s['load_avg'][0]:.1f}-{s['load_avg'][1]:.1f} |")
     print()
     for p in files:

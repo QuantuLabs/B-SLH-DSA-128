@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# Token-transfer sample: builds the wallet of examples/token-transfer, measures it in LiteSVM, then on a throwaway
+# Token-transfer example: builds the wallet of examples/token-transfer, measures it in LiteSVM, then on a throwaway
 # local validator (127.0.0.1 only, ports 28001-28100, 28899-28900, 29900).
-# Usage: bash scripts/sample.sh [TUNED]. TUNED is a revision of this repository whose verify/src/lib.rs and
-# verify/src/hash.rs replace the verifier in a scratch copy, measured as two more LiteSVM lanes and deployed on the
-# local validator. Scratch files go under SAMPLE_CACHE (default ~/.cache).
+# Usage: bash scripts/sample.sh. Scratch files go under SAMPLE_CACHE (default ~/.cache).
 set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -28,35 +26,12 @@ sbf() {
   fi
 }
 
-verifier=$(bash "$repo/scripts/build-sbf.sh" | sed -n 1p)
 sbf "$ex/program/Cargo.toml" "$CARGO_TARGET_DIR/sample"
 sbf "$ex/program/Cargo.toml" "$CARGO_TARGET_DIR/sample-measure" --features measure
 wallet="$CARGO_TARGET_DIR/sample/token_transfer_sample.so"
 cargo build --release --offline --locked --manifest-path "$ex/client/Cargo.toml"
 client="$CARGO_TARGET_DIR/release/token-transfer-client"
-lanes=("current=$wallet,$verifier" "measure=$CARGO_TARGET_DIR/sample-measure/token_transfer_sample.so,$verifier")
-
-if [ $# -ge 1 ]; then
-  rev=$(git -C "$repo" rev-parse --short "$1^{commit}")
-  scratch="$cache/slh-dsa-fv-sample-tuned"
-  rm -rf "$scratch"
-  mkdir -p "$scratch/examples/token-transfer"
-  cp -R "$repo/verify" "$repo/program" "$scratch/"
-  cp -R "$ex/program" "$scratch/examples/token-transfer/"
-  git -C "$repo" show "$rev:verify/src/lib.rs" > "$scratch/verify/src/lib.rs"
-  git -C "$repo" show "$rev:verify/src/hash.rs" > "$scratch/verify/src/hash.rs"
-  echo "tuned verifier from $rev" >&2
-  CARGO_TARGET_DIR="$scratch/target" sbf "$scratch/program/Cargo.toml" "$scratch/out-verifier"
-  CARGO_TARGET_DIR="$scratch/target" sbf "$scratch/examples/token-transfer/program/Cargo.toml" "$scratch/out-wallet"
-  CARGO_TARGET_DIR="$scratch/target" sbf "$scratch/examples/token-transfer/program/Cargo.toml" "$scratch/out-measure" \
-    --features measure
-  lanes+=("tuned=$scratch/out-wallet/token_transfer_sample.so,$scratch/out-verifier/slh_dsa_fv_program.so"
-    "measure-tuned=$scratch/out-measure/token_transfer_sample.so,$scratch/out-verifier/slh_dsa_fv_program.so")
-  wallet="$scratch/out-wallet/token_transfer_sample.so"
-  verifier="$scratch/out-verifier/slh_dsa_fv_program.so"
-fi
-
-"$client" litesvm "$ex/litesvm.jsonl" "${lanes[@]}"
+"$client" litesvm "$ex/litesvm.jsonl" "litesvm=$wallet" "measure=$CARGO_TARGET_DIR/sample-measure/token_transfer_sample.so"
 
 mkdir -p "$cache/slh-dsa-fv-localnet"
 work=$(mktemp -d "$cache/slh-dsa-fv-localnet/sample.XXXXXX")
@@ -99,8 +74,7 @@ cc -O2 -Wall -dynamiclib -o "$work/loopback.dylib" "$repo/localnet/loopback.c"
 env -u SOLANA_METRICS_CONFIG DYLD_INSERT_LIBRARIES="$work/loopback.dylib" "$bin/solana-test-validator" \
   --config "$work/config.yml" --ledger "$work/ledger" --mint "$("$bin/solana-keygen" pubkey "$work/payer.json")" \
   --bind-address 127.0.0.1 --rpc-port 28899 --faucet-port 29900 --gossip-port 28001 \
-  --dynamic-port-range 28010-28100 --upgradeable-program "$("$client" verifier-id)" "$verifier" none \
-  --quiet > "$work/validator.out" 2>&1 &
+  --dynamic-port-range 28010-28100 --quiet > "$work/validator.out" 2>&1 &
 pid=$!
 for i in $(seq 120); do
   kill -0 "$pid"
@@ -122,4 +96,4 @@ echo "local validator pid $pid, genesis $genesis, $("$bin/solana-test-validator"
 
 "$bin/solana" program deploy "$wallet" --program-id "$work/program.json" --buffer "$work/buffer.json" --use-rpc "${cli[@]}" >&2
 "$client" localnet "$ex/localnet.jsonl" "$url" "$work/payer.json" "$("$bin/solana-keygen" pubkey "$work/program.json")" \
-  "$wallet" "$verifier"
+  "$wallet"

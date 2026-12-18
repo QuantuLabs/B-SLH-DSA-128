@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Throughput of the token-transfer sample: native verification speed, a sustained-rate run on a throwaway local
+# Throughput of the token-transfer example: native verification speed, a sustained-rate run on a throwaway local
 # validator (127.0.0.1 only, ports 38001-38100, 38899-38900, 39900), the devnet measurement, and the model.
-# Usage: bash scripts/tps.sh [REV]. REV is a revision whose verify/src/lib.rs and verify/src/hash.rs replace the
-# verifier everywhere (default: this checkout). Environment:
-#   TPS_OUT       output directory (default ~/.cache/slh-dsa-fv-tps/run-REV)
+# Usage: bash scripts/tps.sh. Environment:
+#   TPS_OUT       output directory (default ~/.cache/slh-dsa-fv-tps/run-REV, REV from git describe --dirty)
 #   TPS_PARTS     parts to run, among speed,slots,load,devnet,model (default all)
 #   TPS_WALLETS   wallets of each local run (default 48), TPS_PER_WALLET transfers each (default 200), sent one nonce
 #                 level at a time, TPS_GAP_US microseconds apart (default 3000)
@@ -14,7 +13,7 @@ set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cache="$HOME/.cache/slh-dsa-fv-tps"
-rev=$(git -C "$repo" rev-parse --short "${1:-HEAD}^{commit}")
+rev=$(git -C "$repo" describe --always --dirty)
 out="${TPS_OUT:-$cache/run-$rev}"
 parts="${TPS_PARTS:-speed,slots,load,devnet,model}"
 keys="${TPS_KEYS:-$cache/keys}"
@@ -29,32 +28,22 @@ has() { [[ ",$parts," == *",$1,"* ]]; }
 log() { echo "$(date '+%H:%M:%S') $*" | tee -a "$out/tps.log" >&2; }
 mkdir -p "$out"
 
-# Scratch copy whose verifier comes from REV.
-src="$cache/src-$rev"
-rm -rf "$src"
-mkdir -p "$src/examples"
-cp -R "$repo/verify" "$repo/sign" "$repo/program" "$src/"
-cp -R "$repo/examples/token-transfer" "$src/examples/"
-rm -f "$src/examples/token-transfer/"*.jsonl
-git -C "$repo" show "$rev:verify/src/lib.rs" > "$src/verify/src/lib.rs"
-git -C "$repo" show "$rev:verify/src/hash.rs" > "$src/verify/src/hash.rs"
-export CARGO_TARGET_DIR="$cache/target-$rev"
+ex="$repo/examples/token-transfer"
+export CARGO_TARGET_DIR="$cache/target"
 sbf() {
   cargo-build-sbf --manifest-path "$1" --tools-version v1.57 --skip-tools-install --offline --arch v3 --sbf-out-dir "$2" \
     -- --locked > "$2.log" 2>&1 || { cat "$2.log" >&2; return 1; }
   ! grep -q "maximum allowed frame space" "$2.log"
 }
-sbf "$src/program/Cargo.toml" "$out/verifier"
-sbf "$src/examples/token-transfer/program/Cargo.toml" "$out/wallet"
+sbf "$ex/program/Cargo.toml" "$out/wallet"
 wallet="$out/wallet/token_transfer_sample.so"
-verifier="$out/verifier/slh_dsa_fv_program.so"
-cargo build -q --release --offline --locked --manifest-path "$src/examples/token-transfer/client/Cargo.toml"
+cargo build -q --release --offline --locked --manifest-path "$ex/client/Cargo.toml"
 client="$CARGO_TARGET_DIR/release/token-transfer-client"
-log "verifier from $rev, wallet $(shasum -a 256 "$wallet" | cut -c1-16), $(wc -c < "$wallet" | tr -d ' ') B, load $(sysctl -n vm.loadavg)"
+log "tree $rev, wallet $(shasum -a 256 "$wallet" | cut -c1-16), $(wc -c < "$wallet" | tr -d ' ') B, load $(sysctl -n vm.loadavg)"
 
 if has speed; then
   PQCLEAN=$(ls -d "$HOME"/.cargo/registry/src/*/pqcrypto-mldsa-0.1.2/pqclean 2>/dev/null | head -1) \
-    cargo build -q --release --offline --manifest-path "$src/examples/token-transfer/speed/Cargo.toml"
+    cargo build -q --release --offline --locked --manifest-path "$ex/speed/Cargo.toml"
   "$CARGO_TARGET_DIR/release/verify-speed" "$out/speed.jsonl" 3 | tee -a "$out/tps.log"
 fi
 
@@ -92,8 +81,7 @@ start() {
   env -u SOLANA_METRICS_CONFIG DYLD_INSERT_LIBRARIES="$work/loopback.dylib" "$bin/solana-test-validator" \
     --config "$work/config.yml" --ledger "$work/ledger" --mint "$("$bin/solana-keygen" pubkey "$work/payer.json")" \
     --bind-address 127.0.0.1 --rpc-port 38899 --faucet-port 39900 --gossip-port 38001 \
-    --dynamic-port-range 38010-38100 --upgradeable-program "$("$client" verifier-id)" "$verifier" none \
-    --quiet "$@" > "$work/validator.out" 2>&1 &
+    --dynamic-port-range 38010-38100 --quiet "$@" > "$work/validator.out" 2>&1 &
   pid=$!
   for i in $(seq 120); do
     kill -0 "$pid"
@@ -144,7 +132,7 @@ load() {
   shift 2
   start "$@"
   "$client" load "$out/load-$tag.jsonl" "$url" "$work/payer.json" "$("$bin/solana-keygen" pubkey "$work/program.json")" \
-    "$wallet" "$verifier" "${TPS_WALLETS:-48}" "${TPS_PER_WALLET:-200}" "$op" "${TPS_GAP_US:-3000}" 2>> "$out/tps.log" \
+    "$wallet" "${TPS_WALLETS:-48}" "${TPS_PER_WALLET:-200}" "$op" "${TPS_GAP_US:-3000}" 2>> "$out/tps.log" \
     | tee -a "$out/tps.log"
   stop "$tag"
 }
@@ -158,7 +146,7 @@ fi
 if has devnet && [ "${TPS_DEVNET:-}" = local ]; then
   start
   "$client" devnet "$out/devnet-rehearsal.jsonl" "$url" "$work/payer.json" \
-    "$("$bin/solana-keygen" pubkey "$work/program.json")" "$wallet" "$verifier" 2>> "$out/tps.log" | tee -a "$out/tps.log"
+    "$("$bin/solana-keygen" pubkey "$work/program.json")" "$wallet" 2>> "$out/tps.log" | tee -a "$out/tps.log"
   stop rehearsal
 elif has devnet && [ "${TPS_DEVNET:-}" = 1 ]; then
   dcli=(--url "$devnet_url" --keypair "$keys/devnet-payer.json" --config "$cache/devnet-config.yml")
@@ -175,7 +163,7 @@ elif has devnet && [ "${TPS_DEVNET:-}" = 1 ]; then
       "${dcli[@]}" | tee -a "$out/tps.log"
   fi
   log "devnet deployed, balance $(solana balance "${dcli[@]}")"
-  "$client" devnet "$out/devnet.jsonl" "$devnet_url" "$keys/devnet-payer.json" "$id" "$wallet" "$verifier" \
+  "$client" devnet "$out/devnet.jsonl" "$devnet_url" "$keys/devnet-payer.json" "$id" "$wallet" \
     2>> "$out/tps.log" | tee -a "$out/tps.log"
   log "devnet done, balance $(solana balance "${dcli[@]}")"
 fi
