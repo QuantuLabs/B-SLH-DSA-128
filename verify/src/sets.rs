@@ -1,35 +1,37 @@
-//! Candidate parameter sets and the table indexed by the program's set byte.
-use crate::{Params, FV_128_4K, FV_128_8K};
+//! Parameter sets: toy sets for tests and the full sets indexed by the program's set byte.
+use crate::Params;
 
-macro_rules! set {
-    ($name:ident, $h:expr, $k:expr, $a:expr, $z:expr, $w:expr, $l:expr, $s:expr, $len:expr, $calls:expr) => {
-        pub const $name: Params = Params {
-            tree_heights: &$h,
-            tree_bits: 1,
-            fors_trees: $k,
-            fors_height: $a,
-            fors_bits: 1,
-            zero_bits: $z,
-            wots_bits: $w,
-            wots_chains: $l,
-            wots_steps: $s,
-        };
-        const _: () = assert!($name.is_valid() && $name.signature_len() == $len && $name.hash_calls() == $calls);
-    };
+#[allow(clippy::too_many_arguments)]
+const fn set(h: [u8; 2], q: [u8; 2], k: u8, a: u8, fq: u8, z: u8, lgw: u8, l: u8, t: u16) -> Params {
+    let layers = if h[1] == 0 { 1 } else { 2 };
+    Params {
+        layers,
+        tree_heights: h,
+        tree_quat: q,
+        fors_trees: k,
+        fors_height: a,
+        fors_quat: fq,
+        zero_bits: z,
+        wots_bits: lgw,
+        wots_chains: l,
+        wots_steps: t,
+    }
 }
 
-set!(Q28_B, [16, 17], 5, 20, 24, 3, 43, 76, 3608, 296);
-set!(Q28_C, [15, 16], 5, 21, 22, 3, 43, 84, 3656, 315);
-set!(Q24_A, [14, 16], 6, 17, 22, 3, 43, 76, 3608, 296);
-set!(Q24_B, [21], 7, 19, 20, 2, 64, 51, 3620, 216);
-set!(Q24_C, [21], 6, 21, 24, 2, 64, 51, 3492, 208);
+pub const B24_A: Params = set([21, 0], [0, 0], 6, 21, 2, 24, 2, 64, 51);
+pub const B28_A: Params = set([16, 17], [0, 0], 5, 20, 1, 24, 3, 43, 76);
 
-pub const ALL: [(&str, &Params); 7] = [
-    ("FV_128_4K", &FV_128_4K),
-    ("FV_128_8K", &FV_128_8K),
-    ("Q28_B", &Q28_B),
-    ("Q28_C", &Q28_C),
-    ("Q24_A", &Q24_A),
-    ("Q24_B", &Q24_B),
-    ("Q24_C", &Q24_C),
-];
+const _: () = assert!(B24_A.is_valid() && B24_A.signature_len() == 3688 && B24_A.hash_calls() == 189);
+const _: () = assert!(B28_A.is_valid() && B28_A.signature_len() == 3692 && B28_A.hash_calls() == 284);
+
+pub const TOY_A: Params = set([3, 4], [1, 2], 3, 3, 1, 4, 2, 64, 96);
+pub const TOY_B: Params = set([4, 2], [0, 0], 4, 1, 0, 0, 3, 43, 150);
+pub const TOY_C: Params = set([6, 0], [3, 0], 5, 4, 1, 3, 4, 32, 240);
+pub const TOY_D: Params = set([5, 0], [0, 0], 2, 5, 2, 0, 2, 64, 96);
+
+const _: () = assert!(TOY_A.is_valid() && TOY_B.is_valid() && TOY_C.is_valid() && TOY_D.is_valid());
+
+pub const TOYS: [(&str, &Params); 4] = [("TOY_A", &TOY_A), ("TOY_B", &TOY_B), ("TOY_C", &TOY_C), ("TOY_D", &TOY_D)];
+
+/// Full sets, in the order of the program's set byte.
+pub const ALL: [(&str, &Params); 2] = [("B24_A", &B24_A), ("B28_A", &B28_A)];
