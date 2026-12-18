@@ -1,4 +1,4 @@
-//! SLH-DSA-128B verifier: `no_std`, no allocation, safe Rust apart from the hash primitive.
+//! SLH-DSA-128B verifier: `no_std`, no allocation, safe Rust apart from the hash primitives.
 #![no_std]
 #![allow(clippy::manual_is_multiple_of)]
 
@@ -218,21 +218,11 @@ fn sum_4bit_pair(c0: u64, c1: u64) -> u64 {
 #[inline(always)]
 pub fn wots_sum(c: &[u64; 5], l: usize, lgw: usize) -> u32 {
     let w1 = (1u64 << lgw) - 1;
-    let s = if lgw == 2 && l == 64 {
-        sum_2bit_pair(c[0], c[1])
-    } else if lgw == 4 && l == 32 {
-        sum_4bit_pair(c[0], c[1])
-    } else if lgw == 3 && l == 43 {
-        let c0 = c[0];
-        let c1 = c[1];
-        let v1 = ((c0 & 1) << 62) | (c1 >> 2);
-        let d42 = ((c1 & 3) << 1) | (c[2] >> 63);
-        sum_3bit_pair(c0 >> 1, v1) + d42
-    } else if 64 % lgw == 0 {
+    let mut s = 0u64;
+    if 64 % lgw == 0 {
         let nb = l * lgw;
         let full = nb / 64;
         let rem = nb % 64;
-        let mut s = 0u64;
         let mut i = 0;
         while i < full {
             s += word_digit_sum(c[i], lgw);
@@ -241,16 +231,13 @@ pub fn wots_sum(c: &[u64; 5], l: usize, lgw: usize) -> u32 {
         if rem > 0 {
             s += word_digit_sum((c[full] >> (64 - rem)) << (64 - rem), lgw);
         }
-        s
     } else {
-        let mut s = 0u64;
         let mut i = 0;
         while i < l {
             s += bits(c, i * lgw, lgw);
             i += 1;
         }
-        s
-    };
+    }
     (l as u64 * w1 - s) as u32
 }
 

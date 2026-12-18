@@ -69,9 +69,8 @@ pub fn sha256_to(parts: &[&[u8]], out: &mut [u8], o: usize) {
 /// Writes `SHA-256(buf[..pre] ∥ before ∥ buf[pre..pre + mid] ∥ after)` to `buf[out_off..out_off + 32]`.
 ///
 /// Panics if `pre + mid > buf.len()` or `out_off + 32 > buf.len()`. Input and output regions inside `buf` may
-/// overlap: every input byte is read before any output byte is written. On Solana this is guaranteed by Agave's
-/// `SyscallHash` (`solana-syscalls-4.3.2/src/lib.rs:2757-2786`), which hashes every `VmSlice` in `vals` before
-/// mapping `result_addr` and calling `result.write_copy_of_slice(hasher.result().as_ref())`; the host
+/// overlap: every input byte is read before any output byte is written. On Solana this relies on the runtime's
+/// `sol_sha256` hashing every input slice before it writes the result, as Agave's `SyscallHash` does; the host
 /// implementation computes the full 32-byte digest before copying it into `buf[out_off..out_off + 32]`.
 #[inline(always)]
 pub fn sha256_inplace(buf: &mut [u8], pre: usize, before: &[u8], mid: usize, after: &[u8], out_off: usize) {
@@ -93,12 +92,6 @@ pub fn sha256_inplace(buf: &mut [u8], pre: usize, before: &[u8], mid: usize, aft
                 let parts = [
                     SolSlice { ptr: base as *const u8, len: pre + mid },
                     SolSlice { ptr: after.as_ptr(), len: after.len() },
-                ];
-                solana_sha256_hasher::sol_sha256(parts.as_ptr() as *const u8, 2, out);
-            } else if mid == 0 && after.is_empty() {
-                let parts = [
-                    SolSlice { ptr: base as *const u8, len: pre },
-                    SolSlice { ptr: before.as_ptr(), len: before.len() },
                 ];
                 solana_sha256_hasher::sol_sha256(parts.as_ptr() as *const u8, 2, out);
             } else if after.is_empty() {
