@@ -1,0 +1,6 @@
+[workspace]
+members = ["verify", "sign"]
+resolver = "2"
+
+[profile.dev]
+opt-level = 3
