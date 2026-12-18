@@ -99,22 +99,22 @@ theorem verifyT_log_length_le (p : Params) (pk ctx msg sig : Bytes) :
     have hE := layersCalls_eq p p.trees hne hv.trees_ok
     rw [hv.trees_length] at hE
     have hfq := hv.fq_lt
-    have hcalls : p.hashCalls = 1 + p.k * (p.a - p.fq) + layersCalls p p.trees := by
+    have hcalls : p.hashCalls = 2 + p.k * (p.a - p.fq) + layersCalls p p.trees := by
       simp only [Params.hashCalls]
       have := hv.d_pos
       omega
-    simp only [Traced.log_bind, hash_log]
+    simp only [Traced.log_bind, boundSeedT_val, boundSeedT_log, hash_log]
     split
     · simp only [Traced.log_bind, Traced.log_pure, List.length_append, List.length_cons,
         List.length_nil, forsTops_log_length, parse, parseFors_length,
         sched_length _ _ (by omega : 2 * p.fq ≤ p.a - 1)]
-      have hL := layers_log_length_le p (pk.take 16)
-        (leafIndex p (hash (msgInput (pk.take 16) (pk.drop 16) (sig.take 16) ctx msg (slice sig 16 4))).val)
+      have hL := layers_log_length_le p (boundSeed p (pk.take 16))
+        (leafIndex p (hash (msgInput (boundSeed p (pk.take 16)) (pk.drop 16) (sig.take 16) ctx msg (slice sig 16 4))).val)
         0 0 p.trees
         (parseLayers p p.trees (sig.drop (20 + p.k * p.forsPartLen)))
-        (forsTops p (pk.take 16)
-          (leafIndex p (hash (msgInput (pk.take 16) (pk.drop 16) (sig.take 16) ctx msg (slice sig 16 4))).val)
-          (hash (msgInput (pk.take 16) (pk.drop 16) (sig.take 16) ctx msg (slice sig 16 4))).val
+        (forsTops p (boundSeed p (pk.take 16))
+          (leafIndex p (hash (msgInput (boundSeed p (pk.take 16)) (pk.drop 16) (sig.take 16) ctx msg (slice sig 16 4))).val)
+          (hash (msgInput (boundSeed p (pk.take 16)) (pk.drop 16) (sig.take 16) ctx msg (slice sig 16 4))).val
           0 (parseFors (pathLen (sched p.a p.fq)) p.k (sig.drop 20))).val.flatten
       have hkf : p.k * (1 + (p.a - 1 - p.fq)) = p.k * (p.a - p.fq) := by congr 1; omega
       omega
@@ -297,7 +297,8 @@ theorem verifyT_deterministicTrace (p : Params) (pk ctx msg sig : Bytes) :
     DeterministicTrace (fun h : HashModel => @Fv.verifyT h p pk ctx msg sig) := by
   unfold Fv.verifyT
   split
-  · refine DeterministicTrace.bind (DeterministicTrace.hash _) fun dg => ?_
+  · refine DeterministicTrace.bind (DeterministicTrace.th (pk.take 16) .params p.enc) fun seed => ?_
+    refine DeterministicTrace.bind (DeterministicTrace.hash _) fun dg => ?_
     by_cases hz : zeroOK p dg = true
     · simp only [hz, ↓reduceIte]
       refine DeterministicTrace.bind (DeterministicTrace.forsTops ..) fun tops => ?_
@@ -321,10 +322,10 @@ def IsSecDomain (p : Params) (a : Adrs) : Prop :=
     | _ => False
 
 /-- Public-output key addresses: `.wotsPk` (type 1), `.tree` (type 2), `.forsTree` (type 3),
-and `.wotsDigest` (type 5) within `Adrs.InDomain p`. -/
+`.wotsDigest` (type 5), and `.params` (type 9) within `Adrs.InDomain p`. -/
 def IsPubDomain (p : Params) (a : Adrs) : Prop :=
   a.InDomain p ∧ match a with
-    | .wotsPk _ _ | .tree _ _ _ _ | .forsTree _ _ _ | .wotsDigest _ _ => True
+    | .wotsPk _ _ | .tree _ _ _ _ | .forsTree _ _ _ | .wotsDigest _ _ | .params => True
     | _ => False
 
 private theorem nodup_flatMap {α β : Type} {xs : List α} {f : α → List β}
@@ -418,9 +419,9 @@ def wotsDigestDomAdrs (p : Params) : List Adrs :=
 def secDomainAdrs (p : Params) : List Adrs :=
   wotsHashAdrs p ++ wotsPrfAdrs p ++ forsPrfAdrs p
 
-/-- Duplicate-free enumeration of all public-output key addresses (`type ∈ {1, 2, 3, 5}`). -/
+/-- Duplicate-free enumeration of all public-output key addresses (`type ∈ {1, 2, 3, 5, 9}`). -/
 def pubDomainAdrs (p : Params) : List Adrs :=
-  wotsPkAdrs p ++ treeDomAdrs p ++ forsTreeDomAdrs p ++ wotsDigestDomAdrs p
+  .params :: (wotsPkAdrs p ++ treeDomAdrs p ++ forsTreeDomAdrs p ++ wotsDigestDomAdrs p)
 
 /-- Duplicate-free enumeration of all key-determined addresses (`Adrs.InDomain p` minus `msgDigest`). -/
 def keyDomainAdrs (p : Params) : List Adrs :=
@@ -504,8 +505,8 @@ theorem mem_secDomainAdrs (p : Params) (a : Adrs) :
 
 theorem mem_pubDomainAdrs (p : Params) (a : Adrs) :
     a ∈ pubDomainAdrs p ↔ IsPubDomain p a := by
-  simp only [pubDomainAdrs, List.mem_append, mem_wotsPkAdrs, mem_treeDomAdrs, mem_forsTreeDomAdrs,
-    mem_wotsDigestDomAdrs, IsPubDomain, Adrs.InDomain]
+  simp only [pubDomainAdrs, List.mem_cons, List.mem_append, mem_wotsPkAdrs, mem_treeDomAdrs,
+    mem_forsTreeDomAdrs, mem_wotsDigestDomAdrs, IsPubDomain, Adrs.InDomain]
   cases a <;> simp [and_assoc]
 
 theorem mem_keyDomainAdrs (p : Params) (a : Adrs) :

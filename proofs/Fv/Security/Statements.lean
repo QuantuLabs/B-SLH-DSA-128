@@ -1,4 +1,5 @@
 import Fv.Security.Rom
+import Fv.Security.Concrete
 
 /-! # Pinned statements
 
@@ -8,7 +9,7 @@ theorem alone, so a change to one of those statements makes this module fail to 
 namespace Fv
 namespace Security
 
-open NNQ Dist
+open NNQ Dist Fv.Sets
 
 theorem pinned_suf_cma_extraction : ∀ [HashModel] {p : Params}, p.valid = true → ∀ {seed skSeed : Bytes},
     seed.length = 16 → ∀ (wctr : Nat → Nat → Bytes → Bytes) (qs : List SignRecord),
@@ -53,6 +54,26 @@ theorem pinned_rom_suf_cma_security_touchard : ∀ {p : Params}, p.Valid → ∀
       ofFrac (3 * Q + 2 * p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) +
         ofNat (Q + 1) * epsTouchard q p.h p.a p.k p.z :=
   @rom_suf_cma_security_touchard
+
+theorem pinned_rom_suf_cma_security_rand_bind : ∀ {p : Params}, p.Valid → ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}, ValidPubTable p Y_pub wctr →
+    ∀ (Q q : Nat) (A : Bytes → Adv Q q), prob (sufCmaGameRandBind p seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (3 * Q + 2 * p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) + ofNat (Q + 1) * epsBin q p.h p.a p.k p.z :=
+  @rom_suf_cma_security_rand_bind
+
+theorem pinned_B34_37C_suf_cma : ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}, ValidPubTable B34_37C Y_pub wctr →
+    ∀ {Q q : Nat}, q ≤ 2 ^ 34 → ∀ (A : Bytes → Adv Q q),
+    prob (sufCmaGame B34_37C seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (4 * Q + 861) (2 ^ 128) (Nat.two_pow_pos 128) :=
+  @B34_37C_suf_cma
+
+theorem pinned_B32_37_suf_cma : ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}, ValidPubTable B32_37 Y_pub wctr →
+    ∀ {Q q : Nat}, q ≤ 2 ^ 32 → ∀ (A : Bytes → Adv Q q),
+    prob (sufCmaGame B32_37 seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (4 * Q + 853) (2 ^ 128) (Nat.two_pow_pos 128) :=
+  @B32_37_suf_cma
 
 end Security
 end Fv
