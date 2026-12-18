@@ -76,9 +76,9 @@ def layerPartLen (t : Nat × Nat) : Nat := 4 + 16 * p.l + pathLen (sched t.1 t.2
 def sigLen : Nat := 20 + p.k * p.forsPartLen + (p.trees.map p.layerPartLen).sum
 
 /-- Hash calls of an accepting verification (SPEC "Verification"):
-`1 + k·(a − fq) + Σ_j (T + 2 + h_j − q_j) − (d − 1)`. -/
+`2 + k·(a − fq) + Σ_j (T + 2 + h_j − q_j) − (d − 1)` (includes step 0 parameter binding). -/
 def hashCalls : Nat :=
-  1 + p.k * (p.a - p.fq) + (p.trees.map fun t => p.T + 2 + t.1 - t.2).sum - (p.d - 1)
+  2 + p.k * (p.a - p.fq) + (p.trees.map fun t => p.T + 2 + t.1 - t.2).sum - (p.d - 1)
 
 end Params
 end Fv
