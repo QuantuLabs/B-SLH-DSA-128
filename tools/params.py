@@ -26,7 +26,7 @@ Model
   empty context.
 
 Usage: params.py [--cap LOG2Q ...] [--budget BYTES ...] [--sign LOG2 ...]
-                 [--keygen LOG2] [--glue N] [--show N]
+                 [--keygen LOG2] [--glue N] [--cache LOG2] [--show N]
 """
 import argparse
 import math
@@ -166,7 +166,7 @@ def shapes(max_h=40):
     for h0 in range(14, 31):
         yield (h0,)
     for h0 in range(4, 25):
-        for h1 in range(8, 28):
+        for h1 in range(8, 33):
             if h0 + h1 <= max_h:
                 yield (h0, h1)
 
@@ -232,9 +232,10 @@ if __name__ == "__main__":
     ap.add_argument("--sign", type=float, nargs="*", default=[22, 24, 26, 28])
     ap.add_argument("--keygen", type=float, default=34)
     ap.add_argument("--glue", type=int, default=GLUE, help="sBPF instructions per hash call")
+    ap.add_argument("--cache", type=int, default=CACHE_LEVELS, help="log2 of the top-tree level the signer keeps")
     ap.add_argument("--show", type=int, default=2)
     args = ap.parse_args()
-    GLUE = args.glue
+    GLUE, CACHE_LEVELS = args.glue, args.cache
     print(f"check: SLH-DSA-128s at 2^64 signatures -> {bits(64, 63, 12, 14, 0):.1f} bits (expected 133.7)")
     for logq in args.cap:
         for budget in args.budget:
