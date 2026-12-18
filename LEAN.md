@@ -29,6 +29,8 @@ inputs, whose SHA-256 outputs agree on the first 16 bytes (`Fv.CollidesIn`).
 | `Fv.digits_determined` | the WOTS+C decoding depends only on the first `l·lgw` bits of the digest |
 | `Fv.chain_add` | `s` chain steps then `t` steps are `s + t` steps, hash inputs included |
 | `Fv.chain_binding` | two runs of the same chain steps from different values to the same end contain a collision |
+| `Fv.wots_forgery_signed` | a WOTS+C signature accepted under the public key of a key that signed once, with digits `cs₀`: it has digits `cs₀`, or it holds on some chain the honest chain value at a position below the published one, or it and the key's computation contain a collision anywhere (`Fv.CollideAnywhere`) |
+| `Fv.wots_forgery_unused` | the same under a key that never signed: it holds an honest chain value below the chain end, or a collision anywhere |
 | `Fv.climb_authPath` | any arity schedule, 16-byte leaves: from leaf `pos`, the signer's authentication path climbs to the signer's node `pos >> Σb` at the top level (the root when `pos < 2^Σb`) |
 | `Fv.climb_binding` | any arity schedule: two different 16-byte nodes that climb from one position to the same node, with paths at least as long as the verifier reads, contain a collision |
 | `Fv.climb_binding_pair` | the same for two different (node, path) pairs, with paths exactly as long as the verifier reads |
@@ -60,7 +62,8 @@ inputs, whose SHA-256 outputs agree on the first 16 bytes (`Fv.CollidesIn`).
 
 - The security bound of [docs/SECURITY.md](docs/SECURITY.md) and any property of SHA-256: the binding
   theorems exhibit collisions, they do not say collisions are hard to find.
-- Unforgeability: no theorem reduces a forgery to a collision, a preimage or a won grinding search.
+- Unforgeability of whole signatures: only the WOTS+C step for one key is proved; no theorem combines
+  FORS, WOTS+C and the hypertree into a reduction of a forgery.
 - The Rust code: the link between `verify/src` and `Fv.verify` (phase 2: the crate does not extract with
   Charon and Aeneas yet), the Rust signer, the SBF build and the onchain program.
 - The signer's HMAC, grinding loops and counter search; the model signer takes `R` and the counters as inputs.

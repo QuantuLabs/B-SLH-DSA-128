@@ -98,6 +98,8 @@ theorem tweakInput_inj {seed : Bytes} {a : Adrs} {x y : Bytes} (h : tweakInput s
 
 variable [HashModel]
 
+@[simp] theorem hash_log (x : Bytes) : (hash x).log = [x] := rfl
+
 theorem trunc_length (x : Bytes) : (trunc x).length = 16 := by
   simp [trunc]
 
