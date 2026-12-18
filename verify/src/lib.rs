@@ -409,11 +409,9 @@ pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
         plen = 2 * N;
         j += 1;
     }
-    let mut diff = 0u8;
-    let mut b = 0;
-    while b < N {
-        diff |= root[b] ^ pk[N + b];
-        b += 1;
-    }
-    ok && diff == 0
+    let r0 = u64::from_le_bytes([root[0], root[1], root[2], root[3], root[4], root[5], root[6], root[7]]);
+    let r1 = u64::from_le_bytes([root[8], root[9], root[10], root[11], root[12], root[13], root[14], root[15]]);
+    let p0 = u64::from_le_bytes([pk[N], pk[N + 1], pk[N + 2], pk[N + 3], pk[N + 4], pk[N + 5], pk[N + 6], pk[N + 7]]);
+    let p1 = u64::from_le_bytes([pk[N + 8], pk[N + 9], pk[N + 10], pk[N + 11], pk[N + 12], pk[N + 13], pk[N + 14], pk[N + 15]]);
+    ok && ((r0 ^ p0) | (r1 ^ p1)) == 0
 }
