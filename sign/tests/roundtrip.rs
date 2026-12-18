@@ -54,11 +54,15 @@ fn toy_sets() {
         assert!(p.is_valid(), "{name}");
         let s = signer(p);
         let pk = s.public_key();
+        let seed = Some(pk[..16].try_into().unwrap());
         for ctx in [&[][..], &ctx255[..]] {
             for msg in &msgs {
-                let sig = s.sign(ctx, msg, None).unwrap();
+                let sig = s.sign(ctx, msg, seed).unwrap();
                 assert_eq!(sig.len(), p.signature_len(), "{name}");
-                assert_eq!(sig, s.sign(ctx, msg, None).unwrap(), "{name} deterministic");
+                assert_eq!(sig, s.sign(ctx, msg, seed).unwrap(), "{name} deterministic");
+                let (h1, h2) = (s.sign(ctx, msg, None).unwrap(), s.sign(ctx, msg, None).unwrap());
+                assert!(h1 != h2 && h1 != sig, "{name} hedged");
+                assert!(verify(p, &pk, ctx, msg, &h1) && verify(p, &pk, ctx, msg, &h2), "{name} hedged");
                 let (ok, n) = calls(|| verify(p, &pk, ctx, msg, &sig));
                 assert!(ok, "{name} verify");
                 assert_eq!(n, p.hash_calls(), "{name} hash calls");

@@ -180,6 +180,7 @@ fn main() {
         let keygen_cpu_s = cpu_s() - cpu;
         let (keygen_peak, held) = (PEAK.load(Relaxed) - heap0, HEAP.load(Relaxed) - heap0);
         let pk = signer.public_key();
+        let seed: [u8; 16] = pk[..16].try_into().expect("seed");
         let hash_calls = p.hash_calls();
         let mut record = |v: Value| writeln!(out, "{v}").expect("write");
         let (mut cus, mut sign_ms, mut last, mut sigs) = (Vec::new(), Vec::new(), None, Vec::new());
@@ -187,7 +188,7 @@ fn main() {
         for i in 0..count {
             let msg = message(i);
             let t = Instant::now();
-            let sig = signer.sign(b"", &msg, None).expect("sign");
+            let sig = signer.sign(b"", &msg, Some(seed)).expect("sign");
             let ms = t.elapsed().as_secs_f64() * 1e3;
             sign_ms.push(ms);
             let s = b.send(&head(id, &pk, &msg), &sig, None);
@@ -211,7 +212,7 @@ fn main() {
             for (i, sig) in sigs.iter().take(n.unwrap_or(count)).enumerate() {
                 let msg = message(i);
                 let t = Instant::now();
-                let again = pool.install(|| signer.sign(b"", &msg, None)).expect("sign");
+                let again = pool.install(|| signer.sign(b"", &msg, Some(seed))).expect("sign");
                 ms.push(t.elapsed().as_secs_f64() * 1e3);
                 if &again != sig {
                     failures += 1;

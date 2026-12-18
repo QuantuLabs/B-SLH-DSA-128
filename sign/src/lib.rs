@@ -2,10 +2,8 @@
 
 mod lanes;
 
-use hmac::{Hmac, Mac};
-use lanes::{block44, trunc4, State};
+use lanes::{block44, step, step4, Search, State};
 use rayon::prelude::*;
-use sha2::Sha256;
 use slh_dsa_fv::hash::*;
 use slh_dsa_fv::{bits, verify, words, wots_sum, Params};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,9 +29,12 @@ const CACHE: u64 = 1 << 20;
 pub enum SignError {
     /// The context is longer than 255 bytes.
     ContextTooLong,
+    /// The random source gave no bytes for a hedged signature.
+    RandomUnavailable,
     /// A randomizer or WOTS+C counter search found no value in its range.
     SearchExhausted,
-    /// The signature failed its own verification and was withheld.
+    /// A value computed twice differed, a WOTS+C counter was not the smallest, or the signature did not verify;
+    /// no signature was released.
     SelfCheckFailed,
 }
 
@@ -41,8 +42,9 @@ impl core::fmt::Display for SignError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
             SignError::ContextTooLong => "context longer than 255 bytes",
+            SignError::RandomUnavailable => "random source unavailable",
             SignError::SearchExhausted => "counter search exhausted",
-            SignError::SelfCheckFailed => "signature failed its own verification",
+            SignError::SelfCheckFailed => "signing check failed",
         })
     }
 }
@@ -117,7 +119,7 @@ impl Signer {
         let group = (1u64 << sh.s(cut)).max(LEAVES_PER_TASK).min(1 << sh.h);
         let base = (0..(1u64 << sh.h) / group)
             .into_par_iter()
-            .flat_map_iter(|m| s.tree_part(j, 0, m * group, group, cut).swap_remove(cut))
+            .flat_map_iter(|m| s.tree_part(j, 0, m * group, group, cut, false).swap_remove(cut))
             .collect();
         let top = build(base, sh, cut, sh.levels(), |t, m, c| s.nodes4(TREE, j as u8, 0, t, m, c));
         s.top = top;
@@ -132,27 +134,34 @@ impl Signer {
         pk
     }
 
-    /// `rand = None` signs deterministically (rand = PK.seed). The signature is verified before it is returned.
+    /// Signs `msg` under the context `ctx`, hedged with 16 fresh random bytes when `rand` is `None`, with `rand`
+    /// otherwise; `Some(PK.seed)` signs deterministically. No signature is released unless `P_0` and `P_1` computed
+    /// twice agree, each WOTS+C counter is the smallest that meets the sum, and the signature verifies.
     pub fn sign(&self, ctx: &[u8], msg: &[u8], rand: Option<[u8; 16]>) -> Result<Vec<u8>, SignError> {
         if ctx.len() > 255 {
             return Err(SignError::ContextTooLong);
         }
-        let sig = rayon::scope(|_| self.sign_unchecked(ctx, msg, rand.unwrap_or(self.pk_seed)))?;
+        let mut r = Zeroizing::new([0u8; 16]);
+        match rand {
+            Some(x) => *r = x,
+            None => getrandom::getrandom(&mut r[..]).map_err(|_| SignError::RandomUnavailable)?,
+        }
+        let mut sig = rayon::scope(|_| self.signature(ctx, msg, &r))?;
         if !verify(&self.p, &self.public_key(), ctx, msg, &sig) {
             return Err(SignError::SelfCheckFailed);
         }
-        Ok(sig)
+        Ok(core::mem::take(&mut *sig))
     }
 
-    fn sign_unchecked(&self, ctx: &[u8], msg: &[u8], rand: [u8; 16]) -> Result<Vec<u8>, SignError> {
+    fn signature(&self, ctx: &[u8], msg: &[u8], rand: &[u8; 16]) -> Result<Zeroizing<Vec<u8>>, SignError> {
         let p = &self.p;
         let pk = self.public_key();
-        let (k, a, fq, z) = (p.fors_trees as usize, p.fors_height as usize, p.fors_quat as usize, p.zero_bits as usize);
+        let (k, a, z) = (p.fors_trees as usize, p.fors_height as usize, p.zero_bits as usize);
         let h = p.height() as usize;
 
         let mut found = None;
         for outer in 0..=u32::MAX {
-            let r = self.randomizer(&rand, outer, ctx, msg);
+            let r = self.randomizer(rand, outer, ctx, msg);
             let mut st = State::new();
             st.update(&self.prefix(MSG_DIGEST, 0, 0));
             st.update(&r);
@@ -162,7 +171,7 @@ impl Signer {
             st.update(msg);
             let s = st.search();
             found = grind(|c| {
-                let d = s.hash4(c as u32);
+                let d = s.hash4([0, 1, 2, 3].map(|i| c as u32 + i));
                 [0, 1, 2, 3].map(|i| {
                     let d = words(&d[i]);
                     (z == 0 || bits(&d, k * a + h, z) == 0).then_some((r, c as u32 + i as u32, d))
@@ -175,29 +184,12 @@ impl Signer {
         let (r, ctr, md) = found.ok_or(SignError::SearchExhausted)?;
         let idx = bits(&md, k * a, h);
 
-        let mut sig = Vec::with_capacity(p.signature_len());
+        let mut sig = Zeroizing::new(Vec::with_capacity(p.signature_len()));
         sig.extend_from_slice(&r);
         sig.extend_from_slice(&ctr.to_be_bytes());
-        let fsh = Shape { h: a, q: fq };
-        let fl = fsh.levels();
-        let group = ((FORS_PASS >> a) as usize).clamp(1, k);
-        let mut pj = Vec::with_capacity(2 * N * k);
-        for i0 in (0..k).step_by(group) {
-            let n = group.min(k - i0);
-            let lv = part(
-                fsh,
-                (i0 as u64) << a,
-                (n as u64) << a,
-                fl - 1,
-                |x| self.fors_leaves(idx, x),
-                |t, m, c| self.nodes4(FORS_TREE, 0, idx, t, m, c),
-            );
-            for i in i0..i0 + n {
-                let x = bits(&md, i * a, a);
-                sig.extend_from_slice(&self.fors_sk(idx, ((i as u64) << a) | x));
-                auth(fsh, (((i - i0) as u64) << a) | x, |t, m| lv[t][m as usize], &mut sig);
-            }
-            pj.extend_from_slice(lv[fl - 1].as_flattened());
+        let mut pj = self.fors(idx, &md, Some(&mut sig), false);
+        if self.fors(idx, &md, None, true) != pj {
+            return Err(SignError::SelfCheckFailed);
         }
 
         let (lgw, l) = (p.wots_bits as usize, p.wots_chains as usize);
@@ -206,30 +198,33 @@ impl Signer {
         for j in 0..d {
             let sh = self.shape(j);
             let (leaf, tree) = (g % (1 << sh.h), g >> sh.h);
-            let mut st = State::new();
-            st.update(&self.prefix(WOTS_DIGEST, j as u8, g));
-            st.update(&pj);
-            let s = st.search();
+            let s = self.wots_search(j, g, &pj);
             let (ctr, cw) = grind(|c| {
-                let d = s.hash4(c as u32);
+                let d = s.hash4([0, 1, 2, 3].map(|i| c as u32 + i));
                 [0, 1, 2, 3].map(|i| {
                     let cw = words(&d[i]);
                     (wots_sum(&cw, l, lgw) == p.wots_steps as u32).then_some((c as u32 + i as u32, cw))
                 })
             })
             .ok_or(SignError::SearchExhausted)?;
+            if !self.first_counter(j, g, &pj, ctr) {
+                return Err(SignError::SelfCheckFailed);
+            }
             sig.extend_from_slice(&ctr.to_be_bytes());
             for i in 0..l {
-                let v = self.chain(j as u8, g, i as u8, self.wots_sk(j as u8, g, i as u8), 0, bits(&cw, i * lgw, lgw));
-                sig.extend_from_slice(&v);
+                sig.extend_from_slice(&self.chain(j as u8, g, i as u8, bits(&cw, i * lgw, lgw)));
             }
             if j + 1 < d {
-                let lv = self.tree_part(j, tree, 0, 1 << sh.h, sh.levels() - 1);
+                let to = sh.levels() - 1;
+                let lv = self.tree_part(j, tree, 0, 1 << sh.h, to, false);
+                if self.tree_part(j, tree, 0, 1 << sh.h, to, true)[to] != lv[to] {
+                    return Err(SignError::SelfCheckFailed);
+                }
                 auth(sh, leaf, |t, m| lv[t][m as usize], &mut sig);
-                pj = lv[sh.levels() - 1].as_flattened().to_vec();
+                pj = lv[to].as_flattened().to_vec();
             } else {
                 let first = (leaf >> sh.s(self.cut)) << sh.s(self.cut);
-                let sub = self.tree_part(j, 0, first, 1 << sh.s(self.cut), self.cut);
+                let sub = self.tree_part(j, 0, first, 1 << sh.s(self.cut), self.cut, false);
                 let get = |t: usize, m: u64| {
                     if t >= self.cut {
                         self.top[t - self.cut][m as usize]
@@ -248,15 +243,62 @@ impl Signer {
         Shape { h: self.p.tree_heights[j] as usize, q: self.p.tree_quat[j] as usize }
     }
 
+    /// `P_0`: the level below the roots of the FORS trees of instance `g0`, built in groups of trees. With `sig`,
+    /// appends the secret value and the authentication path of leaf `bits(md, i·a, a)` of each tree `i`; with
+    /// `rot`, hashes each value in another lane.
+    fn fors(&self, g0: u64, md: &[u64; 5], mut sig: Option<&mut Vec<u8>>, rot: bool) -> Vec<u8> {
+        let p = &self.p;
+        let (k, a) = (p.fors_trees as usize, p.fors_height as usize);
+        let sh = Shape { h: a, q: p.fors_quat as usize };
+        let to = sh.levels() - 1;
+        let group = ((FORS_PASS >> a) as usize).clamp(1, k);
+        let mut pj = Vec::with_capacity(2 * N * k);
+        for i0 in (0..k).step_by(group) {
+            let n = group.min(k - i0);
+            let lv = part(
+                sh,
+                (i0 as u64) << a,
+                (n as u64) << a,
+                to,
+                |x| lane_order(rot, |o| self.fors_leaves(g0, o.map(|i| x[i]))),
+                |t, m, c| lane_order(rot, |o| self.nodes4(FORS_TREE, 0, g0, t, o.map(|i| m[i]), o.map(|i| c[i]))),
+            );
+            if let Some(sig) = sig.as_mut() {
+                for i in i0..i0 + n {
+                    let x = bits(md, i * a, a);
+                    sig.extend_from_slice(&self.fors_sk(g0, ((i as u64) << a) | x));
+                    auth(sh, (((i - i0) as u64) << a) | x, |t, m| lv[t][m as usize], sig);
+                }
+            }
+            pj.extend_from_slice(lv[to].as_flattened());
+        }
+        pj
+    }
+
+    /// The search state of the WOTS+C digest of `P_j` for key `g` of layer `j`.
+    fn wots_search(&self, j: usize, g: u64, pj: &[u8]) -> Search {
+        let mut st = State::new();
+        st.update(&self.prefix(WOTS_DIGEST, j as u8, g));
+        st.update(pj);
+        st.search()
+    }
+
+    /// Whether `ctr` is the smallest counter whose WOTS+C digest of `P_j` meets the target sum, each digest computed
+    /// again from `P_j` with its counter in another lane than in the search.
+    fn first_counter(&self, j: usize, g: u64, pj: &[u8], ctr: u32) -> bool {
+        let p = &self.p;
+        let (lgw, l, t) = (p.wots_bits as usize, p.wots_chains as usize, p.wots_steps as u32);
+        let s = self.wots_search(j, g, pj);
+        (0..=ctr / 4).into_par_iter().all(|q| {
+            let c = [1, 2, 3, 0].map(|i| 4 * q + i);
+            c.into_iter().zip(s.hash4(c)).all(|(x, d)| x > ctr || (x == ctr) == (wots_sum(&words(&d), l, lgw) == t))
+        })
+    }
+
     /// `Trunc16(HMAC-SHA-256(SK.prf, rand ∥ outer ∥ 0x00 ∥ len(ctx) ∥ ctx ∥ M))`.
     fn randomizer(&self, rand: &[u8; 16], outer: u32, ctx: &[u8], msg: &[u8]) -> Node {
-        let mut mac = Hmac::<Sha256>::new_from_slice(self.sk_prf.as_slice()).unwrap();
-        mac.update(rand);
-        mac.update(&outer.to_be_bytes());
-        mac.update(&[0, ctx.len() as u8]);
-        mac.update(ctx);
-        mac.update(msg);
-        mac.finalize().into_bytes()[..N].try_into().unwrap()
+        let mac = Zeroizing::new(lanes::hmac(&self.sk_prf, &[rand, &outer.to_be_bytes(), &[0, ctx.len() as u8], ctx, msg]));
+        mac[..N].try_into().unwrap()
     }
 
     /// `PK.seed′ ∥ ADRS` with bytes 7..12 zero.
@@ -267,28 +309,26 @@ impl Signer {
         pre
     }
 
-    /// One hash call `Trunc16(SHA-256(PK.seed′ ∥ ADRS ∥ payload))`.
-    fn h(&self, typ: u8, layer: u8, index: u64, b7: u8, b8: u32, payload: &[u8]) -> Node {
-        let mut pre = self.prefix(typ, layer, index);
-        set_b7(&mut pre, b7);
-        set_b8(&mut pre, b8);
-        sha256_uncounted(&[&pre, payload])[..N].try_into().unwrap()
-    }
-
+    /// The secret value of FORS leaf `pos` of instance `g0`.
     fn fors_sk(&self, g0: u64, pos: u64) -> Node {
-        self.h(FORS_PRF, 0, g0, 0, pos as u32, &self.sk_seed[..])
+        let mut b = Zeroizing::new([0u8; 64]);
+        block44(&mut b, &self.pre(FORS_PRF, 0, g0, 0, pos as u32), &self.sk_seed);
+        step(&mut Zeroizing::new([0; 8]), &mut b);
+        b[PREFIX..PREFIX + N].try_into().unwrap()
     }
 
-    fn wots_sk(&self, j: u8, g: u64, i: u8) -> Node {
-        self.h(WOTS_PRF, j, g, i, 0, &self.sk_seed[..])
-    }
-
-    /// Applies the chain steps for positions `start .. start + steps` to `v`.
-    fn chain(&self, j: u8, g: u64, i: u8, mut v: Node, start: u64, steps: u64) -> Node {
-        for pos in start..start + steps {
-            v = self.h(WOTS_HASH, j, g, i, pos as u32, &v);
+    /// Chain `i` of WOTS key `g` of layer `j` after `steps` steps from its secret value.
+    fn chain(&self, j: u8, g: u64, i: u8, steps: u64) -> Node {
+        let mut b = Zeroizing::new([0u8; 64]);
+        let mut h = Zeroizing::new([0; 8]);
+        block44(&mut b, &self.pre(WOTS_PRF, j, g, i, 0), &self.sk_seed);
+        step(&mut h, &mut b);
+        b[..PREFIX].copy_from_slice(&self.pre(WOTS_HASH, j, g, i, 0));
+        for pos in 0..steps {
+            set_b8(&mut b[..], pos as u32);
+            step(&mut h, &mut b);
         }
-        v
+        b[PREFIX..PREFIX + N].try_into().unwrap()
     }
 
     /// `PK.seed′ ∥ ADRS`.
@@ -314,19 +354,23 @@ impl Signer {
         for (e, &gi) in ends.iter_mut().zip(&g) {
             e[..PREFIX].copy_from_slice(&self.prefix(WOTS_PK, j, gi));
         }
+        let mut b = Zeroizing::new([[0u8; 64]; 4]);
+        let mut h = Zeroizing::new([[0; 8]; 4]);
         for i in 0..l {
-            let sk = trunc4(&g.map(|gi| block44(&self.pre(WOTS_PRF, j, gi, i as u8, 0), &self.sk_seed)));
-            let mut b = [0, 1, 2, 3].map(|x| block44(&self.pre(WOTS_HASH, j, g[x], i as u8, 0), &sk[x]));
+            for (bx, &gi) in b.iter_mut().zip(&g) {
+                block44(bx, &self.pre(WOTS_PRF, j, gi, i as u8, 0), &self.sk_seed);
+            }
+            step4(&mut h, &mut b);
+            for (bx, &gi) in b.iter_mut().zip(&g) {
+                bx[..PREFIX].copy_from_slice(&self.pre(WOTS_HASH, j, gi, i as u8, 0));
+            }
             for pos in 0..w1 {
-                for bx in &mut b {
+                for bx in b.iter_mut() {
                     set_b8(bx, pos);
                 }
-                let v = trunc4(&b);
-                for (bx, vx) in b.iter_mut().zip(&v) {
-                    bx[PREFIX..PREFIX + N].copy_from_slice(vx);
-                }
+                step4(&mut h, &mut b);
             }
-            for (e, bx) in ends.iter_mut().zip(&b) {
+            for (e, bx) in ends.iter_mut().zip(b.iter()) {
                 e[PREFIX + N * i..PREFIX + N * (i + 1)].copy_from_slice(&bx[PREFIX..PREFIX + N]);
             }
         }
@@ -336,8 +380,17 @@ impl Signer {
 
     /// The FORS leaves at positions `x` of instance `g0`.
     fn fors_leaves(&self, g0: u64, x: [u64; 4]) -> [Node; 4] {
-        let sk = trunc4(&x.map(|xi| block44(&self.pre(FORS_PRF, 0, g0, 0, xi as u32), &self.sk_seed)));
-        trunc4(&[0, 1, 2, 3].map(|i| block44(&self.pre(FORS_TREE, 0, g0, 0, x[i] as u32), &sk[i])))
+        let mut b = Zeroizing::new([[0u8; 64]; 4]);
+        let mut h = Zeroizing::new([[0; 8]; 4]);
+        for (bx, &xi) in b.iter_mut().zip(&x) {
+            block44(bx, &self.pre(FORS_PRF, 0, g0, 0, xi as u32), &self.sk_seed);
+        }
+        step4(&mut h, &mut b);
+        for (bx, &xi) in b.iter_mut().zip(&x) {
+            bx[..PREFIX].copy_from_slice(&self.pre(FORS_TREE, 0, g0, 0, xi as u32));
+        }
+        step4(&mut h, &mut b);
+        core::array::from_fn(|i| b[i][PREFIX..PREFIX + N].try_into().unwrap())
     }
 
     /// Nodes `m` of level `t` of a tree (type 2) or FORS instance (type 3) from their children `c`.
@@ -349,18 +402,29 @@ impl Signer {
         }
     }
 
-    /// Levels `0 ..= to` of tree `tree` of layer `j` above its `count` leaves from `first`.
-    fn tree_part(&self, j: usize, tree: u64, first: u64, count: u64, to: usize) -> Levels {
+    /// Levels `0 ..= to` of tree `tree` of layer `j` above its `count` leaves from `first`; with `rot`, hashes each
+    /// value in another lane.
+    fn tree_part(&self, j: usize, tree: u64, first: u64, count: u64, to: usize, rot: bool) -> Levels {
         let sh = self.shape(j);
         part(
             sh,
             first,
             count,
             to,
-            |x| self.wots_leaves(j as u8, x.map(|x| (tree << sh.h) | x)),
-            |t, m, c| self.nodes4(TREE, j as u8, tree, t, m, c),
+            |x| lane_order(rot, |o| self.wots_leaves(j as u8, o.map(|i| (tree << sh.h) | x[i]))),
+            |t, m, c| lane_order(rot, |o| self.nodes4(TREE, j as u8, tree, t, o.map(|i| m[i]), o.map(|i| c[i]))),
         )
     }
+}
+
+/// `f(o)`, lane `i` hashing item `o[i]`, with the result in item order; with `rot`, item `i` moves to lane `i − 1 mod 4`.
+fn lane_order(rot: bool, f: impl FnOnce([usize; 4]) -> [Node; 4]) -> [Node; 4] {
+    if !rot {
+        return f([0, 1, 2, 3]);
+    }
+    let mut v = f([1, 2, 3, 0]);
+    v.rotate_right(1);
+    v
 }
 
 /// `Trunc16(SHA-256(input(i)))` for `i < 4`, hashed together.
@@ -465,5 +529,37 @@ mod tests {
         let below_root = s.top.len() - 1;
         s.top[..below_root].iter_mut().flatten().for_each(|n| n[0] ^= 1);
         assert_eq!(s.sign(b"", b"m", None), Err(SignError::SelfCheckFailed));
+    }
+
+    #[test]
+    fn second_computations_agree() {
+        for (name, p) in slh_dsa_fv::sets::TOYS {
+            let s = Signer::new(p, [1; 16], [2; 16], [3; 16]);
+            let md = words(&[0xa5; 32]);
+            let g0 = bits(&md, p.fors_trees as usize * p.fors_height as usize, p.height() as usize);
+            let mut sig = Vec::new();
+            let p0 = s.fors(g0, &md, Some(&mut sig), false);
+            assert_eq!(s.fors(g0, &md, None, true), p0, "{name}");
+            let sh = s.shape(0);
+            let to = sh.levels() - 1;
+            assert_eq!(s.tree_part(0, 0, 0, 1 << sh.h, to, true), s.tree_part(0, 0, 0, 1 << sh.h, to, false), "{name}");
+        }
+    }
+
+    #[test]
+    fn counter_check_accepts_only_the_first_counter() {
+        for (name, p) in slh_dsa_fv::sets::TOYS {
+            let s = Signer::new(p, [1; 16], [2; 16], [3; 16]);
+            let (j, pj) = (p.layers as usize - 1, [7u8; 32]);
+            let meets = |c: u32| {
+                let d = sha256_uncounted(&[&s.prefix(WOTS_DIGEST, j as u8, 5), &pj, &c.to_be_bytes()]);
+                wots_sum(&words(&d), p.wots_chains as usize, p.wots_bits as usize) == p.wots_steps as u32
+            };
+            let mut hits = (0..).filter(|&c| meets(c));
+            let (first, second) = (hits.next().unwrap(), hits.next().unwrap());
+            for c in 0..=second {
+                assert_eq!(s.first_counter(j, 5, &pj, c), c == first, "{name} counter {c}");
+            }
+        }
     }
 }

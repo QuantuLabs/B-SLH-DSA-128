@@ -1,6 +1,7 @@
 //! SHA-256 of four messages of equal length at once, on the ARM SHA-2 extension when the CPU has it.
 
 use sha2::digest::generic_array::GenericArray;
+use zeroize::{Zeroize, Zeroizing};
 
 pub const IV: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
 
@@ -11,6 +12,15 @@ pub struct State {
     buf: [u8; 64],
     len: usize,
     total: u64,
+}
+
+impl Zeroize for State {
+    fn zeroize(&mut self) {
+        self.h.zeroize();
+        self.buf.zeroize();
+        self.len.zeroize();
+        self.total.zeroize();
+    }
 }
 
 impl State {
@@ -26,10 +36,24 @@ impl State {
             self.total += take as u64;
             data = &data[take..];
             if self.len == 64 {
-                sha2::compress256(&mut self.h, &[GenericArray::clone_from_slice(&self.buf)]);
+                compress(&mut self.h, &self.buf);
                 self.len = 0;
             }
         }
+    }
+
+    /// SHA-256 of the absorbed bytes; the state is left padded.
+    pub fn finish(&mut self) -> [u8; 32] {
+        let bits = (self.total * 8).to_be_bytes();
+        self.buf[self.len] = 0x80;
+        self.buf[self.len + 1..].fill(0);
+        if self.len >= 56 {
+            compress(&mut self.h, &self.buf);
+            self.buf.fill(0);
+        }
+        self.buf[56..].copy_from_slice(&bits);
+        compress(&mut self.h, &self.buf);
+        digest(self.h)
     }
 
     /// SHA-256 of the absorbed bytes followed by `ends[i]`, for each `i`; the ends have equal lengths.
@@ -87,11 +111,11 @@ pub struct Search {
 }
 
 impl Search {
-    /// The digests with the counters `c .. c + 4`.
-    pub fn hash4(&self, c: u32) -> [[u8; 32]; 4] {
+    /// The digests with the counters `c[0..4]`, counter `c[i]` in lane `i`.
+    pub fn hash4(&self, c: [u32; 4]) -> [[u8; 32]; 4] {
         let mut b = [self.b; 4];
-        for (i, bi) in b.iter_mut().enumerate() {
-            bi[self.at..self.at + 4].copy_from_slice(&(c + i as u32).to_be_bytes());
+        for (bi, ci) in b.iter_mut().zip(c) {
+            bi[self.at..self.at + 4].copy_from_slice(&ci.to_be_bytes());
         }
         let mut h = [self.h; 4];
         compress4(&mut h, &b.map(|bi| bi[..64].try_into().unwrap()));
@@ -121,28 +145,62 @@ pub fn hash4<const L: usize>(m: &[[u8; L]; 4]) -> [[u8; 32]; 4] {
     h.map(digest)
 }
 
-/// The padded block of a 44-byte message `PK.seed′ ∥ ADRS ∥ value`; the value is at bytes 28..44.
-pub fn block44(prefix: &[u8; 28], value: &[u8; 16]) -> [u8; 64] {
-    let mut b = [0u8; 64];
+/// Writes to `b` the padded block of the 44-byte message `PK.seed′ ∥ ADRS ∥ value`; the value is at bytes 28..44.
+pub fn block44(b: &mut [u8; 64], prefix: &[u8; 28], value: &[u8; 16]) {
     b[..28].copy_from_slice(prefix);
     b[28..44].copy_from_slice(value);
     b[44] = 0x80;
+    b[45..62].fill(0);
     b[62] = 0x01;
     b[63] = 0x60;
-    b
 }
 
-/// `Trunc16(SHA-256)` of four padded one-block messages.
-pub fn trunc4(b: &[[u8; 64]; 4]) -> [[u8; 16]; 4] {
-    let mut h = [IV; 4];
-    compress4(&mut h, b);
-    h.map(|s| {
-        let mut out = [0u8; 16];
-        for (o, w) in out.as_chunks_mut::<4>().0.iter_mut().zip(s) {
-            *o = w.to_be_bytes();
-        }
-        out
-    })
+/// Replaces the value of each padded 44-byte message `b[i]` with `Trunc16(SHA-256(b[i]))`; `h` is scratch.
+pub fn step4(h: &mut [[u32; 8]; 4], b: &mut [[u8; 64]; 4]) {
+    *h = [IV; 4];
+    compress4(h, b);
+    for (bi, hi) in b.iter_mut().zip(h.iter()) {
+        put_value(bi, hi);
+    }
+}
+
+/// Replaces the value of the padded 44-byte message `b` with `Trunc16(SHA-256(b))`; `h` is scratch.
+pub fn step(h: &mut [u32; 8], b: &mut [u8; 64]) {
+    *h = IV;
+    compress(h, b);
+    put_value(b, h);
+}
+
+fn put_value(b: &mut [u8; 64], h: &[u32; 8]) {
+    for (o, w) in b[28..44].as_chunks_mut::<4>().0.iter_mut().zip(h) {
+        *o = w.to_be_bytes();
+    }
+}
+
+/// HMAC-SHA-256 with a 16-byte key over the concatenation of `parts`; its key block and states are erased.
+pub fn hmac(key: &[u8; 16], parts: &[&[u8]]) -> [u8; 32] {
+    let mut k = Zeroizing::new([0x36u8; 64]);
+    for (kb, x) in k.iter_mut().zip(key) {
+        *kb ^= x;
+    }
+    let mut s = Zeroizing::new(State::new());
+    s.update(&k[..]);
+    for p in parts {
+        s.update(p);
+    }
+    let inner = Zeroizing::new(s.finish());
+    for kb in k.iter_mut() {
+        *kb ^= 0x36 ^ 0x5c;
+    }
+    let mut s = Zeroizing::new(State::new());
+    s.update(&k[..]);
+    s.update(&inner[..]);
+    s.finish()
+}
+
+/// One compression of `h` with the block `b`.
+fn compress(h: &mut [u32; 8], b: &[u8; 64]) {
+    sha2::compress256(h, core::slice::from_ref(GenericArray::from_slice(b)));
 }
 
 fn digest(s: [u32; 8]) -> [u8; 32] {
@@ -163,7 +221,7 @@ fn compress4(h: &mut [[u32; 8]; 4], b: &[[u8; 64]; 4]) {
         return;
     }
     for (hi, bi) in h.iter_mut().zip(b) {
-        sha2::compress256(hi, &[GenericArray::clone_from_slice(bi)]);
+        compress(hi, bi);
     }
 }
 
@@ -265,9 +323,12 @@ mod tests {
         for pre in [0, 28, 59, 60, 61, 63, 94, 349] {
             let mut s = State::new();
             s.update(&vec![3u8; pre]);
-            for (i, g) in s.search().hash4(0xfffffff0).into_iter().enumerate() {
-                assert_eq!(g, sha(&[&vec![3u8; pre], &(0xfffffff0u32 + i as u32).to_be_bytes()]), "search after {pre}");
+            let c = [0xfffffff3, 0xfffffff0, 7, 0xfffffff1];
+            for (g, ci) in s.search().hash4(c).into_iter().zip(c) {
+                assert_eq!(g, sha(&[&vec![3u8; pre], &ci.to_be_bytes()]), "search after {pre}");
             }
+            let mut f = s;
+            assert_eq!(f.finish(), sha(&[&vec![3u8; pre]]), "finish after {pre}");
         }
         let m: [[u8; 92]; 4] = core::array::from_fn(|i| core::array::from_fn(|j| (i * 92 + j) as u8));
         for (mi, g) in m.iter().zip(hash4(&m)) {
@@ -278,6 +339,33 @@ mod tests {
             assert_eq!(g, sha(&[mi]));
         }
         let (p, v) = ([9u8; 28], [4u8; 16]);
-        assert_eq!(trunc4(&[block44(&p, &v); 4])[2], sha(&[&p, &v])[..16]);
+        let mut b = [[0xffu8; 64]; 4];
+        block44(&mut b[2], &p, &v);
+        let mut one = b[2];
+        step4(&mut [[0; 8]; 4], &mut b);
+        assert_eq!(b[2][28..44], sha(&[&p, &v])[..16]);
+        step(&mut [0; 8], &mut one);
+        assert_eq!(one, b[2]);
+    }
+
+    #[test]
+    fn hmac_matches_the_hmac_crate() {
+        use hmac::{Hmac, Mac};
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..1000 {
+            let key: [u8; 16] = core::array::from_fn(|_| next() as u8);
+            let msg: Vec<u8> = (0..next() % 301).map(|_| next() as u8).collect();
+            let cut = (next() as usize) % (msg.len() + 1);
+            let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&key).unwrap();
+            mac.update(&msg);
+            let want: [u8; 32] = mac.finalize().into_bytes().into();
+            assert_eq!(hmac(&key, &[&msg[..cut], &msg[cut..]]), want);
+        }
     }
 }
