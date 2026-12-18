@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Parameter search for SLH-DSA-128B (docs/SPEC.md, draft v0.2).
+"""Parameter search for B-SLH-DSA-128 (docs/SPEC.md, draft v0.2).
 
 Enumerates hypertree shapes (1 or 2 layers), FORS+C and WOTS+C parameters and
 the number of quaternary tree levels, and reports, for a signature cap, a
@@ -26,7 +26,7 @@ Model
   empty context.
 
 Usage: params.py [--cap LOG2Q ...] [--budget BYTES ...] [--sign LOG2 ...]
-                 [--keygen LOG2] [--glue N] [--show N]
+                 [--keygen LOG2] [--glue N] [--cache LOG2] [--show N]
 """
 import argparse
 import math
@@ -232,9 +232,10 @@ if __name__ == "__main__":
     ap.add_argument("--sign", type=float, nargs="*", default=[22, 24, 26, 28])
     ap.add_argument("--keygen", type=float, default=34)
     ap.add_argument("--glue", type=int, default=GLUE, help="sBPF instructions per hash call")
+    ap.add_argument("--cache", type=int, default=CACHE_LEVELS, help="log2 of the top-tree level the signer keeps")
     ap.add_argument("--show", type=int, default=2)
     args = ap.parse_args()
-    GLUE = args.glue
+    GLUE, CACHE_LEVELS = args.glue, args.cache
     print(f"check: SLH-DSA-128s at 2^64 signatures -> {bits(64, 63, 12, 14, 0):.1f} bits (expected 133.7)")
     for logq in args.cap:
         for budget in args.budget:

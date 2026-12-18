@@ -1,0 +1,11 @@
+name = "slh-dsa-fv-proofs"
+defaultTargets = ["Fv", "fv_vectors"]
+moreLeanArgs = ["-DwarningAsError=true", "-M8192", "-j1"]
+
+[[lean_lib]]
+name = "Fv"
+globs = ["Fv.Sha256", "Fv.Spec.+", "Fv.Theorems.+", "Fv.Loop.+"]
+
+[[lean_exe]]
+name = "fv_vectors"
+root = "RunVectors"
