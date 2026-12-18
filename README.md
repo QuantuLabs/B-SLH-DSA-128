@@ -30,7 +30,10 @@ calls is the cost.
    chains and one FORS tree by grinding done offchain. The target digit sum is
    chosen so the verifier walks few chain steps, and its cost is constant.
 3. **Fit the hash to the runtime.** Solana charges a hash call by the byte, not
-   by the block: hash inputs carry a 12-byte address and no padding block.
+   by the block: hash inputs carry a 12-byte address and no padding block, the
+   lower levels of a tree may group four children per call, and the roots that
+   a WOTS key signs are replaced by their two children, which saves the calls
+   that computed them.
 
 Sources are in [docs/REFERENCES.md](docs/REFERENCES.md).
 
@@ -39,22 +42,23 @@ Sources are in [docs/REFERENCES.md](docs/REFERENCES.md).
 LiteSVM 0.18, one version-1 transaction of at most 4,096 bytes carrying the
 public key, a 32-byte message and the signature. Compute units are the median
 over 16 signatures. Signing and key generation times are from one 12-core
-laptop, for scale only.
+laptop, all cores used, for scale only.
 
-| Set (working name) | 128 bits up to | Signature | Transaction | Hash calls | Compute units | Signing | Key generation |
+| Set (candidate) | 128 bits up to | Signature | Transaction | Hash calls | Compute units | Signing | Key generation |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | SLH-DSA-SHA2-128s (Basalt, measured there) | 2^64 | 7,856 B | 3 transactions | ~2,100 | 345K–374K | | |
-| `Q24_C` | 2^24 | 3,492 B | 3,739 B | 208 | 36,023 | 1.4 s | 2.6 s |
-| `Q24_B` | 2^24 | 3,620 B | 3,867 B | 216 | 37,337 | 0.5 s | 2.7 s |
-| `Q28_B` | 2^28 | 3,608 B | 3,855 B | 296 | 49,422 | 1.3 s | 0.2 s |
-| `Q24_A` | 2^24 | 3,608 B | 3,855 B | 296 | 49,479 | 0.8 s | 0.1 s |
-| `Q28_C` | 2^28 | 3,656 B | 3,903 B | 315 | 51,843 | 0.3 s | 0.1 s |
-| `FV_128_4K` | 2^28 | 3,448 B | 3,695 B | 412 | 61,330 | 0.2 s | 0.1 s |
+| `B24_A` | 2^24 | 3,688 B | 3,936 B | 189 | 35,508 | 0.32 s | 2.4 s |
+| `B28_A` | 2^28 | 3,692 B | 3,940 B | 284 | 51,954 | 1.05 s | 0.2 s |
+| `B32_D1` | 2^32 | 3,688 B | 3,936 B | 258 | 43,885 | 0.83 s | 53 s |
+| `B32_A` | 2^32 | 3,692 B | 3,940 B | 308 | 54,095 | 0.29 s | 3.2 s |
+| `B32_F` | 2^32 | 3,692 B | 3,940 B | 413 | 64,286 | 0.03 s | 38 s |
+| `B32_G` | 2^32 | 3,836 B | 4,084 B | 331 | 57,351 | 0.03 s | 55 s |
+| `B40_A` | 2^40 | 3,692 B | 3,940 B | 372 | 59,014 | 0.95 s | 43 s |
 
-The SHA-256 calls alone cost 24K to 46K of these units; the rest is program
-instructions around them, which the next revision reduces. A seventh set,
-`FV_128_8K` (5,528 B, 194 calls), verifies in 38,221 units but its signature
-does not fit one transaction; the upload cost is not measured.
+These figures come from the first implementation of specification draft v0.2,
+written for correctness and for translation to Lean, not yet for speed: 45 to
+80 units of program instructions surround each hash call. The SHA-256 calls
+alone cost between 20K and 46K units depending on the set.
 
 Reproduce with `bash scripts/bench.sh` (Solana platform tools v1.57 and the
 pinned crates); results land in `bench/measurements.jsonl`.
@@ -63,8 +67,9 @@ pinned crates); results land in `bench/measurements.jsonl`.
 
 Unchanged from SLH-DSA-SHA2-128s: SHA-256 only, 16-byte hashes, category 1,
 stateless, 32-byte public key. Given up: the margin beyond the cap (a key that
-signs more than its cap loses security gradually, for instance 108 bits at
-2^28 signatures for a 2^24 set), the standard and its test vectors, and more
+signs more than its cap loses security gradually, for instance 121 bits at
+2^36 signatures and 108 bits at 2^40 for the 2^32 set `B32_A`), the standard
+and its test vectors, and more
 signing work. One rule is new: the WOTS+C counter must be a deterministic
 function of the key. Details, formulas and checks are in
 [docs/SECURITY.md](docs/SECURITY.md).
@@ -72,9 +77,9 @@ function of the key. Details, formulas and checks are in
 ## Use
 
 ```rust
-use slh_dsa_fv::{verify, FV_128_4K};
+use slh_dsa_fv::{sets::B32_A, verify};
 
-let ok = verify(&FV_128_4K, &public_key, context, message, signature);
+let ok = verify(&B32_A, &public_key, context, message, signature);
 ```
 
 The verifier crate is `no_std`, has no framework dependency and makes a fixed

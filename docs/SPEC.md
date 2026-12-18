@@ -1,8 +1,8 @@
 # SLH-DSA-128B — specification draft v0.2
 
-Status: design draft, unaudited. The reference crates still implement draft
-v0.1 (`git show 37bb534:docs/SPEC.md`); this document is the target of the next
-implementation pass. Not a NIST parameter set.
+Status: design draft, unaudited. The byte layouts below are the ones the
+reference crates implement; they can still change before a first release. Not
+a NIST parameter set.
 
 SLH-DSA-128B keeps the structure of SLH-DSA-SHA2-128s (FIPS 205): a hypertree
 of one-time WOTS keys certifying a few-time FORS key that signs the message
@@ -48,6 +48,22 @@ byte string is the top bit of its first byte.
 | T | chain steps the verifier walks per WOTS signature | 0 < T < l·(w − 1) |
 
 `w = 2^lgw`.
+
+### Candidate parameter sets
+
+| | B24_A | B32_D1 | B32_A | B32_F | B40_A | SLH-DSA-SHA2-128s |
+| --- | --- | --- | --- | --- | --- | --- |
+| h_j | 21 | 25 | 16, 21 | 11, 24 | 16, 24 | 7 layers of 9 |
+| q_j | 0 | 0 | 0, 1 | 0, 10 | 0, 10 | 0 |
+| FORS k, a, fq, z | 6, 21, 2, 24 | 7, 22, 0, 24 | 5, 20, 0, 24 | 8, 14, 0, 20 | 5, 22, 0, 24 | 14, 12, 0, 0 |
+| WOTS w, l, T | 4, 64, 51 | 8, 43, 76 | 8, 43, 84 | 16, 32, 136 | 16, 32, 114 | 16, 35, ~267 on average |
+| Signature | 3,688 B | 3,688 B | 3,692 B | 3,692 B | 3,692 B | 7,856 B |
+| Verifier hash calls | 189 | 258 | 308 | 413 | 372 | ~2,100 |
+| 128 bits held up to | 2^24 signatures | 2^32 | 2^32 | 2^32 | 2^40 | 2^64 |
+
+The verifier is generic over the parameters. The sets differ in what the
+signer pays: `B32_D1` has the cheapest verification and the slowest signing and
+key generation, `B32_F` signs fastest. `tools/params.py` searches the space.
 
 ### Tree shape
 
