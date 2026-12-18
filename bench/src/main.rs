@@ -1,4 +1,167 @@
+use litesvm::LiteSVM;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use slh_dsa_fv::{Params, FV_128_4K, FV_128_8K};
+use slh_dsa_fv_sign::Signer as FvSigner;
+use solana_account::Account;
+use solana_address::Address;
+use solana_instruction::{error::InstructionError, AccountMeta, Instruction};
+use solana_keypair::Keypair;
+use solana_message::{v1, VersionedMessage};
+use solana_signer::Signer;
+use solana_transaction::versioned::VersionedTransaction;
+use solana_transaction_error::TransactionError;
+use std::{fs::File, io::Write, time::Instant};
+
+const PROGRAM: Address = Address::new_from_array([0x5f; 32]);
+const STAGE: Address = Address::new_from_array([0x5e; 32]);
+const MAX_WIRE: usize = 4096;
+
+struct Bench {
+    svm: LiteSVM,
+    payer: Keypair,
+}
+
+struct Sent {
+    tx_bytes: usize,
+    staged: bool,
+    cu: u64,
+    error: Option<TransactionError>,
+}
+
+impl Bench {
+    fn tx(&self, ix: Instruction) -> (VersionedTransaction, usize) {
+        let config = v1::TransactionConfig::empty().with_compute_unit_limit(1_400_000)
+            .with_loaded_accounts_data_size_limit(64 * 1024 * 1024);
+        let msg = v1::Message::try_compile_with_config(&self.payer.pubkey(), &[ix], self.svm.latest_blockhash(), config)
+            .expect("compile");
+        let tx = VersionedTransaction::try_new(VersionedMessage::V1(msg), &[&self.payer]).expect("sign tx");
+        let n = wincode::serialize(&tx).expect("serialize").len();
+        (tx, n)
+    }
+
+    /// Sends `head ∥ sig` inline when it fits one transaction, otherwise stages `sig` in an account.
+    fn send(&mut self, head: &[u8], sig: &[u8], force_stage: Option<bool>) -> Sent {
+        self.svm.expire_blockhash();
+        let inline = Instruction::new_with_bytes(PROGRAM, &[head, sig].concat(), vec![]);
+        let (mut tx, mut tx_bytes) = self.tx(inline);
+        let staged = force_stage.unwrap_or(tx_bytes > MAX_WIRE);
+        if staged {
+            let lamports = self.svm.minimum_balance_for_rent_exemption(sig.len());
+            let account = Account { lamports, data: sig.to_vec(), owner: PROGRAM, executable: false, rent_epoch: 0 };
+            self.svm.set_account(STAGE, account).expect("stage");
+            let ix = Instruction::new_with_bytes(PROGRAM, head, vec![AccountMeta::new_readonly(STAGE, false)]);
+            (tx, tx_bytes) = self.tx(ix);
+        }
+        assert!(tx_bytes <= MAX_WIRE, "transaction has {tx_bytes} bytes");
+        let (cu, error) = match self.svm.send_transaction(tx) {
+            Ok(m) => (m.compute_units_consumed, None),
+            Err(f) => (f.meta.compute_units_consumed, Some(f.err)),
+        };
+        Sent { tx_bytes, staged, cu, error }
+    }
+}
+
+fn head(set: u8, pk: &[u8; 32], msg: &[u8; 32]) -> Vec<u8> {
+    [&[set][..], pk, msg].concat()
+}
+
+fn message(i: usize) -> [u8; 32] {
+    Sha256::digest((i as u64).to_le_bytes()).into()
+}
+
+fn median<T: Copy + PartialOrd>(v: &mut [T]) -> T {
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[v.len() / 2]
+}
+
 fn main() {
-    let svm = litesvm::LiteSVM::new();
-    println!("{}", svm.latest_blockhash());
+    let args: Vec<String> = std::env::args().collect();
+    let elf_path = args.get(1).expect("usage: slh-dsa-fv-bench <ELF> [COUNT]");
+    let count: usize = args.get(2).map_or(16, |c| c.parse().expect("COUNT"));
+    let elf = std::fs::read(elf_path).expect("read ELF");
+    let elf_sha256: String = Sha256::digest(&elf).iter().map(|b| format!("{b:02x}")).collect();
+    let mut svm = LiteSVM::new().with_sigverify(true).with_blockhash_check(true);
+    svm.add_program(PROGRAM, &elf).expect("load program");
+    let payer = Keypair::new();
+    svm.airdrop(&payer.pubkey(), 1_000_000_000_000).expect("airdrop");
+    let mut b = Bench { svm, payer };
+    let out_path = concat!(env!("CARGO_MANIFEST_DIR"), "/measurements.jsonl");
+    let mut out = File::create(out_path).expect("measurements");
+    let mut failures = 0;
+    let mut rows = Vec::new();
+    let sets: [(u8, &str, &'static Params); 2] = [(0, "FV_128_4K", &FV_128_4K), (1, "FV_128_8K", &FV_128_8K)];
+    let invalid_sig = Some(TransactionError::InstructionError(0, InstructionError::Custom(1)));
+    let invalid_data = Some(TransactionError::InstructionError(0, InstructionError::InvalidInstructionData));
+
+    for (id, name, p) in sets {
+        let t = Instant::now();
+        let signer = FvSigner::new(p, [id + 1; 16], [id + 0x11; 16], [id + 0x21; 16]);
+        let keygen_s = t.elapsed().as_secs_f64();
+        let pk = signer.public_key();
+        let hash_calls = p.hash_calls();
+        let mut record = |v: Value| writeln!(out, "{v}").expect("write");
+        let (mut cus, mut sign_s, mut last) = (Vec::new(), Vec::new(), None);
+        let mut staged_set = false;
+        for i in 0..count {
+            let msg = message(i);
+            let t = Instant::now();
+            let sig = signer.sign(b"", &msg, None);
+            sign_s.push(t.elapsed().as_secs_f64());
+            let s = b.send(&head(id, &pk, &msg), &sig, None);
+            let accepted = s.error.is_none();
+            if !accepted {
+                failures += 1;
+                eprintln!("{name} case {i}: {:?}", s.error);
+            }
+            staged_set = s.staged;
+            cus.push(s.cu);
+            record(json!({"set": name, "case": i, "sig_bytes": sig.len(), "tx_bytes": s.tx_bytes, "staged": s.staged,
+                "cu": s.cu, "hash_calls": hash_calls, "accepted": accepted, "elf_bytes": elf.len(), "elf_sha256": elf_sha256}));
+            last = Some((msg, sig, s.tx_bytes));
+        }
+        let (msg, sig, tx_bytes) = last.expect("COUNT must be positive");
+        let mut flipped = sig.clone();
+        flipped[sig.len() / 2] ^= 1;
+        let mut wrong_pk = pk;
+        wrong_pk[31] ^= 1;
+        let stage = Some(staged_set);
+        let negatives: [(&str, Vec<u8>, Vec<u8>, Option<bool>, &Option<TransactionError>); 5] = [
+            ("flipped_bit", head(id, &pk, &msg), flipped, stage, &invalid_sig),
+            ("wrong_message", head(id, &pk, &message(count)), sig.clone(), stage, &invalid_sig),
+            ("wrong_public_key", head(id, &wrong_pk, &msg), sig.clone(), stage, &invalid_sig),
+            ("unknown_set", head(2, &pk, &msg), sig.clone(), stage, &invalid_data),
+            ("truncated", head(id, &pk, &msg)[..40].to_vec(), Vec::new(), Some(false), &invalid_data),
+        ];
+        for (case, h, s_bytes, force, expected) in negatives {
+            let s = b.send(&h, &s_bytes, force);
+            let ok = &s.error == expected;
+            if !ok {
+                failures += 1;
+                eprintln!("{name} {case}: got {:?}, expected {:?}", s.error, expected);
+            }
+            record(json!({"set": name, "case": case, "sig_bytes": s_bytes.len(), "tx_bytes": s.tx_bytes, "staged": s.staged,
+                "cu": s.cu, "hash_calls": hash_calls, "accepted": false, "error": format!("{:?}", s.error),
+                "expected": ok, "elf_bytes": elf.len(), "elf_sha256": elf_sha256}));
+        }
+        let (cu_min, cu_max) = (*cus.iter().min().unwrap(), *cus.iter().max().unwrap());
+        let cu_median = median(&mut cus);
+        let sign_s_median = median(&mut sign_s);
+        let summary = json!({"set": name, "summary": true, "count": count, "cu_min": cu_min, "cu_median": cu_median,
+            "cu_max": cu_max, "tx_bytes": tx_bytes, "sig_bytes": sig.len(), "staged": staged_set, "hash_calls": hash_calls,
+            "keygen_s": keygen_s, "sign_s_median": sign_s_median, "elf_bytes": elf.len(), "elf_sha256": elf_sha256});
+        record(summary);
+        rows.push((name, cu_min, cu_median, cu_max, tx_bytes, sig.len(), staged_set, hash_calls, keygen_s, sign_s_median));
+    }
+
+    println!("ELF {} bytes, sha256 {elf_sha256}", elf.len());
+    println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9} {:>9}",
+        "set", "cu_min", "cu_med", "cu_max", "tx_B", "sig_B", "staged", "hash", "keygen_s", "sign_s");
+    for r in rows {
+        println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9.3} {:>9.3}", r.0, r.1, r.2, r.3, r.4, r.5, r.6, r.7, r.8, r.9);
+    }
+    if failures > 0 {
+        eprintln!("{failures} expectation(s) failed");
+        std::process::exit(1);
+    }
 }
