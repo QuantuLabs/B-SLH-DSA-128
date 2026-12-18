@@ -51,6 +51,8 @@ leaf `p` is node `p >> s(t)`. "Never panics" covers every input; values are the 
 | `Fv.Refine.signature_len_refines` `Fv.Refine.hash_calls_refines` | Rust `signature_len`, `hash_calls` never panic and equal `size` and the hash count above (0 if invalid) |
 | `Fv.Refine.height_refines` | Rust `height` never panics; it equals `h = Σ h_j` for canonical encodings with `d ≥ 1` |
 | `Fv.Refine.set_adrs_spec` `Fv.Refine.set_b7_spec` `Fv.Refine.set_b8_spec` `Fv.Refine.write_adrs_encode` | the Rust address writers never panic on ≥ 28 bytes, write bytes 16..28 only, and write `ADRS.encode` |
+| `Fv.Refine.words_bits_refines` | Rust `words` then `bits` never panic and return `Fv.bitsAt` of the digest (`1 ≤ n ≤ 64`, `off + n ≤ 256`) |
+| `Fv.Refine.words_wots_sum_refines` | Rust `words` then `wots_sum` never panic and return the step count `Σ (w − 1 − c_i)` of `Fv.digits`, when `lgw` does not divide 64 |
 | `Fv.Loop.chainFn_eq` | two 60-byte buffers alternating by parity, one hash per step: same value and hash inputs as `Fv.chain` |
 | `Fv.Loop.climbFn_eq` | two 108-byte buffers, children at fixed slots, digest into the other buffer: same node and hash inputs as `Fv.climb` (arities 2, 4) |
 
@@ -78,5 +80,5 @@ leaf `p` is node `p >> s(t)`. "Never panics" covers every input; values are the 
 - Unforgeability of whole signatures: no theorem chains FORS, WOTS+C and the hypertree into a reduction.
 - That the Rust `verify` computes `Fv.verify`: the extracted `chain`, `level`, `climb`, `layer`, `verify`,
   `message_digest`, `put` and `hash_to` are not yet proved against `Fv/Loop` (their code is being tuned),
-  nor `words`, `bits` and `wots_sum` against the digest bits and digit sum of `Fv/Spec`.
+  nor `wots_sum` when `lgw` divides 64 (the SWAR digit sums of `word_digit_sum`).
 - The Rust signer, the SBF build and the onchain program; the signer's HMAC, grinding and counter search.
