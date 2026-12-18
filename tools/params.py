@@ -37,7 +37,7 @@ import numpy as np
 N = 16
 PREFIX = 28  # PK.seed (16) + ADRS (12)
 GLUE = 20  # sBPF instructions around one syscall, until measured
-CACHE_LEVELS = 16
+CACHE_LEVELS = 20
 MAX_GRIND = 24  # log2 of the WOTS+C counter search allowed by the specification
 MAX_ZERO = 24
 
@@ -166,7 +166,7 @@ def shapes(max_h=40):
     for h0 in range(14, 31):
         yield (h0,)
     for h0 in range(4, 25):
-        for h1 in range(8, 28):
+        for h1 in range(8, 33):
             if h0 + h1 <= max_h:
                 yield (h0, h1)
 

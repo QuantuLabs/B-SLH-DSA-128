@@ -36,6 +36,22 @@ const _: () = assert!(B32_F.is_valid() && B32_F.signature_len() == 3692 && B32_F
 const _: () = assert!(B32_G.is_valid() && B32_G.signature_len() == 3836 && B32_G.hash_calls() == 331);
 const _: () = assert!(B40_A.is_valid() && B40_A.signature_len() == 3692 && B40_A.hash_calls() == 372);
 
+pub const B36_F: Params = set([12, 26], [0, 8], 7, 16, 0, 20, 4, 32, 128);
+pub const B38_F: Params = set([12, 28], [0, 6], 7, 16, 0, 20, 4, 32, 128);
+pub const B40_F: Params = set([12, 27], [0, 0], 7, 17, 0, 23, 4, 32, 128);
+pub const B40_G: Params = set([12, 27], [0, 0], 7, 17, 0, 23, 4, 32, 136);
+pub const B40_K: Params = set([12, 28], [0, 5], 6, 19, 0, 22, 4, 32, 128);
+pub const B36_S: Params = set([12, 25], [0, 0], 8, 15, 0, 17, 4, 32, 136);
+pub const B38_S: Params = set([12, 28], [0, 5], 8, 14, 0, 21, 4, 32, 136);
+
+const _: () = assert!(B36_F.is_valid() && B36_F.signature_len() == 3692 && B36_F.hash_calls() == 402);
+const _: () = assert!(B38_F.is_valid() && B38_F.signature_len() == 3692 && B38_F.hash_calls() == 406);
+const _: () = assert!(B40_F.is_valid() && B40_F.signature_len() == 3692 && B40_F.hash_calls() == 418);
+const _: () = assert!(B40_G.is_valid() && B40_G.signature_len() == 3692 && B40_G.hash_calls() == 434);
+const _: () = assert!(B40_K.is_valid() && B40_K.signature_len() == 3692 && B40_K.hash_calls() == 409);
+const _: () = assert!(B36_S.is_valid() && B36_S.signature_len() == 3692 && B36_S.hash_calls() == 433);
+const _: () = assert!(B38_S.is_valid() && B38_S.signature_len() == 3692 && B38_S.hash_calls() == 423);
+
 pub const TOY_A: Params = set([3, 4], [1, 2], 3, 3, 1, 4, 2, 64, 96);
 pub const TOY_B: Params = set([4, 2], [0, 0], 4, 1, 0, 0, 3, 43, 150);
 pub const TOY_C: Params = set([6, 0], [3, 0], 5, 4, 1, 3, 4, 32, 240);
@@ -46,7 +62,7 @@ const _: () = assert!(TOY_A.is_valid() && TOY_B.is_valid() && TOY_C.is_valid() &
 pub const TOYS: [(&str, &Params); 4] = [("TOY_A", &TOY_A), ("TOY_B", &TOY_B), ("TOY_C", &TOY_C), ("TOY_D", &TOY_D)];
 
 /// Full sets, in the order of the program's set byte.
-pub const ALL: [(&str, &Params); 7] = [
+pub const ALL: [(&str, &Params); 14] = [
     ("B24_A", &B24_A),
     ("B28_A", &B28_A),
     ("B32_D1", &B32_D1),
@@ -54,4 +70,11 @@ pub const ALL: [(&str, &Params); 7] = [
     ("B32_F", &B32_F),
     ("B32_G", &B32_G),
     ("B40_A", &B40_A),
+    ("B36_F", &B36_F),
+    ("B38_F", &B38_F),
+    ("B40_F", &B40_F),
+    ("B40_G", &B40_G),
+    ("B40_K", &B40_K),
+    ("B36_S", &B36_S),
+    ("B38_S", &B38_S),
 ];
