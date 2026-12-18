@@ -201,9 +201,9 @@ pub fn wots_sum(c: &[u64; 5], l: usize, lgw: usize) -> u32 {
     } else if lgw == 3 && l == 43 {
         let c0 = c[0];
         let c1 = c[1];
-        let d21 = ((c0 & 1) << 2) | (c1 >> 62);
+        let v1 = ((c0 & 1) << 62) | (c1 >> 2);
         let d42 = ((c1 & 3) << 1) | (c[2] >> 63);
-        sum_3bit_pair(c0 >> 1, (c1 >> 2) & ((1u64 << 60) - 1)) + d21 + d42
+        sum_3bit_pair(c0 >> 1, v1) + d42
     } else if 64 % lgw == 0 {
         let nb = l * lgw;
         let full = nb / 64;
@@ -416,6 +416,110 @@ fn climb(x: &mut [u8; NB], sig: &[u8], so: usize, pos: u64, q: usize, n: usize, 
     }
 }
 
+/// Walks one non-zero `w = 8` (`w1 = 7`) chain `i` from `c < 7` through `6`, writing the end to `dst[..32]`.
+#[inline(never)]
+fn chain_w8(u: &mut [u8; NB], src: &[u8], dst: &mut [u8], i: u8, c: u64) {
+    if src.len() < N || dst.len() < 32 {
+        return;
+    }
+    set_b7(u, i);
+    put(u, PREFIX, src, 0);
+    if c < 6 {
+        if c < 4 {
+            if c < 3 {
+                if c < 2 {
+                    if c == 0 {
+                        u[PREFIX - 1] = 0;
+                        sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+                    }
+                    u[PREFIX - 1] = 1;
+                    sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+                }
+                u[PREFIX - 1] = 2;
+                sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+            }
+            u[PREFIX - 1] = 3;
+            sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+        }
+        if c < 5 {
+            u[PREFIX - 1] = 4;
+            sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+        }
+        u[PREFIX - 1] = 5;
+        sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+    }
+    u[PREFIX - 1] = 6;
+    sha256_to(&[&u[..PREFIX + N]], dst, 0);
+}
+
+/// Walks one non-zero `w = 16` (`w1 = 15`) chain `i` from `c < 15` through `14`, writing the end to `dst[..32]`.
+#[inline(never)]
+fn chain_w16(u: &mut [u8; NB], src: &[u8], dst: &mut [u8], i: u8, c: u64) {
+    if src.len() < N || dst.len() < 32 {
+        return;
+    }
+    set_b7(u, i);
+    put(u, PREFIX, src, 0);
+    if c < 14 {
+        if c < 12 {
+            if c < 8 {
+                if c < 4 {
+                    if c < 3 {
+                        if c < 2 {
+                            if c == 0 {
+                                u[PREFIX - 1] = 0;
+                                sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+                            }
+                            u[PREFIX - 1] = 1;
+                            sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+                        }
+                        u[PREFIX - 1] = 2;
+                        sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+                    }
+                    u[PREFIX - 1] = 3;
+                    sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+                }
+                if c < 7 {
+                    if c < 6 {
+                        if c < 5 {
+                            u[PREFIX - 1] = 4;
+                            sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+                        }
+                        u[PREFIX - 1] = 5;
+                        sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+                    }
+                    u[PREFIX - 1] = 6;
+                    sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+                }
+                u[PREFIX - 1] = 7;
+                sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+            }
+            if c < 11 {
+                if c < 10 {
+                    if c < 9 {
+                        u[PREFIX - 1] = 8;
+                        sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+                    }
+                    u[PREFIX - 1] = 9;
+                    sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+                }
+                u[PREFIX - 1] = 10;
+                sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+            }
+            u[PREFIX - 1] = 11;
+            sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+        }
+        if c < 13 {
+            u[PREFIX - 1] = 12;
+            sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+        }
+        u[PREFIX - 1] = 13;
+        sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+    }
+    u[PREFIX - 1] = 14;
+    sha256_to(&[&u[..PREFIX + N]], dst, 0);
+}
+
 /// Walks chain `i` from `src[so..]` through positions `c ..= w1 − 1` and writes its end to `dst[do_off..]`.
 /// `u` carries `PK.seed ∥ ADRS(WOTS_HASH, j, g)` with bytes `N + 8 .. N + 11` zero (`w1 ≤ 255`).
 #[allow(clippy::too_many_arguments)]
@@ -423,6 +527,10 @@ fn climb(x: &mut [u8; NB], sig: &[u8], so: usize, pos: u64, q: usize, n: usize, 
 fn chain_into(u: &mut [u8; NB], src: &[u8], so: usize, i: usize, c: u64, w1: u64, dst: &mut [u8], do_off: usize) {
     if c == w1 {
         put(dst, do_off, src, so);
+    } else if w1 == 7 {
+        chain_w8(u, &src[so..so + N], &mut dst[do_off..do_off + 32], i as u8, c);
+    } else if w1 == 15 {
+        chain_w16(u, &src[so..so + N], &mut dst[do_off..do_off + 32], i as u8, c);
     } else {
         set_b7(u, i as u8);
         put(u, PREFIX, src, so);
@@ -438,17 +546,10 @@ fn chain_into(u: &mut [u8; NB], src: &[u8], so: usize, i: usize, c: u64, w1: u64
             }
         } else {
             let mut p = c;
-            while p + 2 <= last {
+            while p < last {
                 u[PREFIX - 1] = p as u8;
                 sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
                 p += 1;
-                u[PREFIX - 1] = p as u8;
-                sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
-                p += 1;
-            }
-            if p < last {
-                u[PREFIX - 1] = p as u8;
-                sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
             }
         }
         u[PREFIX - 1] = last as u8;
@@ -469,15 +570,12 @@ fn wots_word<const LGW: usize, const COUNT: usize>(
         return;
     }
     let w1 = (1u64 << LGW) - 1;
-    let end = start + COUNT;
-    let mut i = start;
-    let mut off = 0;
-    while i < end {
+    let mut k = 0;
+    while k < COUNT {
         let d = w >> (64 - LGW);
         w <<= LGW;
-        chain_into(u, src, off, i, d, w1, dst, off);
-        i += 1;
-        off += N;
+        chain_into(u, src, k * N, start + k, d, w1, dst, k * N);
+        k += 1;
     }
 }
 
@@ -505,7 +603,7 @@ fn layer(
     if lgw == 2 && l == 64 {
         let c0 = be64(&cd, 0);
         let c1 = be64(&cd, 8);
-        if (64 * 3 - sum_2bit_pair(c0, c1)) as u32 != p.wots_steps as u32 {
+        if sum_2bit_pair(c0, c1) != 64 * 3 - p.wots_steps as u64 {
             return false;
         }
         set_adrs(x, WOTS_HASH, j as u8, g);
@@ -520,7 +618,7 @@ fn layer(
     } else if lgw == 4 && l == 32 {
         let c0 = be64(&cd, 0);
         let c1 = be64(&cd, 8);
-        if (32 * 15 - sum_4bit_pair(c0, c1)) as u32 != p.wots_steps as u32 {
+        if sum_4bit_pair(c0, c1) != 32 * 15 - p.wots_steps as u64 {
             return false;
         }
         set_adrs(x, WOTS_HASH, j as u8, g);
@@ -536,20 +634,19 @@ fn layer(
         let c0 = be64(&cd, 0);
         let c1 = be64(&cd, 8);
         let b16 = (cd[16] >> 7) as u64;
-        let d21 = ((c0 & 1) << 2) | (c1 >> 62);
+        let v1 = ((c0 & 1) << 62) | (c1 >> 2);
         let d42 = ((c1 & 3) << 1) | b16;
-        if (43 * 7 - (sum_3bit_pair(c0 >> 1, (c1 >> 2) & ((1u64 << 60) - 1)) + d21 + d42)) as u32 != p.wots_steps as u32 {
+        if sum_3bit_pair(c0 >> 1, v1) + d42 != 43 * 7 - p.wots_steps as u64 {
             return false;
         }
         set_adrs(x, WOTS_HASH, j as u8, g);
         wots_word::<3, 21>(x, &sig[o + 4..o + 4 + 21 * N], &mut buf[PREFIX..PREFIX + 22 * N], c0, 0);
-        chain_into(x, sig, o + 4 + 21 * N, 21, d21, 7, buf, PREFIX + 21 * N);
-        wots_word::<3, 20>(
+        wots_word::<3, 21>(
             x,
-            &sig[o + 4 + 22 * N..o + 4 + 42 * N],
-            &mut buf[PREFIX + 22 * N..PREFIX + 43 * N],
-            c1 << 2,
-            22,
+            &sig[o + 4 + 21 * N..o + 4 + 42 * N],
+            &mut buf[PREFIX + 21 * N..PREFIX + 43 * N],
+            v1 << 1,
+            21,
         );
         chain_into(x, sig, o + 4 + 42 * N, 42, d42, 7, buf, PREFIX + 42 * N);
     } else {
