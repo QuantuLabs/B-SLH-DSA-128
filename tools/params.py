@@ -86,7 +86,7 @@ def wots_steps(w, l, grind_bits):
     raise ValueError
 
 
-def wots_choices(grinds=(8, 12, 16, 20, 24, 28)):
+def wots_choices(grinds=(8, 12, 16, 20, 24)):
     out = []
     for lgw in (1, 2, 3, 4):
         w = 1 << lgw
