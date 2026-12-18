@@ -1,7 +1,7 @@
 import Fv.Security.Rom
 import Fv.Spec.Sets
 
-/-! # Concrete kernel-checked security bounds for all 7 production parameter sets
+/-! # Concrete kernel-checked security bounds for all 18 production parameter sets
 
 Proves by kernel evaluation (`decide` on exact `Nat` Touchard/Stirling numerators) that for every
 production parameter set in `Fv/Spec/Sets.lean` (`verify/src/sets.rs`) at its signature cap:
@@ -16,10 +16,32 @@ production parameter set in `Fv/Spec/Sets.lean` (`verify/src/sets.rs`) at its si
   SUF-CMA advantage `≤ (4·Q + 617) / 2^128`;
 - `B32_F`  (`q ≤ 2^32`, `hashCalls = 413`): `epsBin q ≤ epsTouchard (2^32) ≤ 2^(−129) < 2^(−128)`,
   SUF-CMA advantage `≤ (4·Q + 827) / 2^128`;
-- `B32_G`  (`q ≤ 2^32`, `hashCalls = 331`): `epsBin q ≤ epsTouchard (2^32) ≤ 2^(−128)`,
-  SUF-CMA advantage `≤ (4·Q + 663) / 2^128`;
-- `B40_A`  (`q ≤ 2^40`, `hashCalls = 372`): `epsBin q ≤ epsTouchard (2^40) ≤ 2^(−128)`,
-  SUF-CMA advantage `≤ (4·Q + 745) / 2^128`. -/
+- `B34_37A` (`q ≤ 2^34`, `hashCalls = 413`): `epsBin q ≤ epsTouchard (2^34) ≤ 2^(−129) < 2^(−128)`,
+  SUF-CMA advantage `≤ (4·Q + 827) / 2^128`;
+- `B34_37B` (`q ≤ 2^34`, `hashCalls = 429`): `epsBin q ≤ epsTouchard (2^34) ≤ 2^(−129) < 2^(−128)`,
+  SUF-CMA advantage `≤ (4·Q + 859) / 2^128`;
+- `B34_37C` (`q ≤ 2^34`, `hashCalls = 429`): `epsBin q ≤ epsTouchard (2^34) ≤ 2^(−129) < 2^(−128)`,
+  SUF-CMA advantage `≤ (4·Q + 859) / 2^128`;
+- `B34_35`  (`q ≤ 2^34`, `hashCalls = 409`): `epsBin q ≤ epsTouchard (2^34) ≤ 2^(−128)`,
+  SUF-CMA advantage `≤ (4·Q + 819) / 2^128`;
+- `B34_33`  (`q ≤ 2^34`, `hashCalls = 562`): `epsBin q ≤ epsTouchard (2^34) ≤ 2^(−128)`,
+  SUF-CMA advantage `≤ (4·Q + 1125) / 2^128`;
+- `B32_37`  (`q ≤ 2^32`, `hashCalls = 409`): `epsBin q ≤ epsTouchard (2^32) ≤ 2^(−129) < 2^(−128)`,
+  SUF-CMA advantage `≤ (4·Q + 819) / 2^128`;
+- `B32_35`  (`q ≤ 2^32`, `hashCalls = 406`): `epsBin q ≤ epsTouchard (2^32) ≤ 2^(−128)`,
+  SUF-CMA advantage `≤ (4·Q + 813) / 2^128`;
+- `B32_33`  (`q ≤ 2^32`, `hashCalls = 544`): `epsBin q ≤ epsTouchard (2^32) ≤ 2^(−128)`,
+  SUF-CMA advantage `≤ (4·Q + 1089) / 2^128`;
+- `B34_37D` (`q ≤ 2^34`, `hashCalls = 393`): `epsBin q ≤ epsTouchard (2^34) ≤ 2^(−128)`,
+  SUF-CMA advantage `≤ (4·Q + 787) / 2^128`;
+- `B34_37E` (`q ≤ 2^34`, `hashCalls = 375`): `epsBin q ≤ epsTouchard (2^34) ≤ 2^(−128)`,
+  SUF-CMA advantage `≤ (4·Q + 751) / 2^128`;
+- `B34_35B` (`q ≤ 2^34`, `hashCalls = 411`): `epsBin q ≤ epsTouchard (2^34) ≤ 2^(−128)`,
+  SUF-CMA advantage `≤ (4·Q + 823) / 2^128`;
+- `B34_32`  (`q ≤ 2^34`, `hashCalls = 817`): `epsBin q ≤ epsTouchard (2^34) ≤ 2^(−128)`,
+  SUF-CMA advantage `≤ (4·Q + 1635) / 2^128`;
+- `B32_31`  (`q ≤ 2^32`, `hashCalls = 838`): `epsBin q ≤ epsTouchard (2^32) ≤ 2^(−128)`,
+  SUF-CMA advantage `≤ (4·Q + 1677) / 2^128`. -/
 
 namespace Fv
 namespace Security
@@ -108,7 +130,7 @@ theorem rom_suf_cma_of_cap {p : Params} (hv : p.Valid) {seed : Bytes} (hseed : s
   rw [hnum]
   exact le_refl _
 
-/-! ## Kernel-checked FORS+C cap bounds for all 7 production parameter sets -/
+/-! ## Kernel-checked FORS+C cap bounds for all 18 production parameter sets -/
 
 /-- `B24_A` at cap `2^24`: `epsTouchard ≤ 2^(−129)` (≈ 129.97 bits). -/
 theorem B24_A_touchard_cap :
@@ -170,48 +192,202 @@ theorem B32_F_fors_cap {q : Nat} (hq : q ≤ 2 ^ 32) :
       ofFrac 1 (2 ^ 129) (Nat.two_pow_pos 129) :=
   epsBin_le_inv_two_pow_of_cap hq B32_F_touchard_cap
 
-/-- `B32_G` at cap `2^32`: `epsTouchard ≤ 2^(−128)` (≈ 128.29 bits). -/
-theorem B32_G_touchard_cap :
-    epsTouchard (2 ^ 32) B32_G.h B32_G.a B32_G.k B32_G.z ≤
+/-- `B34_37A` at cap `2^34`: `epsTouchard ≤ 2^(−129)` (≈ 129.79 bits). -/
+theorem B34_37A_touchard_cap :
+    epsTouchard (2 ^ 34) B34_37A.h B34_37A.a B34_37A.k B34_37A.z ≤
+      ofFrac 1 (2 ^ 129) (Nat.two_pow_pos 129) :=
+  epsTouchard_pow2_le_inv_two_pow (by decide) (by decide)
+
+/-- `B34_37A`: for all `q ≤ 2^34`, `epsBin q ≤ 2^(−129) < 2^(−128)`. -/
+theorem B34_37A_fors_cap {q : Nat} (hq : q ≤ 2 ^ 34) :
+    epsBin q B34_37A.h B34_37A.a B34_37A.k B34_37A.z ≤
+      ofFrac 1 (2 ^ 129) (Nat.two_pow_pos 129) :=
+  epsBin_le_inv_two_pow_of_cap hq B34_37A_touchard_cap
+
+/-- `B34_37B` at cap `2^34`: `epsTouchard ≤ 2^(−129)` (≈ 129.79 bits). -/
+theorem B34_37B_touchard_cap :
+    epsTouchard (2 ^ 34) B34_37B.h B34_37B.a B34_37B.k B34_37B.z ≤
+      ofFrac 1 (2 ^ 129) (Nat.two_pow_pos 129) :=
+  epsTouchard_pow2_le_inv_two_pow (by decide) (by decide)
+
+/-- `B34_37B`: for all `q ≤ 2^34`, `epsBin q ≤ 2^(−129) < 2^(−128)`. -/
+theorem B34_37B_fors_cap {q : Nat} (hq : q ≤ 2 ^ 34) :
+    epsBin q B34_37B.h B34_37B.a B34_37B.k B34_37B.z ≤
+      ofFrac 1 (2 ^ 129) (Nat.two_pow_pos 129) :=
+  epsBin_le_inv_two_pow_of_cap hq B34_37B_touchard_cap
+
+/-- `B34_37C` at cap `2^34`: `epsTouchard ≤ 2^(−129)` (≈ 129.79 bits). -/
+theorem B34_37C_touchard_cap :
+    epsTouchard (2 ^ 34) B34_37C.h B34_37C.a B34_37C.k B34_37C.z ≤
+      ofFrac 1 (2 ^ 129) (Nat.two_pow_pos 129) :=
+  epsTouchard_pow2_le_inv_two_pow (by decide) (by decide)
+
+/-- `B34_37C`: for all `q ≤ 2^34`, `epsBin q ≤ 2^(−129) < 2^(−128)`. -/
+theorem B34_37C_fors_cap {q : Nat} (hq : q ≤ 2 ^ 34) :
+    epsBin q B34_37C.h B34_37C.a B34_37C.k B34_37C.z ≤
+      ofFrac 1 (2 ^ 129) (Nat.two_pow_pos 129) :=
+  epsBin_le_inv_two_pow_of_cap hq B34_37C_touchard_cap
+
+/-- `B34_35` at cap `2^34`: `epsTouchard ≤ 2^(−128)` (≈ 128.05 bits). -/
+theorem B34_35_touchard_cap :
+    epsTouchard (2 ^ 34) B34_35.h B34_35.a B34_35.k B34_35.z ≤
       ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
   epsTouchard_pow2_le_inv_two_pow (by decide) (by decide)
 
-/-- `B32_G`: for all `q ≤ 2^32`, `epsBin q ≤ 2^(−128)`. -/
-theorem B32_G_fors_cap {q : Nat} (hq : q ≤ 2 ^ 32) :
-    epsBin q B32_G.h B32_G.a B32_G.k B32_G.z ≤
+/-- `B34_35`: for all `q ≤ 2^34`, `epsBin q ≤ 2^(−128)`. -/
+theorem B34_35_fors_cap {q : Nat} (hq : q ≤ 2 ^ 34) :
+    epsBin q B34_35.h B34_35.a B34_35.k B34_35.z ≤
       ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
-  epsBin_le_inv_two_pow_of_cap hq B32_G_touchard_cap
+  epsBin_le_inv_two_pow_of_cap hq B34_35_touchard_cap
 
-/-- `B40_A` at cap `2^40`: `epsTouchard ≤ 2^(−128)` (≈ 128.30 bits). -/
-theorem B40_A_touchard_cap :
-    epsTouchard (2 ^ 40) B40_A.h B40_A.a B40_A.k B40_A.z ≤
+/-- `B34_33` at cap `2^34`: `epsTouchard ≤ 2^(−128)` (≈ 128.05 bits). -/
+theorem B34_33_touchard_cap :
+    epsTouchard (2 ^ 34) B34_33.h B34_33.a B34_33.k B34_33.z ≤
       ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
   epsTouchard_pow2_le_inv_two_pow (by decide) (by decide)
 
-/-- `B40_A`: for all `q ≤ 2^40`, `epsBin q ≤ 2^(−128)`. -/
-theorem B40_A_fors_cap {q : Nat} (hq : q ≤ 2 ^ 40) :
-    epsBin q B40_A.h B40_A.a B40_A.k B40_A.z ≤
+/-- `B34_33`: for all `q ≤ 2^34`, `epsBin q ≤ 2^(−128)`. -/
+theorem B34_33_fors_cap {q : Nat} (hq : q ≤ 2 ^ 34) :
+    epsBin q B34_33.h B34_33.a B34_33.k B34_33.z ≤
       ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
-  epsBin_le_inv_two_pow_of_cap hq B40_A_touchard_cap
+  epsBin_le_inv_two_pow_of_cap hq B34_33_touchard_cap
 
-/-- Combined FORS+C cap certificate for all 7 production parameter sets of `verify/src/sets.rs`. -/
+/-- `B32_37` at cap `2^32`: `epsTouchard ≤ 2^(−129)` (≈ 129.79 bits). -/
+theorem B32_37_touchard_cap :
+    epsTouchard (2 ^ 32) B32_37.h B32_37.a B32_37.k B32_37.z ≤
+      ofFrac 1 (2 ^ 129) (Nat.two_pow_pos 129) :=
+  epsTouchard_pow2_le_inv_two_pow (by decide) (by decide)
+
+/-- `B32_37`: for all `q ≤ 2^32`, `epsBin q ≤ 2^(−129) < 2^(−128)`. -/
+theorem B32_37_fors_cap {q : Nat} (hq : q ≤ 2 ^ 32) :
+    epsBin q B32_37.h B32_37.a B32_37.k B32_37.z ≤
+      ofFrac 1 (2 ^ 129) (Nat.two_pow_pos 129) :=
+  epsBin_le_inv_two_pow_of_cap hq B32_37_touchard_cap
+
+/-- `B32_35` at cap `2^32`: `epsTouchard ≤ 2^(−128)` (≈ 128.62 bits). -/
+theorem B32_35_touchard_cap :
+    epsTouchard (2 ^ 32) B32_35.h B32_35.a B32_35.k B32_35.z ≤
+      ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
+  epsTouchard_pow2_le_inv_two_pow (by decide) (by decide)
+
+/-- `B32_35`: for all `q ≤ 2^32`, `epsBin q ≤ 2^(−128)`. -/
+theorem B32_35_fors_cap {q : Nat} (hq : q ≤ 2 ^ 32) :
+    epsBin q B32_35.h B32_35.a B32_35.k B32_35.z ≤
+      ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
+  epsBin_le_inv_two_pow_of_cap hq B32_35_touchard_cap
+
+/-- `B32_33` at cap `2^32`: `epsTouchard ≤ 2^(−128)` (≈ 128.05 bits). -/
+theorem B32_33_touchard_cap :
+    epsTouchard (2 ^ 32) B32_33.h B32_33.a B32_33.k B32_33.z ≤
+      ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
+  epsTouchard_pow2_le_inv_two_pow (by decide) (by decide)
+
+/-- `B32_33`: for all `q ≤ 2^32`, `epsBin q ≤ 2^(−128)`. -/
+theorem B32_33_fors_cap {q : Nat} (hq : q ≤ 2 ^ 32) :
+    epsBin q B32_33.h B32_33.a B32_33.k B32_33.z ≤
+      ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
+  epsBin_le_inv_two_pow_of_cap hq B32_33_touchard_cap
+
+/-- `B34_37D` at cap `2^34`: `epsTouchard ≤ 2^(−128)` (≈ 128.04 bits). -/
+theorem B34_37D_touchard_cap :
+    epsTouchard (2 ^ 34) B34_37D.h B34_37D.a B34_37D.k B34_37D.z ≤
+      ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
+  epsTouchard_pow2_le_inv_two_pow (by decide) (by decide)
+
+/-- `B34_37D`: for all `q ≤ 2^34`, `epsBin q ≤ 2^(−128)`. -/
+theorem B34_37D_fors_cap {q : Nat} (hq : q ≤ 2 ^ 34) :
+    epsBin q B34_37D.h B34_37D.a B34_37D.k B34_37D.z ≤
+      ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
+  epsBin_le_inv_two_pow_of_cap hq B34_37D_touchard_cap
+
+/-- `B34_37E` at cap `2^34`: `epsTouchard ≤ 2^(−128)` (≈ 128.05 bits). -/
+theorem B34_37E_touchard_cap :
+    epsTouchard (2 ^ 34) B34_37E.h B34_37E.a B34_37E.k B34_37E.z ≤
+      ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
+  epsTouchard_pow2_le_inv_two_pow (by decide) (by decide)
+
+/-- `B34_37E`: for all `q ≤ 2^34`, `epsBin q ≤ 2^(−128)`. -/
+theorem B34_37E_fors_cap {q : Nat} (hq : q ≤ 2 ^ 34) :
+    epsBin q B34_37E.h B34_37E.a B34_37E.k B34_37E.z ≤
+      ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
+  epsBin_le_inv_two_pow_of_cap hq B34_37E_touchard_cap
+
+/-- `B34_35B` at cap `2^34`: `epsTouchard ≤ 2^(−128)` (≈ 128.32 bits). -/
+theorem B34_35B_touchard_cap :
+    epsTouchard (2 ^ 34) B34_35B.h B34_35B.a B34_35B.k B34_35B.z ≤
+      ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
+  epsTouchard_pow2_le_inv_two_pow (by decide) (by decide)
+
+/-- `B34_35B`: for all `q ≤ 2^34`, `epsBin q ≤ 2^(−128)`. -/
+theorem B34_35B_fors_cap {q : Nat} (hq : q ≤ 2 ^ 34) :
+    epsBin q B34_35B.h B34_35B.a B34_35B.k B34_35B.z ≤
+      ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
+  epsBin_le_inv_two_pow_of_cap hq B34_35B_touchard_cap
+
+/-- `B34_32` at cap `2^34`: `epsTouchard ≤ 2^(−128)` (≈ 128.67 bits). -/
+theorem B34_32_touchard_cap :
+    epsTouchard (2 ^ 34) B34_32.h B34_32.a B34_32.k B34_32.z ≤
+      ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
+  epsTouchard_pow2_le_inv_two_pow (by decide) (by decide)
+
+/-- `B34_32`: for all `q ≤ 2^34`, `epsBin q ≤ 2^(−128)`. -/
+theorem B34_32_fors_cap {q : Nat} (hq : q ≤ 2 ^ 34) :
+    epsBin q B34_32.h B34_32.a B34_32.k B34_32.z ≤
+      ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
+  epsBin_le_inv_two_pow_of_cap hq B34_32_touchard_cap
+
+/-- `B32_31` at cap `2^32`: `epsTouchard ≤ 2^(−128)` (≈ 128.05 bits). -/
+theorem B32_31_touchard_cap :
+    epsTouchard (2 ^ 32) B32_31.h B32_31.a B32_31.k B32_31.z ≤
+      ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
+  epsTouchard_pow2_le_inv_two_pow (by decide) (by decide)
+
+/-- `B32_31`: for all `q ≤ 2^32`, `epsBin q ≤ 2^(−128)`. -/
+theorem B32_31_fors_cap {q : Nat} (hq : q ≤ 2 ^ 32) :
+    epsBin q B32_31.h B32_31.a B32_31.k B32_31.z ≤
+      ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) :=
+  epsBin_le_inv_two_pow_of_cap hq B32_31_touchard_cap
+
+/-- Combined FORS+C cap certificate for all 18 production parameter sets of `verify/src/sets.rs`. -/
 theorem all_production_sets_fors_cap :
     (∀ q ≤ 2 ^ 24, epsBin q B24_A.h B24_A.a B24_A.k B24_A.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
     (∀ q ≤ 2 ^ 28, epsBin q B28_A.h B28_A.a B28_A.k B28_A.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
     (∀ q ≤ 2 ^ 32, epsBin q B32_D1.h B32_D1.a B32_D1.k B32_D1.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
     (∀ q ≤ 2 ^ 32, epsBin q B32_A.h B32_A.a B32_A.k B32_A.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
     (∀ q ≤ 2 ^ 32, epsBin q B32_F.h B32_F.a B32_F.k B32_F.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
-    (∀ q ≤ 2 ^ 32, epsBin q B32_G.h B32_G.a B32_G.k B32_G.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
-    (∀ q ≤ 2 ^ 40, epsBin q B40_A.h B40_A.a B40_A.k B40_A.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) :=
+    (∀ q ≤ 2 ^ 34, epsBin q B34_37A.h B34_37A.a B34_37A.k B34_37A.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
+    (∀ q ≤ 2 ^ 34, epsBin q B34_37B.h B34_37B.a B34_37B.k B34_37B.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
+    (∀ q ≤ 2 ^ 34, epsBin q B34_37C.h B34_37C.a B34_37C.k B34_37C.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
+    (∀ q ≤ 2 ^ 34, epsBin q B34_35.h B34_35.a B34_35.k B34_35.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
+    (∀ q ≤ 2 ^ 34, epsBin q B34_33.h B34_33.a B34_33.k B34_33.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
+    (∀ q ≤ 2 ^ 32, epsBin q B32_37.h B32_37.a B32_37.k B32_37.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
+    (∀ q ≤ 2 ^ 32, epsBin q B32_35.h B32_35.a B32_35.k B32_35.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
+    (∀ q ≤ 2 ^ 32, epsBin q B32_33.h B32_33.a B32_33.k B32_33.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
+    (∀ q ≤ 2 ^ 34, epsBin q B34_37D.h B34_37D.a B34_37D.k B34_37D.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
+    (∀ q ≤ 2 ^ 34, epsBin q B34_37E.h B34_37E.a B34_37E.k B34_37E.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
+    (∀ q ≤ 2 ^ 34, epsBin q B34_35B.h B34_35B.a B34_35B.k B34_35B.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
+    (∀ q ≤ 2 ^ 34, epsBin q B34_32.h B34_32.a B34_32.k B34_32.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) ∧
+    (∀ q ≤ 2 ^ 32, epsBin q B32_31.h B32_31.a B32_31.k B32_31.z ≤ ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) :=
   ⟨fun _ hq => le_trans (B24_A_fors_cap hq) inv_two_pow_129_le_128,
    fun _ hq => B28_A_fors_cap hq,
    fun _ hq => B32_D1_fors_cap hq,
    fun _ hq => B32_A_fors_cap hq,
    fun _ hq => le_trans (B32_F_fors_cap hq) inv_two_pow_129_le_128,
-   fun _ hq => B32_G_fors_cap hq,
-   fun _ hq => B40_A_fors_cap hq⟩
+   fun _ hq => le_trans (B34_37A_fors_cap hq) inv_two_pow_129_le_128,
+   fun _ hq => le_trans (B34_37B_fors_cap hq) inv_two_pow_129_le_128,
+   fun _ hq => le_trans (B34_37C_fors_cap hq) inv_two_pow_129_le_128,
+   fun _ hq => B34_35_fors_cap hq,
+   fun _ hq => B34_33_fors_cap hq,
+   fun _ hq => le_trans (B32_37_fors_cap hq) inv_two_pow_129_le_128,
+   fun _ hq => B32_35_fors_cap hq,
+   fun _ hq => B32_33_fors_cap hq,
+   fun _ hq => B34_37D_fors_cap hq,
+   fun _ hq => B34_37E_fors_cap hq,
+   fun _ hq => B34_35B_fors_cap hq,
+   fun _ hq => B34_32_fors_cap hq,
+   fun _ hq => B32_31_fors_cap hq⟩
 
-/-! ## Concrete end-to-end ROM SUF-CMA bounds for all 7 production parameter sets -/
+/-! ## Concrete end-to-end ROM SUF-CMA bounds for all 18 production parameter sets -/
 
 /-- `B24_A` (`q ≤ 2^24`, `hashCalls = 189`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 379) / 2^128`. -/
 theorem B24_A_suf_cma {seed : Bytes} (hseed : seed.length = 16)
@@ -280,29 +456,176 @@ theorem B32_F_suf_cma {seed : Bytes} (hseed : seed.length = 16)
   rw [hc] at h
   exact h
 
-/-- `B32_G` (`q ≤ 2^32`, `hashCalls = 331`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 663) / 2^128`. -/
-theorem B32_G_suf_cma {seed : Bytes} (hseed : seed.length = 16)
+/-- `B34_37A` (`q ≤ 2^34`, `hashCalls = 413`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 827) / 2^128`. -/
+theorem B34_37A_suf_cma {seed : Bytes} (hseed : seed.length = 16)
     {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
-    (hpub : ValidPubTable B32_G Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 32)
+    (hpub : ValidPubTable B34_37A Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 34)
     (A : Bytes → Adv Q q) :
-    prob (sufCmaGame B32_G seed Y_pub wctr Q q A) (· = true) ≤
-      ofFrac (4 * Q + 663) (2 ^ 128) (Nat.two_pow_pos 128) := by
-  have hv : B32_G.Valid := (Params.valid_iff B32_G).mp (by decide)
-  have h := rom_suf_cma_of_cap hv hseed hpub hq B32_G_touchard_cap A
-  have hc : B32_G.hashCalls = 331 := by decide
+    prob (sufCmaGame B34_37A seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (4 * Q + 827) (2 ^ 128) (Nat.two_pow_pos 128) := by
+  have hv : B34_37A.Valid := (Params.valid_iff B34_37A).mp (by decide)
+  have h := rom_suf_cma_of_cap hv hseed hpub hq
+    (le_trans B34_37A_touchard_cap inv_two_pow_129_le_128) A
+  have hc : B34_37A.hashCalls = 413 := by decide
   rw [hc] at h
   exact h
 
-/-- `B40_A` (`q ≤ 2^40`, `hashCalls = 372`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 745) / 2^128`. -/
-theorem B40_A_suf_cma {seed : Bytes} (hseed : seed.length = 16)
+/-- `B34_37B` (`q ≤ 2^34`, `hashCalls = 429`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 859) / 2^128`. -/
+theorem B34_37B_suf_cma {seed : Bytes} (hseed : seed.length = 16)
     {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
-    (hpub : ValidPubTable B40_A Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 40)
+    (hpub : ValidPubTable B34_37B Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 34)
     (A : Bytes → Adv Q q) :
-    prob (sufCmaGame B40_A seed Y_pub wctr Q q A) (· = true) ≤
-      ofFrac (4 * Q + 745) (2 ^ 128) (Nat.two_pow_pos 128) := by
-  have hv : B40_A.Valid := (Params.valid_iff B40_A).mp (by decide)
-  have h := rom_suf_cma_of_cap hv hseed hpub hq B40_A_touchard_cap A
-  have hc : B40_A.hashCalls = 372 := by decide
+    prob (sufCmaGame B34_37B seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (4 * Q + 859) (2 ^ 128) (Nat.two_pow_pos 128) := by
+  have hv : B34_37B.Valid := (Params.valid_iff B34_37B).mp (by decide)
+  have h := rom_suf_cma_of_cap hv hseed hpub hq
+    (le_trans B34_37B_touchard_cap inv_two_pow_129_le_128) A
+  have hc : B34_37B.hashCalls = 429 := by decide
+  rw [hc] at h
+  exact h
+
+/-- `B34_37C` (`q ≤ 2^34`, `hashCalls = 429`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 859) / 2^128`. -/
+theorem B34_37C_suf_cma {seed : Bytes} (hseed : seed.length = 16)
+    {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
+    (hpub : ValidPubTable B34_37C Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 34)
+    (A : Bytes → Adv Q q) :
+    prob (sufCmaGame B34_37C seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (4 * Q + 859) (2 ^ 128) (Nat.two_pow_pos 128) := by
+  have hv : B34_37C.Valid := (Params.valid_iff B34_37C).mp (by decide)
+  have h := rom_suf_cma_of_cap hv hseed hpub hq
+    (le_trans B34_37C_touchard_cap inv_two_pow_129_le_128) A
+  have hc : B34_37C.hashCalls = 429 := by decide
+  rw [hc] at h
+  exact h
+
+/-- `B34_35` (`q ≤ 2^34`, `hashCalls = 409`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 819) / 2^128`. -/
+theorem B34_35_suf_cma {seed : Bytes} (hseed : seed.length = 16)
+    {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
+    (hpub : ValidPubTable B34_35 Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 34)
+    (A : Bytes → Adv Q q) :
+    prob (sufCmaGame B34_35 seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (4 * Q + 819) (2 ^ 128) (Nat.two_pow_pos 128) := by
+  have hv : B34_35.Valid := (Params.valid_iff B34_35).mp (by decide)
+  have h := rom_suf_cma_of_cap hv hseed hpub hq B34_35_touchard_cap A
+  have hc : B34_35.hashCalls = 409 := by decide
+  rw [hc] at h
+  exact h
+
+/-- `B34_33` (`q ≤ 2^34`, `hashCalls = 562`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 1125) / 2^128`. -/
+theorem B34_33_suf_cma {seed : Bytes} (hseed : seed.length = 16)
+    {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
+    (hpub : ValidPubTable B34_33 Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 34)
+    (A : Bytes → Adv Q q) :
+    prob (sufCmaGame B34_33 seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (4 * Q + 1125) (2 ^ 128) (Nat.two_pow_pos 128) := by
+  have hv : B34_33.Valid := (Params.valid_iff B34_33).mp (by decide)
+  have h := rom_suf_cma_of_cap hv hseed hpub hq B34_33_touchard_cap A
+  have hc : B34_33.hashCalls = 562 := by decide
+  rw [hc] at h
+  exact h
+
+/-- `B32_37` (`q ≤ 2^32`, `hashCalls = 409`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 819) / 2^128`. -/
+theorem B32_37_suf_cma {seed : Bytes} (hseed : seed.length = 16)
+    {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
+    (hpub : ValidPubTable B32_37 Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 32)
+    (A : Bytes → Adv Q q) :
+    prob (sufCmaGame B32_37 seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (4 * Q + 819) (2 ^ 128) (Nat.two_pow_pos 128) := by
+  have hv : B32_37.Valid := (Params.valid_iff B32_37).mp (by decide)
+  have h := rom_suf_cma_of_cap hv hseed hpub hq
+    (le_trans B32_37_touchard_cap inv_two_pow_129_le_128) A
+  have hc : B32_37.hashCalls = 409 := by decide
+  rw [hc] at h
+  exact h
+
+/-- `B32_35` (`q ≤ 2^32`, `hashCalls = 406`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 813) / 2^128`. -/
+theorem B32_35_suf_cma {seed : Bytes} (hseed : seed.length = 16)
+    {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
+    (hpub : ValidPubTable B32_35 Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 32)
+    (A : Bytes → Adv Q q) :
+    prob (sufCmaGame B32_35 seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (4 * Q + 813) (2 ^ 128) (Nat.two_pow_pos 128) := by
+  have hv : B32_35.Valid := (Params.valid_iff B32_35).mp (by decide)
+  have h := rom_suf_cma_of_cap hv hseed hpub hq B32_35_touchard_cap A
+  have hc : B32_35.hashCalls = 406 := by decide
+  rw [hc] at h
+  exact h
+
+/-- `B32_33` (`q ≤ 2^32`, `hashCalls = 544`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 1089) / 2^128`. -/
+theorem B32_33_suf_cma {seed : Bytes} (hseed : seed.length = 16)
+    {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
+    (hpub : ValidPubTable B32_33 Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 32)
+    (A : Bytes → Adv Q q) :
+    prob (sufCmaGame B32_33 seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (4 * Q + 1089) (2 ^ 128) (Nat.two_pow_pos 128) := by
+  have hv : B32_33.Valid := (Params.valid_iff B32_33).mp (by decide)
+  have h := rom_suf_cma_of_cap hv hseed hpub hq B32_33_touchard_cap A
+  have hc : B32_33.hashCalls = 544 := by decide
+  rw [hc] at h
+  exact h
+
+/-- `B34_37D` (`q ≤ 2^34`, `hashCalls = 393`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 787) / 2^128`. -/
+theorem B34_37D_suf_cma {seed : Bytes} (hseed : seed.length = 16)
+    {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
+    (hpub : ValidPubTable B34_37D Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 34)
+    (A : Bytes → Adv Q q) :
+    prob (sufCmaGame B34_37D seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (4 * Q + 787) (2 ^ 128) (Nat.two_pow_pos 128) := by
+  have hv : B34_37D.Valid := (Params.valid_iff B34_37D).mp (by decide)
+  have h := rom_suf_cma_of_cap hv hseed hpub hq B34_37D_touchard_cap A
+  have hc : B34_37D.hashCalls = 393 := by decide
+  rw [hc] at h
+  exact h
+
+/-- `B34_37E` (`q ≤ 2^34`, `hashCalls = 375`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 751) / 2^128`. -/
+theorem B34_37E_suf_cma {seed : Bytes} (hseed : seed.length = 16)
+    {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
+    (hpub : ValidPubTable B34_37E Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 34)
+    (A : Bytes → Adv Q q) :
+    prob (sufCmaGame B34_37E seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (4 * Q + 751) (2 ^ 128) (Nat.two_pow_pos 128) := by
+  have hv : B34_37E.Valid := (Params.valid_iff B34_37E).mp (by decide)
+  have h := rom_suf_cma_of_cap hv hseed hpub hq B34_37E_touchard_cap A
+  have hc : B34_37E.hashCalls = 375 := by decide
+  rw [hc] at h
+  exact h
+
+/-- `B34_35B` (`q ≤ 2^34`, `hashCalls = 411`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 823) / 2^128`. -/
+theorem B34_35B_suf_cma {seed : Bytes} (hseed : seed.length = 16)
+    {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
+    (hpub : ValidPubTable B34_35B Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 34)
+    (A : Bytes → Adv Q q) :
+    prob (sufCmaGame B34_35B seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (4 * Q + 823) (2 ^ 128) (Nat.two_pow_pos 128) := by
+  have hv : B34_35B.Valid := (Params.valid_iff B34_35B).mp (by decide)
+  have h := rom_suf_cma_of_cap hv hseed hpub hq B34_35B_touchard_cap A
+  have hc : B34_35B.hashCalls = 411 := by decide
+  rw [hc] at h
+  exact h
+
+/-- `B34_32` (`q ≤ 2^34`, `hashCalls = 817`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 1635) / 2^128`. -/
+theorem B34_32_suf_cma {seed : Bytes} (hseed : seed.length = 16)
+    {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
+    (hpub : ValidPubTable B34_32 Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 34)
+    (A : Bytes → Adv Q q) :
+    prob (sufCmaGame B34_32 seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (4 * Q + 1635) (2 ^ 128) (Nat.two_pow_pos 128) := by
+  have hv : B34_32.Valid := (Params.valid_iff B34_32).mp (by decide)
+  have h := rom_suf_cma_of_cap hv hseed hpub hq B34_32_touchard_cap A
+  have hc : B34_32.hashCalls = 817 := by decide
+  rw [hc] at h
+  exact h
+
+/-- `B32_31` (`q ≤ 2^32`, `hashCalls = 838`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 1677) / 2^128`. -/
+theorem B32_31_suf_cma {seed : Bytes} (hseed : seed.length = 16)
+    {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
+    (hpub : ValidPubTable B32_31 Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 32)
+    (A : Bytes → Adv Q q) :
+    prob (sufCmaGame B32_31 seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (4 * Q + 1677) (2 ^ 128) (Nat.two_pow_pos 128) := by
+  have hv : B32_31.Valid := (Params.valid_iff B32_31).mp (by decide)
+  have h := rom_suf_cma_of_cap hv hseed hpub hq B32_31_touchard_cap A
+  have hc : B32_31.hashCalls = 838 := by decide
   rw [hc] at h
   exact h
 

@@ -37,9 +37,11 @@ import numpy as np
 N = 16
 PREFIX = 28  # PK.seed (16) + ADRS (12)
 GLUE = 20  # sBPF instructions around one syscall, until measured
-CACHE_LEVELS = 16
+CACHE_LEVELS = 20
 MAX_GRIND = 24  # log2 of the WOTS+C counter search allowed by the specification
 MAX_ZERO = 24
+RATE = 2.1e8  # SHA-256 compressions per second of the signer on 12 threads (B32_F, Apple M3 Pro)
+TX_OVERHEAD = 248  # bytes of a v1 transaction around the signature: payer signature, accounts, key, message
 
 _lgamma = np.vectorize(math.lgamma)
 
@@ -102,12 +104,12 @@ def wots_steps(w, l, grind_bits):
     raise ValueError
 
 
-def wots_choices():
+def wots_choices(lgws=(2, 3, 4, 5, 6)):
     out = []
-    for lgw in (2, 3, 4):
+    for lgw in lgws:
         w, l = 1 << lgw, -(-128 // lgw)
-        for g in range(8, MAX_GRIND + 1, 2):
-            t, real = wots_steps(w, l, g)
+        steps = dict(wots_steps(w, l, g) for g in range(8, MAX_GRIND + 1))
+        for t, real in steps.items():
             out.append(dict(lgw=lgw, w=w, l=l, T=t, grind=real,
                             leaf=l * w + blocks(PREFIX + N * l)))
     return out
@@ -131,23 +133,24 @@ def evaluate(heights, quat, k, a, fq, z, wo):
     d, h, l, t = len(heights), sum(heights), wo["l"], wo["T"]
     size = 20 + N * k * (1 + a + fq) + sum(4 + N * l + N * (x + q) for x, q in zip(heights, quat))
     calls = 1 + k * (a - fq) + sum(t + 2 + x - q for x, q in zip(heights, quat)) - (d - 1)
-    units = cu(PREFIX + 2 * N + 2 + 32 + 4)
+    units = 85 + (PREFIX + 2 * N + 2) // 2 + 32 // 2 + 10 + GLUE  # three input slices
     units += k * (cu(PREFIX + N) + (a - 2 * fq - 1) * cu(PREFIX + 2 * N) + fq * cu(PREFIX + 4 * N))
     for j, (x, q) in enumerate(zip(heights, quat)):
         fold = 1 if j < d - 1 else 0
         units += cu(PREFIX + (2 * N * k if j == 0 else 2 * N) + 4)
         units += t * cu(PREFIX + N) + cu(PREFIX + N * l)
         units += (x - 2 * q - fold) * cu(PREFIX + 2 * N) + q * cu(PREFIX + 4 * N)
-    top = heights[-1]
-    keygen = tree_work(top, quat[-1], wo["leaf"])
-    sign = k * ((2 << a) + 2 * nodes(a, fq)) + (1 << z)
-    sign += 2 ** wo["grind"] * (blocks((PREFIX + 2 * N * k) % 64 + 4) + (2 if d == 2 else 0))
-    if d == 2:
-        sign += tree_work(heights[0], quat[0], wo["leaf"])
-    if top > CACHE_LEVELS:
-        sign += tree_work(top - CACHE_LEVELS, min(quat[-1], (top - CACHE_LEVELS) // 2), wo["leaf"])
+    top, q = heights[-1], quat[-1]
+    keygen = tree_work(top, q, wo["leaf"])
+    # signer work: FORS trees, message search, WOTS+C searches, lower tree, top-tree part below the cache
+    cut = next(s for s in (2 * t if t <= q else q + t for t in range(top - q + 1)) if top - s <= CACHE_LEVELS)
+    parts = dict(fors=k * ((2 << a) + 2 * nodes(a, fq)), msg=1 << z,
+                 wots=2 ** wo["grind"] * (blocks((PREFIX + 2 * N * k) % 64 + 4) + (2 if d == 2 else 0)),
+                 lower=tree_work(heights[0], quat[0], wo["leaf"]) if d == 2 else 0,
+                 top=tree_work(cut, min(q, cut // 2), wo["leaf"]) if cut else 0)
     return dict(heights=heights, quat=quat, h=h, k=k, a=a, fq=fq, z=z, wo=wo, size=size, calls=calls,
-                cu=units, sign=math.log2(sign), keygen=math.log2(keygen))
+                cu=units, floor=units - GLUE * calls, parts=parts, sign=math.log2(sum(parts.values())),
+                keygen=math.log2(keygen))
 
 
 def fill(heights, k, a, spare):
@@ -214,6 +217,43 @@ def distinct(rows, n):
     return out
 
 
+def seconds(log2_work):
+    return 2 ** log2_work / RATE
+
+
+def frontier(logq, budgets, max_sign_ms, max_keygen_s, target=128.0):
+    """Every set filled to each budget whose model signing and key generation fit the limits."""
+    smax, kmax = max_sign_ms / 1e3 * RATE, max_keygen_s * RATE
+    wots = wots_choices()
+    out = []
+    for heights in shapes():
+        h, d = sum(heights), len(heights)
+        fors = [(k, a, z) for a in range(4, 27) for z in range(MAX_ZERO + 1)
+                if (k := min_k(logq, h, a, z, target)) is not None and k <= 16 and k * a + h + z <= 256
+                and k * (2 << a) + (1 << z) <= smax]
+        for wo in wots:
+            if (1 << heights[-1]) * wo["leaf"] > kmax or (d == 2 and (1 << heights[0]) * wo["leaf"] > smax):
+                continue
+            fixed = 20 + sum(4 + N * wo["l"] + N * x for x in heights)
+            for k, a, z in fors:
+                for budget in budgets:
+                    spare = budget - fixed - N * k * (1 + a)
+                    if spare >= 0:
+                        quat, fq = fill(heights, k, a, spare)
+                        r = evaluate(heights, quat, k, a, fq, z, wo)
+                        if seconds(r["sign"]) * 1e3 <= max_sign_ms:
+                            out.append(dict(r, budget=budget))
+    return out
+
+
+def frow(r, logq):
+    wo, h, q = r["wo"], list(r["heights"]) + [0], list(r["quat"]) + [0]
+    s = f"set([{h[0]},{h[1]}],[{q[0]},{q[1]}],{r['k']},{r['a']},{r['fq']},{r['z']},{wo['lgw']},{wo['l']},{wo['T']})"
+    return (f"{s:<41} {r['size']:>4} B, {4096 - TX_OVERHEAD - r['size']:>3} B left | {r['calls']:>4} calls,"
+            f" floor {r['floor']:>6}, units {r['cu']:>6} | sign {seconds(r['sign']) * 1e3:5.1f} ms,"
+            f" keygen {seconds(r['keygen']):4.1f} s | {bits(logq, r['h'], r['a'], r['k'], r['z']):.1f} bits")
+
+
 def fmt(r, logqs=(24, 28, 32, 36, 40, 48)):
     wo = r["wo"]
     sec = " ".join(f"{min(128.0, bits(q, r['h'], r['a'], r['k'], r['z'])):4.0f}" for q in logqs)
@@ -234,8 +274,31 @@ if __name__ == "__main__":
     ap.add_argument("--glue", type=int, default=GLUE, help="sBPF instructions per hash call")
     ap.add_argument("--cache", type=int, default=CACHE_LEVELS, help="log2 of the top-tree level the signer keeps")
     ap.add_argument("--show", type=int, default=2)
+    ap.add_argument("--frontier", action="store_true",
+                    help="lowest-unit set per budget, --sign-ms and --keygen-s limit (model times at --rate)")
+    ap.add_argument("--sign-ms", type=float, nargs="*", default=[50, 100])
+    ap.add_argument("--keygen-s", type=float, nargs="*", default=[20, 60])
+    ap.add_argument("--rate", type=float, default=RATE, help="signer SHA-256 compressions per second")
     args = ap.parse_args()
-    GLUE, CACHE_LEVELS = args.glue, args.cache
+    GLUE, CACHE_LEVELS, RATE = args.glue, args.cache, args.rate
+    if args.frontier:
+        for logq in args.cap:
+            rows = frontier(logq, args.budget, 4 * max(args.sign_ms), max(args.keygen_s))
+            for budget in args.budget:
+                for kg in args.keygen_s:
+                    fit = [r for r in rows if r["budget"] == budget and seconds(r["keygen"]) <= kg]
+                    print(f"\n== cap 2^{logq}, signature <= {budget} B, keygen <= {kg:g} s ==")
+                    for s in args.sign_ms:
+                        ok = [r for r in fit if seconds(r["sign"]) * 1e3 <= s]
+                        best = min(ok, key=lambda r: (r["cu"], r["size"], r["sign"]), default=None)
+                        print(f"  sign <= {s:>3g} ms: " + (frow(best, logq) if best else "(none)"))
+                    fast = min(fit, key=lambda r: r["sign"], default=None)
+                    if fast is None:
+                        print(f"  fastest: none under {4 * max(args.sign_ms):g} ms")
+                    else:
+                        share = " ".join(f"{n} {v / 2 ** fast['sign']:.0%}" for n, v in fast["parts"].items() if v)
+                        print(f"  fastest: {seconds(fast['sign']) * 1e3:.1f} ms ({share})")
+        raise SystemExit
     print(f"check: SLH-DSA-128s at 2^64 signatures -> {bits(64, 63, 12, 14, 0):.1f} bits (expected 133.7)")
     for logq in args.cap:
         for budget in args.budget:

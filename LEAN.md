@@ -79,11 +79,11 @@ Theorems in `Fv/Security/` (pure Lean 4 core, no Mathlib).
 | `Fv.Security.tweakInput_inDomain_inj` `Fv.Security.verifyT_log_length_le` `Fv.Security.verifyT_deterministicTrace` | distinct in-domain `(adrs, payload)` pairs yield distinct hash inputs; `verifyT.log.length ≤ p.hashCalls` unconditionally; `verifyT` is a deterministic oracle trace | deterministic, any `HashModel` | valid `Params` (for injectivity); none (for log bound and trace determinism) |
 | `Fv.Security.Dist.prob_unifDigestVec_trunc_le` `Fv.Security.Dist.prob_unifSecret_eq_le` `Fv.Security.prob_hidden_hit_le` | per-query collision (`Trunc16`), 16-byte secret hit, and unexposed key-input hit probabilities are each `≤ 2^(−128)` | exact finite probability (`Dist`) | valid `Params` (for `prob_hidden_hit_le`) |
 | `Fv.Security.Dist.prob_unifDigestVec_digestHit` `Fv.Security.expect_unifValidDigests_fixedProb` | uniform 32-byte digest satisfies Event (d) with exact probability `fixedTranscriptProb`; averaged over `q` uniform `zeroOK` signing digests, `E[fixedTranscriptProb] = epsBin q h a k z` | exact finite probability (`Dist`) | valid `Params` |
-| `Fv.Security.all_production_sets_fors_cap` `Fv.Security.B24_A_fors_cap` `Fv.Security.B32_F_fors_cap` | for each of the 7 production sets of `Fv/Spec/Sets.lean` and every `q` up to its cap, `epsBin q ≤ 2^(−128)`; `≤ 2^(−129)` for `B24_A` and `B32_F` | exact rational arithmetic (`decide`) | `q ≤ cap` |
-| `Fv.Security.B24_A_suf_cma` `Fv.Security.B28_A_suf_cma` `Fv.Security.B32_D1_suf_cma` `Fv.Security.B32_A_suf_cma` `Fv.Security.B32_F_suf_cma` `Fv.Security.B32_G_suf_cma` `Fv.Security.B40_A_suf_cma` | the `sufCmaGame` bound for the 7 production sets, `q` up to the cap: `≤ (4·Q + c_S) / 2^128`, `c_S = 2·hashCalls + 1` (`379`, `569`, `517`, `617`, `827`, `663`, `745`) | classical ROM, idealised single-user game | 16-byte `PK.seed`, `ValidPubTable S Y_pub wctr`, `q ≤ cap`, adversary `Adv Q q` |
+| `Fv.Security.all_production_sets_fors_cap` `Fv.Security.B24_A_fors_cap` `Fv.Security.B32_F_fors_cap` `Fv.Security.B34_37A_fors_cap` `Fv.Security.B34_37B_fors_cap` `Fv.Security.B34_37C_fors_cap` `Fv.Security.B32_37_fors_cap` | for each of the 18 production sets of `Fv/Spec/Sets.lean` and every `q` up to its cap, `epsBin q ≤ 2^(−128)`; `≤ 2^(−129)` for `B24_A`, `B32_F`, `B34_37A`, `B34_37B`, `B34_37C` and `B32_37` | exact rational arithmetic (`decide`) | `q ≤ cap` |
+| `Fv.Security.B24_A_suf_cma` `Fv.Security.B28_A_suf_cma` `Fv.Security.B32_D1_suf_cma` `Fv.Security.B32_A_suf_cma` `Fv.Security.B32_F_suf_cma` `Fv.Security.B34_37A_suf_cma` `Fv.Security.B34_37B_suf_cma` `Fv.Security.B34_37C_suf_cma` `Fv.Security.B34_35_suf_cma` `Fv.Security.B34_33_suf_cma` `Fv.Security.B32_37_suf_cma` `Fv.Security.B32_35_suf_cma` `Fv.Security.B32_33_suf_cma` `Fv.Security.B34_37D_suf_cma` `Fv.Security.B34_37E_suf_cma` `Fv.Security.B34_35B_suf_cma` `Fv.Security.B34_32_suf_cma` `Fv.Security.B32_31_suf_cma` | the `sufCmaGame` bound for the 18 production sets, `q` up to the cap: `≤ (4·Q + c_S) / 2^128`, `c_S = 2·hashCalls + 1`, from `379` (`B24_A`) to `1677` (`B32_31`) | classical ROM, idealised single-user game | 16-byte `PK.seed`, `ValidPubTable S Y_pub wctr`, `q ≤ cap`, adversary `Adv Q q` |
 
 At `Q = 2^64` oracle queries the last bound is `(2^66 + c_S) / 2^128 = 2^(−62) + c_S·2^(−128)` with
-`c_S ≤ 827`, so about `2^(−62)`. As `2·hashCalls + 1 ≤ 4·hashCalls`, it is at most `(Q + hashCalls)·2^(−126)`
+`c_S ≤ 1677`, so about `2^(−62)`. As `2·hashCalls + 1 ≤ 4·hashCalls`, it is at most `(Q + hashCalls)·2^(−126)`
 for every `Q`: 126 bits when `k` bits means a winning probability of at most `work·2^(−k)`, the work counting
 the adversary's queries and the verifier's hash calls (the mode `{direct, verifier}` of leanSPHINCS).
 
@@ -127,7 +127,7 @@ BUFF properties. Bits are counted as above for both: mode `{direct, verifier}`, 
 
 | | leanSPHINCS | this repository |
 | --- | --- | --- |
-| bits | 159 | 126, at the caps `2^24` to `2^40` of the 7 sets |
+| bits | 159 | 126, at the caps `2^24` to `2^34` of the 18 sets |
 | model | random permutation (`π` and `π⁻¹`), with sponge indifferentiability; the lazy permutation is proved equal to one drawn up front | random oracle on whole SHA-256 inputs; no such equivalence |
 | game | runs `Spec.scheme`, grinding included, on a permutation drawn inside the advantage, the adversary fixed before it; its `MODELING.md` counts a second transcription of the scheme as a modelling defect | `sufCmaGame` above, whose `signY` and `pkRootY` are such a transcription |
 | correctness | the signer returns a valid signature except with negligible probability | `Fv.sign_complete`, grinding outcomes as hypotheses; not inside the game |
@@ -165,7 +165,7 @@ BUFF properties. Bits are counted as above for both: mode `{direct, verifier}`, 
   PRF, and BUFF or message-binding properties (a 16-byte node collision costs about `2^64`).
 - **Poisson as a bound**: the Poisson form `eps_Pois` of `tools/params.py` is not an upper bound on `epsBin`
   in general (`epsBin_gt_poisson_example`). Lean uses the exact `epsBin` and the bound `epsTouchard`.
-  Numerically, outside Lean, at the caps of the 7 sets `eps_Pois` is above `epsBin` by less than `10^(−6)` bit
+  Numerically, outside Lean, at the caps of the 18 sets `eps_Pois` is above `epsBin` by less than `10^(−6)` bit
   and below `epsTouchard` by less than 0.001 bit.
 - **Physical security**: side channels and fault injection (in particular WOTS+C counter reuse under faults).
 - That the Rust `verify` computes `Fv.verify`: the extracted `chain`, `level`, `climb`, `layer`, `verify`,

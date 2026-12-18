@@ -151,13 +151,13 @@ fn full_sets() {
 }
 
 #[test]
-fn sign_does_not_count_hashes() {
+fn sign_counts_only_its_self_check() {
     let _g = LOCK.lock().unwrap();
     let s = signer(&TOY_B);
     let before = CALLS.load(Ordering::SeqCst);
     s.sign(b"ctx", b"msg", None).unwrap();
     s.sign(b"", b"msg", Some([5; 16])).unwrap();
-    assert_eq!(CALLS.load(Ordering::SeqCst), before);
+    assert_eq!(CALLS.load(Ordering::SeqCst), before + 2 * TOY_B.hash_calls());
 }
 
 #[test]

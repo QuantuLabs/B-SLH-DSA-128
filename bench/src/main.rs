@@ -1,4 +1,5 @@
 use litesvm::LiteSVM;
+use rayon::ThreadPoolBuilder;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use slh_dsa_fv::sets::ALL;
@@ -11,11 +12,51 @@ use solana_message::{v1, VersionedMessage};
 use solana_signer::Signer;
 use solana_transaction::versioned::VersionedTransaction;
 use solana_transaction_error::TransactionError;
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::{fs::File, io::Write, time::Instant};
 
 const PROGRAM: Address = Address::new_from_array([0x5f; 32]);
 const STAGE: Address = Address::new_from_array([0x5e; 32]);
 const MAX_WIRE: usize = 4096;
+/// Signatures timed on a single thread per set when `PASSES` is not set.
+const SINGLE: usize = 16;
+
+/// Heap bytes in use and the highest value since the last `mark`.
+static HEAP: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+struct Counting;
+
+// SAFETY: every call is forwarded to `System` with the same arguments.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let p = System.alloc(l);
+        if !p.is_null() {
+            PEAK.fetch_max(HEAP.fetch_add(l.size(), Relaxed) + l.size(), Relaxed);
+        }
+        p
+    }
+
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        System.dealloc(p, l);
+        HEAP.fetch_sub(l.size(), Relaxed);
+    }
+}
+
+#[global_allocator]
+static ALLOC: Counting = Counting;
+
+/// Heap bytes in use, the peak restarting from there.
+fn mark() -> usize {
+    let now = HEAP.load(Relaxed);
+    PEAK.store(now, Relaxed);
+    now
+}
+
+fn mb(bytes: usize) -> f64 {
+    bytes as f64 / (1 << 20) as f64
+}
 
 struct Bench {
     svm: LiteSVM,
@@ -84,10 +125,36 @@ fn median<T: Copy + PartialOrd>(v: &mut [T]) -> T {
     v[v.len() / 2]
 }
 
+/// Value of rank `ceil(p·n)` in `v` sorted.
+fn rank(v: &mut [f64], p: f64) -> f64 {
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[((p * v.len() as f64).ceil() as usize).max(1) - 1]
+}
+
+/// CPU time of this process in seconds, from `ps`.
+fn cpu_s() -> f64 {
+    let out = std::process::Command::new("ps").args(["-o", "time=", "-p", &std::process::id().to_string()]).output().expect("ps");
+    String::from_utf8_lossy(&out.stdout).trim().split(':').fold(0.0, |t, x| t * 60.0 + x.parse::<f64>().expect("ps time"))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let elf_path = args.get(1).expect("usage: slh-dsa-fv-bench <ELF> [COUNT]");
+    let elf_path = args.get(1).expect("usage: slh-dsa-fv-bench <ELF> [COUNT [SET ...]]");
     let count: usize = args.get(2).map_or(16, |c| c.parse().expect("COUNT"));
+    let names = &args[args.len().min(3)..];
+    for n in names {
+        assert!(ALL.iter().any(|&(m, _)| m == n), "unknown set {n}");
+    }
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let keygen_pool = ThreadPoolBuilder::new().num_threads(cores).build().expect("pool");
+    // Extra signing passes over the same messages: `PASSES=4,1` signs every message again on 4 threads, then
+    // on 1; unset, the first 16 messages on 1 thread.
+    let passes: Vec<(usize, Option<usize>)> = match std::env::var("PASSES") {
+        Ok(v) => v.split(',').map(|t| (t.trim().parse().expect("PASSES"), None)).collect(),
+        Err(_) => vec![(1, Some(SINGLE))],
+    };
+    let pools: Vec<_> = passes.iter().map(|&(t, n)| (t, n, ThreadPoolBuilder::new().num_threads(t).build().expect("pool"))).collect();
+    let threads = rayon::current_num_threads();
     let elf = std::fs::read(elf_path).expect("read ELF");
     let elf_sha256: String = Sha256::digest(&elf).iter().map(|b| format!("{b:02x}")).collect();
     let mut svm = LiteSVM::new().with_sigverify(true).with_blockhash_check(true);
@@ -103,14 +170,19 @@ fn main() {
     let invalid_data = Some(TransactionError::InstructionError(0, InstructionError::InvalidInstructionData));
 
     for (id, &(name, p)) in ALL.iter().enumerate() {
+        if !names.is_empty() && !names.iter().any(|n| n == name) {
+            continue;
+        }
         let id = id as u8;
-        let t = Instant::now();
-        let signer = FvSigner::new(p, [id + 1; 16], [id + 0x11; 16], [id + 0x21; 16]);
+        let (t, cpu, heap0) = (Instant::now(), cpu_s(), mark());
+        let signer = keygen_pool.install(|| FvSigner::new(p, [id + 1; 16], [id + 0x11; 16], [id + 0x21; 16]));
         let keygen_ms = t.elapsed().as_secs_f64() * 1e3;
+        let keygen_cpu_s = cpu_s() - cpu;
+        let (keygen_peak, held) = (PEAK.load(Relaxed) - heap0, HEAP.load(Relaxed) - heap0);
         let pk = signer.public_key();
         let hash_calls = p.hash_calls();
         let mut record = |v: Value| writeln!(out, "{v}").expect("write");
-        let (mut cus, mut sign_ms, mut last) = (Vec::new(), Vec::new(), None);
+        let (mut cus, mut sign_ms, mut last, mut sigs) = (Vec::new(), Vec::new(), None, Vec::new());
         let mut staged_set = false;
         for i in 0..count {
             let msg = message(i);
@@ -127,8 +199,29 @@ fn main() {
             staged_set = s.staged;
             cus.push(s.cu);
             record(row(json!({"set": name, "case": i, "sig_bytes": sig.len(), "tx_bytes": s.tx_bytes, "staged": s.staged,
-                "cu": s.cu, "hash_calls": hash_calls, "accepted": accepted, "sign_ms": ms, "keygen_ms": keygen_ms, "elf_bytes": elf.len(), "elf_sha256": elf_sha256})));
+                "cu": s.cu, "hash_calls": hash_calls, "accepted": accepted, "sign_ms": ms, "threads": threads, "keygen_ms": keygen_ms,
+                "elf_bytes": elf.len(), "elf_sha256": elf_sha256})));
+            sigs.push(sig.clone());
             last = Some((msg, sig, s.tx_bytes));
+        }
+        let (mut pass_stats, mut transient) = (Vec::new(), 0);
+        for (threads, n, pool) in &pools {
+            let mut ms = Vec::new();
+            let base = mark();
+            for (i, sig) in sigs.iter().take(n.unwrap_or(count)).enumerate() {
+                let msg = message(i);
+                let t = Instant::now();
+                let again = pool.install(|| signer.sign(b"", &msg, None)).expect("sign");
+                ms.push(t.elapsed().as_secs_f64() * 1e3);
+                if &again != sig {
+                    failures += 1;
+                    eprintln!("{name} case {i}: signature differs on {threads} thread(s)");
+                }
+            }
+            transient = transient.max(PEAK.load(Relaxed) - base);
+            let med = median(&mut ms);
+            pass_stats.push(json!({"threads": threads, "count": ms.len(), "median_ms": med, "p95_ms": rank(&mut ms, 0.95),
+                "max_ms": rank(&mut ms, 1.0)}));
         }
         let (msg, sig, tx_bytes) = last.expect("COUNT must be positive");
         let mut flipped = sig.clone();
@@ -136,7 +229,7 @@ fn main() {
         let mut wrong_pk = pk;
         wrong_pk[31] ^= 1;
         let stage = Some(staged_set);
-        let negatives: [(&str, Vec<u8>, Vec<u8>, Option<bool>, &Option<TransactionError>); 5] = [
+        let negatives = [
             ("flipped_bit", head(id, &pk, &msg), flipped, stage, &invalid_sig),
             ("wrong_message", head(id, &pk, &message(count)), sig.clone(), stage, &invalid_sig),
             ("wrong_public_key", head(id, &wrong_pk, &msg), sig.clone(), stage, &invalid_sig),
@@ -157,18 +250,26 @@ fn main() {
         let (cu_min, cu_max) = (*cus.iter().min().unwrap(), *cus.iter().max().unwrap());
         let cu_median = median(&mut cus);
         let sign_ms_median = median(&mut sign_ms);
+        let (sign_p95, sign_max) = (rank(&mut sign_ms, 0.95), rank(&mut sign_ms, 1.0));
         let summary = json!({"set": name, "summary": true, "count": count, "cu_min": cu_min, "cu_median": cu_median,
             "cu_max": cu_max, "tx_bytes": tx_bytes, "sig_bytes": sig.len(), "staged": staged_set, "hash_calls": hash_calls,
-            "keygen_ms": keygen_ms, "sign_ms": sign_ms_median, "elf_bytes": elf.len(), "elf_sha256": elf_sha256});
+            "keygen_ms": keygen_ms, "keygen_cpu_s": keygen_cpu_s, "threads": threads, "sign_ms": sign_ms_median, "sign_p95_ms": sign_p95, "sign_max_ms": sign_max,
+            "passes": pass_stats, "keygen_peak_mb": mb(keygen_peak), "signer_mb": mb(held), "sign_transient_mb": mb(transient),
+            "elf_bytes": elf.len(), "elf_sha256": elf_sha256});
         record(row(summary));
-        rows.push((name, cu_min, cu_median, cu_max, tx_bytes, sig.len(), staged_set, hash_calls, keygen_ms, sign_ms_median));
+        let extra: String = pass_stats.iter().map(|s| format!(" | t{} {:.1}/{:.1}/{:.1}", s["threads"], s["median_ms"].as_f64().unwrap(),
+            s["p95_ms"].as_f64().unwrap(), s["max_ms"].as_f64().unwrap())).collect();
+        rows.push((name, [cu_min, cu_median, cu_max, tx_bytes as u64, sig.len() as u64, hash_calls as u64], staged_set,
+            [keygen_ms / 1e3, keygen_cpu_s, sign_ms_median, sign_p95, sign_max, mb(held + transient)], extra));
     }
 
-    println!("ELF {} bytes, sha256 {elf_sha256}", elf.len());
-    println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9} {:>9}",
-        "set", "cu_min", "cu_med", "cu_max", "tx_B", "sig_B", "staged", "hash", "keygen_ms", "sign_ms");
-    for r in rows {
-        println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9.0} {:>9.0}", r.0, r.1, r.2, r.3, r.4, r.5, r.6, r.7, r.8, r.9);
+    println!("ELF {} bytes, sha256 {elf_sha256}; signing on {threads} threads, then the passes (median/p95/max ms)", elf.len());
+    println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9} {:>9} {:>9} {:>9} {:>9} {:>9}",
+        "set", "cu_min", "cu_med", "cu_max", "tx_B", "sig_B", "staged", "hash", "keygen_s", "kg_cpu_s", "sign_ms", "p95_ms", "max_ms",
+        "signer_MB");
+    for (name, n, staged, t, extra) in rows {
+        println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9.1} {:>9.0} {:>9.1} {:>9.1} {:>9.1} {:>9.1}{extra}",
+            name, n[0], n[1], n[2], n[3], n[4], staged, n[5], t[0], t[1], t[2], t[3], t[4], t[5]);
     }
     if failures > 0 {
         eprintln!("{failures} expectation(s) failed");
