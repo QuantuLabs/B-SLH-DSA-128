@@ -19,3 +19,7 @@ audit.md
 
 # OS
 .DS_Store
+
+# Local build settings and worktrees
+.cargo/
+_worktrees/

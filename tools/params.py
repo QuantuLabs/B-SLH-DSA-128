@@ -30,7 +30,7 @@ from functools import lru_cache
 import numpy as np
 
 N = 16
-ADRS = 16
+ADRS = 12
 GLUE = 20  # sBPF instructions around one syscall; see docs/MEASUREMENTS.md
 
 _lgamma = np.vectorize(math.lgamma)
