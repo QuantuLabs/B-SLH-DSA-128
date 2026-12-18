@@ -131,8 +131,8 @@ def WellFormed (p : Params) (s : SigParts) : Prop :=
   s.r.length = 16 ∧ s.fors.length = p.k ∧
   (∀ f ∈ s.fors, f.sk.length = 16 ∧ f.path.length = pathLen p.forsSchedule) ∧
   s.layers.length = p.d ∧
-  ∀ j (hj : j < s.layers.length), (s.layers[j].ctr.length = 4 ∧ s.layers[j].chains.length = 16 * p.l ∧
-    s.layers[j].path.length = pathLen (p.treeSchedule p.heights[j]!))
+  ∀ L ∈ s.layers.zip p.heights, L.1.ctr.length = 4 ∧ L.1.chains.length = 16 * p.l ∧
+    L.1.path.length = pathLen (p.treeSchedule L.2)
 
 end SigParts
 
