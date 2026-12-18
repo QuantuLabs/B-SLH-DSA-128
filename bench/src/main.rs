@@ -70,6 +70,15 @@ fn message(i: usize) -> [u8; 32] {
     Sha256::digest((i as u64).to_le_bytes()).into()
 }
 
+/// Adds `"scope": "verify"` and, for staged rows, `"staged_sig_bytes"`.
+fn row(mut v: Value) -> Value {
+    v["scope"] = json!("verify");
+    if v["staged"] == json!(true) {
+        v["staged_sig_bytes"] = v["sig_bytes"].clone();
+    }
+    v
+}
+
 fn median<T: Copy + PartialOrd>(v: &mut [T]) -> T {
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v[v.len() / 2]
@@ -106,7 +115,7 @@ fn main() {
         for i in 0..count {
             let msg = message(i);
             let t = Instant::now();
-            let sig = signer.sign(b"", &msg, None);
+            let sig = signer.sign(b"", &msg, None).expect("sign");
             sign_s.push(t.elapsed().as_secs_f64());
             let s = b.send(&head(id, &pk, &msg), &sig, None);
             let accepted = s.error.is_none();
@@ -116,8 +125,8 @@ fn main() {
             }
             staged_set = s.staged;
             cus.push(s.cu);
-            record(json!({"set": name, "case": i, "sig_bytes": sig.len(), "tx_bytes": s.tx_bytes, "staged": s.staged,
-                "cu": s.cu, "hash_calls": hash_calls, "accepted": accepted, "elf_bytes": elf.len(), "elf_sha256": elf_sha256}));
+            record(row(json!({"set": name, "case": i, "sig_bytes": sig.len(), "tx_bytes": s.tx_bytes, "staged": s.staged,
+                "cu": s.cu, "hash_calls": hash_calls, "accepted": accepted, "elf_bytes": elf.len(), "elf_sha256": elf_sha256})));
             last = Some((msg, sig, s.tx_bytes));
         }
         let (msg, sig, tx_bytes) = last.expect("COUNT must be positive");
@@ -140,9 +149,9 @@ fn main() {
                 failures += 1;
                 eprintln!("{name} {case}: got {:?}, expected {:?}", s.error, expected);
             }
-            record(json!({"set": name, "case": case, "sig_bytes": s_bytes.len(), "tx_bytes": s.tx_bytes, "staged": s.staged,
-                "cu": s.cu, "hash_calls": hash_calls, "accepted": false, "error": format!("{:?}", s.error),
-                "expected": ok, "elf_bytes": elf.len(), "elf_sha256": elf_sha256}));
+            record(row(json!({"set": name, "case": case, "sig_bytes": s_bytes.len(), "tx_bytes": s.tx_bytes, "staged": s.staged,
+                "cu": s.cu, "accepted": false, "error": format!("{:?}", s.error),
+                "expected": ok, "elf_bytes": elf.len(), "elf_sha256": elf_sha256})));
         }
         let (cu_min, cu_max) = (*cus.iter().min().unwrap(), *cus.iter().max().unwrap());
         let cu_median = median(&mut cus);
@@ -150,7 +159,7 @@ fn main() {
         let summary = json!({"set": name, "summary": true, "count": count, "cu_min": cu_min, "cu_median": cu_median,
             "cu_max": cu_max, "tx_bytes": tx_bytes, "sig_bytes": sig.len(), "staged": staged_set, "hash_calls": hash_calls,
             "keygen_s": keygen_s, "sign_s_median": sign_s_median, "elf_bytes": elf.len(), "elf_sha256": elf_sha256});
-        record(summary);
+        record(row(summary));
         rows.push((name, cu_min, cu_median, cu_max, tx_bytes, sig.len(), staged_set, hash_calls, keygen_s, sign_s_median));
     }
 
