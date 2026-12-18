@@ -33,9 +33,9 @@ byte string is the top bit of its first byte.
 | Symbol | Meaning | Limits |
 | --- | --- | --- |
 | d | hypertree layers | 1 to 3 |
-| h_0 … h_{d−1} | height of the trees of each layer, layer 0 at the bottom | h = Σ h_j ≤ 40 |
+| h_0 … h_{d−1} | height of the trees of each layer, layer 0 at the bottom | h_j ≤ 32, h = Σ h_j ≤ 40 |
 | bx | log2 of the arity of hypertree nodes | 1 to 4, divides every h_j |
-| k, a | FORS trees in the signature, height of each | k ≤ 16, k·2^a ≤ 2^32 |
+| k, a | FORS trees in the signature, height of each | 1 ≤ k ≤ 16, a ≥ 1, k·2^a ≤ 2^32 |
 | bf | log2 of the arity of FORS nodes | 1 to 4, divides a |
 | z | digest bits that must be zero | k·a + h + z ≤ 256 |
 | lgw, l | log2 of the Winternitz base w, number of chains | lgw 1 to 8, 128 ≤ l·lgw ≤ 256, l ≤ 128 |

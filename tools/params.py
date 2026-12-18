@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Parameter search for SLH-DSA-FV.
 
-Enumerates (hypertree, FORS+C, WOTS+C, tree arity) choices and reports, for a
-signature-size budget and a signature cap, the set with the lowest estimated
-verification cost on Solana.
+Enumerates hypertree shapes (1 or 2 layers, unequal heights allowed), FORS+C,
+WOTS+C and tree arities, and reports for a signature-size budget, a signature
+cap and a signer budget the set with the lowest estimated verification cost on
+Solana.
 
 Model
 -----
@@ -13,15 +14,20 @@ Model
 
       eps(q) = sum_g Pois(g; q / 2^h) * (1 - (1 - 2^-a)^g)^k * 2^-z
 
-  k = FORS trees actually present, z = digest bits forced to zero by grinding.
-  Bits of security = min(128, -log2 eps).
+  k = FORS trees present in the signature, z = digest bits forced to zero by
+  grinding. Bits of security = min(128, -log2 eps).
 * WOTS+C: l digits base w, fixed verifier step count T. Codewords with the
   same sum are pairwise incomparable, so no checksum chains are needed; the
   signer grinds a counter (expected w^l / N(T) tries).
-* Cost of one SHA-256 syscall: 85 + bytes/2 compute units, plus GLUE units of
-  surrounding sBPF instructions (calibrated against bench/ measurements).
+* One SHA-256 syscall over b bytes costs 85 + max(10, b // 2) compute units,
+  plus GLUE units of surrounding sBPF instructions (see bench/). Inputs follow
+  docs/SPEC.md: a 28-byte prefix (PK.seed and address) and the payload.
+* Signer work is counted in hash calls. The top tree is built once (key
+  generation) and its upper levels are cached; lower layers, FORS and the two
+  grinding loops are paid at every signature.
 
-Usage: params.py [--budget BYTES] [--cap LOG2Q] [--show N]
+Usage: params.py [--budget BYTES ...] [--cap LOG2Q ...] [--sign LOG2 ...]
+                 [--keygen LOG2 ...] [--show N]
 """
 import argparse
 import math
@@ -30,14 +36,16 @@ from functools import lru_cache
 import numpy as np
 
 N = 16
-ADRS = 12
-GLUE = 20  # sBPF instructions around one syscall; see docs/MEASUREMENTS.md
+PREFIX = 28  # PK.seed (16) + ADRS (12)
+GLUE = 20  # sBPF instructions around one syscall, until measured
+CACHE_LEVELS = 16  # top-tree levels the signer keeps (2^16 nodes of 16 bytes)
+DIGEST_TRY = 5  # hash calls per randomizer attempt (HMAC and message digest)
 
 _lgamma = np.vectorize(math.lgamma)
 
 
 def cu(nbytes):
-    return 85 + nbytes // 2 + GLUE
+    return 85 + max(10, nbytes // 2) + GLUE
 
 
 @lru_cache(maxsize=None)
@@ -78,89 +86,133 @@ def wots_steps(w, l, grind_bits):
     raise ValueError
 
 
-def wots_choices():
+def wots_choices(grinds=(8, 12, 16, 20, 24, 28)):
     out = []
-    for w in (4, 8, 16):
-        lgw = int(math.log2(w))
+    for lgw in (1, 2, 3, 4):
+        w = 1 << lgw
         l = -(-128 // lgw)
-        for g in (8, 12, 16, 20):
+        for g in grinds:
             t, real = wots_steps(w, l, g)
-            out.append(dict(w=w, l=l, T=t, grind=real))
+            out.append(dict(w=w, l=l, T=t, grind=real,
+                            size=4 + N * l,
+                            calls=t + 2,
+                            cu=cu(PREFIX + 20) + t * cu(PREFIX + N) + cu(PREFIX + N * l),
+                            leaf=l * w + 1))
     return out
-
-
-def evaluate(hp, d, a, k, z, bf, bx, wc, top_cached=True):
-    h = hp * d
-    l, w, T = wc["l"], wc["w"], wc["T"]
-    af, ax = 1 << bf, 1 << bx
-    fors_levels, xmss_levels = a // bf, hp // bx
-    size = N + k * N * (1 + fors_levels * (af - 1)) + d * (4 + N * l + N * xmss_levels * (ax - 1))
-    calls = k * (1 + fors_levels) + 1 + d * (1 + T + 1 + xmss_levels) + 1
-    cost = (
-        cu(2 * N + ADRS + 64)  # H_msg over a 32-byte message plus context framing
-        + k * (cu(3 * N) + fors_levels * cu(2 * N + N * af))
-        + cu(2 * N + N * k)
-        + d * (cu(2 * N + 4 + N) + T * cu(3 * N) + cu(2 * N + N * l) + xmss_levels * cu(2 * N + N * ax))
-    )
-    tree = (1 << hp) * (l + l * (w - 1) + 1) + (1 << hp)
-    fors = k * (1 << a) * 3
-    grind = (1 << z) + d * 2 ** wc["grind"]
-    sign = fors + grind + (tree if top_cached else d * tree)
-    return dict(size=size, calls=calls, cu=cost, sign=sign, keygen=tree, h=h)
-
-
-def search(budget, logq, target=128.0, max_sign=2 ** 25.5, max_keygen=2 ** 25, z_choices=(0, 16, 18, 20)):
-    rows = []
-    for hp in range(8, 21):
-        for d in (1, 2, 3):
-            h = hp * d
-            if h > 48 + hp:
-                continue
-            for a in range(8, 25):
-                for z in z_choices:
-                    k = next((kk for kk in range(2, 33) if bits(logq, h, a, kk, z) >= target), None)
-                    if k is None or k * a + h + z > 256:
-                        continue
-                    for bf in (1, 2, 3, 4):
-                        if a % bf:
-                            continue
-                        for bx in (1, 2, 3, 4):
-                            if hp % bx:
-                                continue
-                            for wc in WOTS:
-                                r = evaluate(hp, d, a, k, z, bf, bx, wc)
-                                if r["size"] > budget or r["sign"] > max_sign or r["keygen"] > max_keygen:
-                                    continue
-                                r.update(hp=hp, d=d, a=a, k=k, z=z, bf=bf, bx=bx, w=wc["w"], l=wc["l"], T=wc["T"],
-                                         wgrind=wc["grind"])
-                                rows.append(r)
-    rows.sort(key=lambda r: (r["cu"], r["size"]))
-    return rows
-
-
-def fmt(r, logqs=(20, 24, 28, 32, 40)):
-    sec = " ".join(f"{min(128.0, bits(q, r['h'], r['a'], r['k'], r['z'])):5.0f}" for q in logqs)
-    return (f"h={r['h']:>2} d={r['d']} h'={r['hp']:>2} | FORS k={r['k']:>2} a={r['a']:>2} z={r['z']:>2} arity={1 << r['bf']:>2}"
-            f" | WOTS w={r['w']:>2} l={r['l']:>2} T={r['T']:>3} grind=2^{r['wgrind']:.0f} | tree arity={1 << r['bx']:>2}"
-            f" | sig={r['size']:>5} B  calls={r['calls']:>4}  CU~{r['cu'] / 1000:5.1f}k"
-            f" | sign~2^{math.log2(r['sign']):.1f} keygen~2^{math.log2(r['keygen']):.1f} | bits@2^(20,24,28,32,40): {sec}")
 
 
 WOTS = wots_choices()
 
+
+def fors_choices(logq, h, target, zs=(0, 16, 18, 20, 22, 24), a_range=range(8, 27)):
+    """Non-dominated (size, cu, sign) FORS+C options for a hypertree of height h."""
+    out = []
+    for a in a_range:
+        for z in zs:
+            k = next((kk for kk in range(2, 17) if bits(logq, h, a, kk, z) >= target), None)
+            if k is None or k * a + h + z > 256:
+                continue
+            for bf in (1, 2, 3, 4):
+                if a % bf:
+                    continue
+                af, levels = 1 << bf, a // bf
+                out.append(dict(a=a, k=k, z=z, bf=bf,
+                                size=k * N * (1 + levels * (af - 1)),
+                                calls=k * (1 + levels) + 1,
+                                cu=k * (cu(PREFIX + N) + levels * cu(PREFIX + N * af)) + cu(PREFIX + N * k),
+                                sign=k * (1 << a) * (2 + 1 / (af - 1)) + DIGEST_TRY * (1 << z)))
+    keep = []
+    for r in sorted(out, key=lambda r: (r["cu"], r["size"], r["sign"])):
+        if not any(o["size"] <= r["size"] and o["sign"] <= r["sign"] for o in keep):
+            keep.append(r)
+    return keep
+
+
+def shapes(max_h=40):
+    for h0 in range(16, 27):
+        yield (h0,)
+    for h0 in range(4, 25):
+        for h1 in range(4, 27):
+            if 24 <= h0 + h1 <= max_h:
+                yield (h0, h1)
+
+
+def search(budget, logq, max_sign, max_keygen, target=128.0):
+    rows = []
+    hmsg = cu(PREFIX + 34) + 16
+    for heights in shapes():
+        h, d = sum(heights), len(heights)
+        fors = fors_choices(logq, h, target)
+        if not fors:
+            continue
+        for bx in (1, 2, 3, 4):
+            if any(x % bx for x in heights):
+                continue
+            ax = 1 << bx
+            levels = h // bx
+            path_size = N * levels * (ax - 1)
+            path_cu = levels * cu(PREFIX + N * ax)
+            for wc in WOTS:
+                top = heights[-1]
+                keygen = (1 << top) * wc["leaf"]
+                if keygen > max_keygen:
+                    continue
+                trees = sum(1 << x for x in heights[:-1]) * wc["leaf"]
+                trees += (1 << (top - CACHE_LEVELS)) * wc["leaf"] if top > CACHE_LEVELS else 0
+                sign_ht = trees + d * 2 ** wc["grind"]
+                size_ht = N + d * wc["size"] + path_size
+                cu_ht = hmsg + d * wc["cu"] + path_cu
+                for f in fors:
+                    size = size_ht + f["size"]
+                    sign = sign_ht + f["sign"]
+                    if size > budget or sign > max_sign:
+                        continue
+                    rows.append(dict(heights=heights, h=h, d=d, bx=bx, size=size, sign=sign, keygen=keygen,
+                                     calls=f["calls"] + d * wc["calls"] + levels + 1,
+                                     cu=cu_ht + f["cu"], a=f["a"], k=f["k"], z=f["z"], bf=f["bf"],
+                                     w=wc["w"], l=wc["l"], T=wc["T"], wgrind=wc["grind"]))
+    rows.sort(key=lambda r: (r["cu"], r["size"], r["sign"]))
+    return rows
+
+
+def fmt(r, logqs=(24, 28, 32, 40)):
+    sec = " ".join(f"{min(128.0, bits(q, r['h'], r['a'], r['k'], r['z'])):4.0f}" for q in logqs)
+    hs = "+".join(str(x) for x in r["heights"])
+    return (f"h={hs:<5} | FORS k={r['k']:>2} a={r['a']:>2} z={r['z']:>2} ar={1 << r['bf']:>2}"
+            f" | WOTS w={r['w']:>2} l={r['l']:>3} T={r['T']:>3} g=2^{r['wgrind']:.0f} | tree ar={1 << r['bx']:>2}"
+            f" | {r['size']:>5} B {r['calls']:>4} calls {r['cu'] / 1000:5.1f}k CU"
+            f" | sign 2^{math.log2(r['sign']):.1f} keygen 2^{math.log2(r['keygen']):.1f} | bits@2^(24,28,32,40): {sec}")
+
+
+def distinct(rows, n):
+    """First n rows that differ in shape or WOTS choice, to show alternatives."""
+    seen, out = set(), []
+    for r in rows:
+        key = (r["heights"], r["w"], r["bx"], r["bf"])
+        if key not in seen:
+            seen.add(key)
+            out.append(r)
+        if len(out) == n:
+            break
+    return out
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--budget", type=int, nargs="*", default=[3700, 5000, 6000, 7700])
-    ap.add_argument("--cap", type=int, nargs="*", default=[24, 28, 32])
+    ap.add_argument("--budget", type=int, nargs="*", default=[3700, 7700])
+    ap.add_argument("--cap", type=int, nargs="*", default=[24, 28])
+    ap.add_argument("--sign", type=float, nargs="*", default=[22, 25.5, 28])
+    ap.add_argument("--keygen", type=float, nargs="*", default=[25, 32])
     ap.add_argument("--show", type=int, default=3)
     args = ap.parse_args()
-    ref = bits(64, 63, 12, 14, 0)
-    print(f"check: SLH-DSA-128s at 2^64 signatures -> {ref:.1f} bits (expected 133.7)")
+    print(f"check: SLH-DSA-128s at 2^64 signatures -> {bits(64, 63, 12, 14, 0):.1f} bits (expected 133.7)")
     for logq in args.cap:
         for budget in args.budget:
-            rows = search(budget, logq)
-            print(f"\n== 128 bits held up to 2^{logq} signatures, signature <= {budget} bytes ==")
-            if not rows:
-                print("  (no parameter set)")
-            for r in rows[: args.show]:
-                print("  " + fmt(r))
+            for kg in args.keygen:
+                for sg in args.sign:
+                    rows = search(budget, logq, 2 ** sg, 2 ** kg)
+                    print(f"\n== cap 2^{logq}, signature <= {budget} B, sign <= 2^{sg:g}, keygen <= 2^{kg:g} ==")
+                    if not rows:
+                        print("  (no parameter set)")
+                    for r in distinct(rows, args.show):
+                        print("  " + fmt(r))
