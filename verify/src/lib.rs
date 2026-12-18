@@ -69,7 +69,7 @@ impl Params {
         }
         let mut j = 0;
         while j < d {
-            if self.tree_heights[j] > 32 || !(self.tree_heights[j] as u32).is_multiple_of(bx) {
+            if self.tree_heights[j] == 0 || self.tree_heights[j] > 32 || !(self.tree_heights[j] as u32).is_multiple_of(bx) {
                 return false;
             }
             j += 1;
@@ -206,7 +206,10 @@ pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
     let (k, a, bf) = (p.fors_trees as usize, p.fors_height as usize, p.fors_bits as u32);
     let h = p.height() as usize;
     let (r, mut rest) = sig.split_at(N);
-    let d = Words::new(&message_digest(pk, r, ctx, msg));
+    let Some(md) = r.try_into().ok().and_then(|r| message_digest(pk, r, ctx, msg)) else {
+        return false;
+    };
+    let d = Words::new(&md);
     if !d.zero(k * a + h, p.zero_bits as usize) {
         return false;
     }

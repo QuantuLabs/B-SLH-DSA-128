@@ -4,17 +4,39 @@ use hmac::{Hmac, Mac};
 use rayon::prelude::*;
 use slh_dsa_fv::hash::*;
 use slh_dsa_fv::Params;
+use zeroize::Zeroizing;
 
 type Node = [u8; N];
 /// Tree levels, leaves first, root last.
 type Levels = Vec<Vec<Node>>;
 
 const BATCH: u64 = 1 << 14;
+/// Randomizer counters tried before giving up.
+const R_ATTEMPTS: u64 = 1 << 40;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignError {
+    /// The context is longer than 255 bytes.
+    ContextTooLong,
+    /// A randomizer or WOTS+C counter search found no value in its range.
+    SearchExhausted,
+}
+
+impl core::fmt::Display for SignError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            SignError::ContextTooLong => "context longer than 255 bytes",
+            SignError::SearchExhausted => "counter search exhausted",
+        })
+    }
+}
+
+impl std::error::Error for SignError {}
 
 pub struct Signer {
     p: &'static Params,
-    sk_seed: [u8; 16],
-    sk_prf: [u8; 16],
+    sk_seed: Zeroizing<[u8; 16]>,
+    sk_prf: Zeroizing<[u8; 16]>,
     pk_seed: [u8; 16],
     top: Levels,
 }
@@ -23,7 +45,7 @@ impl Signer {
     /// Builds the top tree (this is key generation).
     pub fn new(params: &'static Params, sk_seed: [u8; 16], sk_prf: [u8; 16], pk_seed: [u8; 16]) -> Self {
         assert!(params.is_valid(), "invalid parameters");
-        let mut s = Signer { p: params, sk_seed, sk_prf, pk_seed, top: Vec::new() };
+        let mut s = Signer { p: params, sk_seed: Zeroizing::new(sk_seed), sk_prf: Zeroizing::new(sk_prf), pk_seed, top: Vec::new() };
         s.top = s.tree(params.tree_heights.len() - 1, 0);
         s
     }
@@ -36,25 +58,29 @@ impl Signer {
     }
 
     /// `rand = None` signs deterministically (rand = PK.seed).
-    pub fn sign(&self, ctx: &[u8], msg: &[u8], rand: Option<[u8; 16]>) -> Vec<u8> {
-        assert!(ctx.len() <= 255, "context longer than 255 bytes");
+    pub fn sign(&self, ctx: &[u8], msg: &[u8], rand: Option<[u8; 16]>) -> Result<Vec<u8>, SignError> {
+        if ctx.len() > 255 {
+            return Err(SignError::ContextTooLong);
+        }
         let p = self.p;
         let pk = self.public_key();
         let rand = rand.unwrap_or(self.pk_seed);
         let (k, a, bf) = (p.fors_trees as usize, p.fors_height as usize, p.fors_bits as u32);
         let h = p.height() as usize;
 
-        let r = grind(|c| {
-            let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&self.sk_prf).unwrap();
+        let r = grind(R_ATTEMPTS, |c| {
+            let mut mac = Hmac::<sha2::Sha256>::new_from_slice(self.sk_prf.as_slice()).unwrap();
             mac.update(&rand);
             mac.update(&c.to_be_bytes());
             mac.update(&[0, ctx.len() as u8]);
             mac.update(ctx);
             mac.update(msg);
             let r: Node = mac.finalize().into_bytes()[..N].try_into().unwrap();
-            zero_bits(&message_digest(&pk, &r, ctx, msg), k * a + h, p.zero_bits as usize).then_some(r)
-        });
-        let d = message_digest(&pk, &r, ctx, msg);
+            let d = message_digest_uncounted(&pk, &r, ctx, msg)?;
+            zero_bits(&d, k * a + h, p.zero_bits as usize).then_some((r, d))
+        })
+        .ok_or(SignError::SearchExhausted)?;
+        let (r, d) = r;
         let idx = bits(&d, k * a, h);
 
         let mut sig = Vec::with_capacity(p.signature_len());
@@ -87,12 +113,12 @@ impl Signer {
                 built = self.tree(j, g >> hj);
                 &built
             };
-            let ctr = grind(|c| {
+            let (ctr, dg) = grind(1 << 32, |c| {
                 let c = c as u32;
                 let dg = self.wots_digest(j as u8, g, c, &node);
-                (wots_sum(&dg, l, lgw) == p.wots_steps as u32).then_some(c)
-            });
-            let dg = self.wots_digest(j as u8, g, ctr, &node);
+                (wots_sum(&dg, l, lgw) == p.wots_steps as u32).then_some((c, dg))
+            })
+            .ok_or(SignError::SearchExhausted)?;
             sig.extend_from_slice(&ctr.to_be_bytes());
             for i in 0..l {
                 let v = self.chain(j as u8, g, i as u8, self.wots_sk(j as u8, g, i as u8), 0, bits(&dg, i * lgw, lgw));
@@ -102,7 +128,7 @@ impl Signer {
             node = lv.last().unwrap()[0];
             s += hj as u32;
         }
-        sig
+        Ok(sig)
     }
 
     /// One hash call `Trunc16(SHA-256(PK.seed ∥ ADRS ∥ payload))`.
@@ -116,11 +142,11 @@ impl Signer {
     }
 
     fn fors_sk(&self, g0: u64, pos: u64) -> Node {
-        self.h(FORS_PRF, 0, g0, 0, pos as u32, &self.sk_seed)
+        self.h(FORS_PRF, 0, g0, 0, pos as u32, &self.sk_seed[..])
     }
 
     fn wots_sk(&self, j: u8, g: u64, i: u8) -> Node {
-        self.h(WOTS_PRF, j, g, i, 0, &self.sk_seed)
+        self.h(WOTS_PRF, j, g, i, 0, &self.sk_seed[..])
     }
 
     fn wots_digest(&self, j: u8, g: u64, ctr: u32, node: &Node) -> [u8; 32] {
@@ -156,15 +182,17 @@ impl Signer {
     }
 }
 
-/// Smallest counter from 0 for which `f` returns a value.
-fn grind<T: Send>(f: impl Fn(u64) -> Option<T> + Sync) -> T {
+/// Value of `f` at the smallest counter in `0..limit` for which it returns one.
+fn grind<T: Send>(limit: u64, f: impl Fn(u64) -> Option<T> + Sync) -> Option<T> {
     let mut base = 0u64;
-    loop {
-        if let Some(v) = (base..base + BATCH).into_par_iter().find_map_first(&f) {
-            return v;
+    while base < limit {
+        let end = limit.min(base + BATCH);
+        if let Some(v) = (base..end).into_par_iter().find_map_first(&f) {
+            return Some(v);
         }
-        base += BATCH;
+        base = end;
     }
+    None
 }
 
 /// Hashes `n` levels of arity `2^b` above `leaves`; `node(t, m, children)` hashes node m of level t.
