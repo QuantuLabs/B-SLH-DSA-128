@@ -277,69 +277,105 @@ fn message_digest(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> [u8; 32]
     }
 }
 
-/// Executes one inner binary tree level `t` in-place in `x` (`node` sits at `PREFIX + N * (node & 1)`),
-/// writing its parent directly to `PREFIX + N * (parent & 1)` for the next binary level.
+/// Copies 16 bytes via two 8-byte `u64` little-endian roundtrips (distinct IR from [`put_2x8`], compiles to 2 `ldxdw` + 2 `stxdw`).
 #[inline(always)]
-fn bin_step(x: &mut [u8; NB], sibs: &[u8], s: usize, node: u64, t: u8) -> u64 {
+fn put_2x8_le(dst: &mut [u8], o: usize, src: &[u8], so: usize) {
+    let a = u64::from_le_bytes([
+        src[so],
+        src[so + 1],
+        src[so + 2],
+        src[so + 3],
+        src[so + 4],
+        src[so + 5],
+        src[so + 6],
+        src[so + 7],
+    ]);
+    let b = u64::from_le_bytes([
+        src[so + 8],
+        src[so + 9],
+        src[so + 10],
+        src[so + 11],
+        src[so + 12],
+        src[so + 13],
+        src[so + 14],
+        src[so + 15],
+    ]);
+    dst[o..o + 8].copy_from_slice(&a.to_le_bytes());
+    dst[o + 8..o + 16].copy_from_slice(&b.to_le_bytes());
+}
+
+/// Copies 16 bytes as two 8-byte slices (distinct LLVM IR from [`put_2x8_le`] so SimplifyCFG keeps direct slot offsets).
+#[inline(always)]
+fn put_2x8(dst: &mut [u8], o: usize, src: &[u8], so: usize) {
+    dst[o..o + 8].copy_from_slice(&src[so..so + 8]);
+    dst[o + 8..o + 16].copy_from_slice(&src[so + 8..so + 16]);
+}
+
+/// Hashes inner binary level `t` (whose sibling is already loaded in `x`), writes `parent` to its slot for level
+/// `t + 1`, and loads level `t + 1`'s sibling `sibs[next_s..next_s + N]` directly into the opposite slot.
+#[inline(always)]
+fn bin_hash_and_load(x: &mut [u8; NB], sibs: &[u8], next_s: usize, node: u64, t: u8) -> u64 {
     let parent = node >> 1;
     set_b7(x, t);
     set_b8(x, parent as u32);
-    if node & 1 == 0 {
-        put(x, PREFIX + N, sibs, s);
+    if parent & 1 == 0 {
+        sha256_inplace(x, PREFIX + 2 * N, &[], 0, &[], PREFIX);
+        put_2x8_le(x, PREFIX + N, sibs, next_s);
     } else {
-        put(x, PREFIX, sibs, s);
+        sha256_inplace(x, PREFIX + 2 * N, &[], 0, &[], PREFIX + N);
+        put_2x8(x, PREFIX, sibs, next_s);
     }
-    let out_off = if parent & 1 == 0 { PREFIX } else { PREFIX + N };
-    sha256_inplace(x, PREFIX + 2 * N, &[], 0, &[], out_off);
     parent
 }
 
-/// Climbs 8 consecutive inner binary tree levels (`T .. T + 8`) with compile-time level bytes and zero loop overhead.
+/// Climbs 8 consecutive inner binary tree levels (`T .. T + 8`), starting with level `T`'s sibling already in `x`
+/// and loading each subsequent level's sibling from `next_sibs[0 .. 8 * N]` (ending with level `T + 8`'s sibling loaded).
 #[inline(never)]
-fn climb_bin8<const T: u8>(x: &mut [u8; NB], sibs: &[u8], mut node: u64) -> u64 {
-    if sibs.len() < 8 * N {
+fn climb_bin8<const T: u8>(x: &mut [u8; NB], next_sibs: &[u8], mut node: u64) -> u64 {
+    if next_sibs.len() < 8 * N {
         return node;
     }
-    node = bin_step(x, sibs, 0, node, T);
-    node = bin_step(x, sibs, N, node, T + 1);
-    node = bin_step(x, sibs, 2 * N, node, T + 2);
-    node = bin_step(x, sibs, 3 * N, node, T + 3);
-    node = bin_step(x, sibs, 4 * N, node, T + 4);
-    node = bin_step(x, sibs, 5 * N, node, T + 5);
-    node = bin_step(x, sibs, 6 * N, node, T + 6);
-    bin_step(x, sibs, 7 * N, node, T + 7)
+    node = bin_hash_and_load(x, next_sibs, 0, node, T);
+    node = bin_hash_and_load(x, next_sibs, N, node, T + 1);
+    node = bin_hash_and_load(x, next_sibs, 2 * N, node, T + 2);
+    node = bin_hash_and_load(x, next_sibs, 3 * N, node, T + 3);
+    node = bin_hash_and_load(x, next_sibs, 4 * N, node, T + 4);
+    node = bin_hash_and_load(x, next_sibs, 5 * N, node, T + 5);
+    node = bin_hash_and_load(x, next_sibs, 6 * N, node, T + 6);
+    bin_hash_and_load(x, next_sibs, 7 * N, node, T + 7)
 }
 
-/// Climbs 4 consecutive inner binary tree levels (`T .. T + 4`) with compile-time level bytes.
+/// Climbs 4 consecutive inner binary tree levels (`T .. T + 4`), starting with level `T`'s sibling already in `x`
+/// and loading each subsequent level's sibling from `next_sibs[0 .. 4 * N]` (ending with level `T + 4`'s sibling loaded).
 #[inline(never)]
-fn climb_bin4<const T: u8>(x: &mut [u8; NB], sibs: &[u8], mut node: u64) -> u64 {
-    if sibs.len() < 4 * N {
+fn climb_bin4<const T: u8>(x: &mut [u8; NB], next_sibs: &[u8], mut node: u64) -> u64 {
+    if next_sibs.len() < 4 * N {
         return node;
     }
-    node = bin_step(x, sibs, 0, node, T);
-    node = bin_step(x, sibs, N, node, T + 1);
-    node = bin_step(x, sibs, 2 * N, node, T + 2);
-    bin_step(x, sibs, 3 * N, node, T + 3)
+    node = bin_hash_and_load(x, next_sibs, 0, node, T);
+    node = bin_hash_and_load(x, next_sibs, N, node, T + 1);
+    node = bin_hash_and_load(x, next_sibs, 2 * N, node, T + 2);
+    bin_hash_and_load(x, next_sibs, 3 * N, node, T + 3)
 }
 
 /// Dispatches 8 binary levels starting at `t` to the compile-time-specialized [`climb_bin8`].
 #[inline(always)]
-fn dispatch_bin8(x: &mut [u8; NB], sibs: &[u8], node: u64, t: usize) -> u64 {
+fn dispatch_bin8(x: &mut [u8; NB], next_sibs: &[u8], node: u64, t: usize) -> u64 {
     match t {
-        1 => climb_bin8::<1>(x, sibs, node),
-        2 => climb_bin8::<2>(x, sibs, node),
-        3 => climb_bin8::<3>(x, sibs, node),
-        4 => climb_bin8::<4>(x, sibs, node),
-        9 => climb_bin8::<9>(x, sibs, node),
-        10 => climb_bin8::<10>(x, sibs, node),
-        11 => climb_bin8::<11>(x, sibs, node),
-        12 => climb_bin8::<12>(x, sibs, node),
-        17 => climb_bin8::<17>(x, sibs, node),
+        1 => climb_bin8::<1>(x, next_sibs, node),
+        2 => climb_bin8::<2>(x, next_sibs, node),
+        3 => climb_bin8::<3>(x, next_sibs, node),
+        4 => climb_bin8::<4>(x, next_sibs, node),
+        9 => climb_bin8::<9>(x, next_sibs, node),
+        10 => climb_bin8::<10>(x, next_sibs, node),
+        11 => climb_bin8::<11>(x, next_sibs, node),
+        12 => climb_bin8::<12>(x, next_sibs, node),
+        17 => climb_bin8::<17>(x, next_sibs, node),
         _ => {
             let mut n = node;
             let mut k = 0;
             while k < 8 {
-                n = bin_step(x, sibs, k * N, n, (t + k) as u8);
+                n = bin_hash_and_load(x, next_sibs, k * N, n, (t + k) as u8);
                 k += 1;
             }
             n
@@ -349,18 +385,18 @@ fn dispatch_bin8(x: &mut [u8; NB], sibs: &[u8], node: u64, t: usize) -> u64 {
 
 /// Dispatches 4 binary levels starting at `t` to the compile-time-specialized [`climb_bin4`].
 #[inline(always)]
-fn dispatch_bin4(x: &mut [u8; NB], sibs: &[u8], node: u64, t: usize) -> u64 {
+fn dispatch_bin4(x: &mut [u8; NB], next_sibs: &[u8], node: u64, t: usize) -> u64 {
     match t {
-        9 => climb_bin4::<9>(x, sibs, node),
-        10 => climb_bin4::<10>(x, sibs, node),
-        11 => climb_bin4::<11>(x, sibs, node),
-        12 => climb_bin4::<12>(x, sibs, node),
-        17 => climb_bin4::<17>(x, sibs, node),
+        9 => climb_bin4::<9>(x, next_sibs, node),
+        10 => climb_bin4::<10>(x, next_sibs, node),
+        11 => climb_bin4::<11>(x, next_sibs, node),
+        12 => climb_bin4::<12>(x, next_sibs, node),
+        17 => climb_bin4::<17>(x, next_sibs, node),
         _ => {
             let mut n = node;
             let mut k = 0;
             while k < 4 {
-                n = bin_step(x, sibs, k * N, n, (t + k) as u8);
+                n = bin_hash_and_load(x, next_sibs, k * N, n, (t + k) as u8);
                 k += 1;
             }
             n
@@ -422,29 +458,29 @@ fn climb(x: &mut [u8; NB], sig: &[u8], so: usize, pos: u64, q: usize, n: usize, 
     } else {
         let mut s = so + 3 * N * q;
         let mut t = q + 1;
+        if node & 1 == 0 {
+            put_2x8_le(x, PREFIX + N, sig, s);
+        } else {
+            put_2x8(x, PREFIX, sig, s);
+        }
         while t + 8 <= n {
-            node = dispatch_bin8(x, &sig[s..s + 8 * N], node, t);
+            node = dispatch_bin8(x, &sig[s + N..s + 9 * N], node, t);
             s += 8 * N;
             t += 8;
         }
         if t + 4 <= n {
-            node = dispatch_bin4(x, &sig[s..s + 4 * N], node, t);
+            node = dispatch_bin4(x, &sig[s + N..s + 5 * N], node, t);
             s += 4 * N;
             t += 4;
         }
         while t < n {
-            node = bin_step(x, sig, s, node, t as u8);
+            node = bin_hash_and_load(x, sig, s + N, node, t as u8);
             s += N;
             t += 1;
         }
         let parent = node >> 1;
         set_b7(x, n as u8);
         set_b8(x, parent as u32);
-        if node & 1 == 0 {
-            put(x, PREFIX + N, sig, s);
-        } else {
-            put(x, PREFIX, sig, s);
-        }
         sha256_to(&[&x[..PREFIX + 2 * N]], out, o);
     }
 }
