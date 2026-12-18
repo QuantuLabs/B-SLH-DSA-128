@@ -5,13 +5,18 @@ use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 use slh_dsa_fv::hash::*;
 use slh_dsa_fv::{bits, verify, words, wots_sum, Params};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use zeroize::Zeroizing;
 
 type Node = [u8; N];
 /// Tree levels, lowest first.
 type Levels = Vec<Vec<Node>>;
 
-const BATCH: u64 = 1 << 14;
+/// Counters tried per claim in a counter search.
+const CHUNK: u64 = 1 << 10;
+/// Fewest tree nodes hashed per parallel task.
+const NODES_PER_TASK: usize = 64;
 /// Largest level of the top tree kept by a `Signer`.
 const CACHE: u64 = 1 << 20;
 
@@ -284,17 +289,26 @@ impl Signer {
     }
 }
 
-/// Value of `f` at the smallest counter below 2^32 for which it returns one.
+/// Value of `f` at the smallest counter below 2^32 for which it returns one. The threads of the pool claim
+/// chunks of counters in increasing order until a chunk starts above the smallest hit found.
 fn grind<T: Send>(f: impl Fn(u64) -> Option<T> + Sync) -> Option<T> {
-    let mut base = 0u64;
-    while base < 1 << 32 {
-        let end = base + BATCH;
-        if let Some(v) = (base..end).into_par_iter().find_map_first(&f) {
-            return Some(v);
+    let next = AtomicU64::new(0);
+    let bound = AtomicU64::new(1 << 32);
+    let best = Mutex::new(None);
+    (0..rayon::current_num_threads()).into_par_iter().for_each(|_| loop {
+        let c = next.fetch_add(CHUNK, Ordering::Relaxed);
+        if c >= bound.load(Ordering::Relaxed) {
+            break;
         }
-        base = end;
-    }
-    None
+        if let Some((x, v)) = (c..c + CHUNK).find_map(|x| f(x).map(|v| (x, v))) {
+            let mut b = best.lock().unwrap();
+            if b.as_ref().is_none_or(|&(y, _)| x < y) {
+                bound.fetch_min(x, Ordering::Relaxed);
+                *b = Some((x, v));
+            }
+        }
+    });
+    best.into_inner().unwrap().map(|(_, v)| v)
 }
 
 /// Levels `from + 1 ..= to` of a tree of shape `sh` above `base`, the nodes of level `from` from index 0;
@@ -302,7 +316,14 @@ fn grind<T: Send>(f: impl Fn(u64) -> Option<T> + Sync) -> Option<T> {
 fn build(base: Vec<Node>, sh: Shape, from: usize, to: usize, node: impl Fn(usize, u64, &[u8]) -> Node + Sync) -> Levels {
     let mut lv = vec![base];
     for t in from + 1..=to {
-        let next = lv.last().unwrap().par_chunks(sh.arity(t)).enumerate().map(|(m, c)| node(t, m as u64, c.as_flattened())).collect();
+        let next = lv
+            .last()
+            .unwrap()
+            .par_chunks(sh.arity(t))
+            .with_min_len(NODES_PER_TASK)
+            .enumerate()
+            .map(|(m, c)| node(t, m as u64, c.as_flattened()))
+            .collect();
         lv.push(next);
     }
     lv
