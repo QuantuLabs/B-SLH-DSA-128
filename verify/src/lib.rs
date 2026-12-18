@@ -96,8 +96,8 @@ impl Params {
     }
 }
 
-/// Bytes of the shared buffer: `PK.seed ∥ ADRS ∥` up to 128 chain ends (or `P_j ∥ counter`).
-const BUF: usize = PREFIX + N * 128;
+/// Bytes of the shared buffer: `PK.seed ∥ ADRS ∥` up to 128 chain ends (or `P_j ∥ counter`), plus 16-byte tail for 32-byte hash outputs.
+const BUF: usize = PREFIX + N * 128 + N;
 /// Bytes of a tree-node buffer: prefix, 4 children, room for a 32-byte hash output in the last slot.
 const NB: usize = PREFIX + 5 * N;
 /// Bytes of a chain buffer: prefix, one value, room for a 32-byte hash output.
@@ -238,14 +238,6 @@ fn put(dst: &mut [u8], o: usize, src: &[u8], so: usize) {
     dst[o..o + N].copy_from_slice(&src[so..so + N]);
 }
 
-/// Hashes `input` and writes the 32-byte result at `out[o..o + 32]`.
-#[inline(always)]
-fn hash_to(input: &[u8], out: &mut [u8], o: usize) {
-    if let Ok(dst) = <&mut [u8; 32]>::try_from(&mut out[o..o + 32]) {
-        sha256_into(&[input], dst);
-    }
-}
-
 /// `SHA-256(PK.seed ∥ ADRS(6) ∥ R ∥ PK.root ∥ 0x00 ∥ len(ctx) ∥ ctx ∥ M ∥ ctr)` with `R ∥ ctr` the first 20
 /// bytes of `sig`; `ctx` is at most 255 bytes and `sig` at least 20.
 #[inline(always)]
@@ -256,13 +248,11 @@ fn message_digest(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> [u8; 32]
     put(&mut pre, PREFIX, sig, 0);
     put(&mut pre, PREFIX + N, pk, N);
     pre[PREFIX + 2 * N + 1] = ctx.len() as u8;
-    let mut out = [0u8; 32];
     if ctx.is_empty() {
-        sha256_into(&[&pre[..], msg, &sig[N..N + 4]], &mut out);
+        sha256(&[&pre[..], msg, &sig[N..N + 4]])
     } else {
-        sha256_into(&[&pre[..], ctx, msg, &sig[N..N + 4]], &mut out);
+        sha256(&[&pre[..], ctx, msg, &sig[N..N + 4]])
     }
-    out
 }
 
 /// Hashes level `t` of a tree. The child at level `t − 1` with index `node` is in `src` at its slot; the other
@@ -286,11 +276,11 @@ fn level(src: &mut [u8; NB], dst: &mut [u8; NB], sig: &[u8], so: usize, node: u6
             }
             c += 1;
         }
-        hash_to(&src[..PREFIX + 4 * N], dst, PREFIX + N * dslot);
+        sha256_to(&[&src[..PREFIX + 4 * N]], dst, PREFIX + N * dslot);
     } else {
         let slot = (node % 2) as usize;
         put(src, PREFIX + N * (1 - slot), sig, so);
-        hash_to(&src[..PREFIX + 2 * N], dst, PREFIX + N * dslot);
+        sha256_to(&[&src[..PREFIX + 2 * N]], dst, PREFIX + N * dslot);
     }
 }
 
@@ -327,29 +317,37 @@ fn climb(x: &mut [u8; NB], y: &mut [u8; NB], sig: &[u8], so: usize, pos: u64, q:
     }
 }
 
-/// Walks chain `i` from the value at `sig[so..]` through positions `c ..= w1 − 1` and writes its end to
-/// `buf[PREFIX + N·i ..]`. `u` and `v` carry the chain prefix.
+/// Walks chain `i` from `sig[so..]` through positions `c ..= w1 − 1` and writes its end to `buf[PREFIX + N·i ..]`.
+/// `u` carries `PK.seed ∥ ADRS(WOTS_HASH, j, g)` with bytes `N + 8 .. N + 11` zero (`w1 ≤ 255`).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn chain(u: &mut [u8; CB], v: &mut [u8; CB], sig: &[u8], so: usize, i: usize, c: u64, w1: u64, buf: &mut [u8; BUF]) {
-    set_b7(u, i as u8);
-    set_b7(v, i as u8);
-    put(u, PREFIX, sig, so);
-    let mut p = c;
-    while p < w1 {
-        if (p - c) % 2 == 0 {
-            set_b8(u, p as u32);
-            hash_to(&u[..PREFIX + N], v, PREFIX);
-        } else {
-            set_b8(v, p as u32);
-            hash_to(&v[..PREFIX + N], u, PREFIX);
-        }
-        p += 1;
-    }
-    if (w1 - c) % 2 == 0 {
-        put(buf, PREFIX + N * i, u, PREFIX);
+fn chain(u: &mut [u8; CB], sig: &[u8], so: usize, i: usize, c: u64, w1: u64, buf: &mut [u8; BUF]) {
+    let dst = PREFIX + N * i;
+    if c == w1 {
+        put(buf, dst, sig, so);
     } else {
-        put(buf, PREFIX + N * i, v, PREFIX);
+        set_b7(u, i as u8);
+        put(u, PREFIX, sig, so);
+        let last = w1 - 1;
+        if w1 == 3 {
+            if c == 0 {
+                u[PREFIX - 1] = 0;
+                sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+            }
+            if c < 2 {
+                u[PREFIX - 1] = 1;
+                sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+            }
+        } else {
+            let mut p = c;
+            while p < last {
+                u[PREFIX - 1] = p as u8;
+                sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+                p += 1;
+            }
+        }
+        u[PREFIX - 1] = last as u8;
+        sha256_to(&[&u[..PREFIX + N]], buf, dst);
     }
 }
 
@@ -374,10 +372,8 @@ fn layer(
     let w1 = (1u64 << lgw) - 1;
     set_adrs(buf, WOTS_DIGEST, j as u8, g);
     buf[PREFIX + plen..PREFIX + plen + 4].copy_from_slice(&sig[o..o + 4]);
-    let mut cd = [0u8; 32];
-    sha256_into(&[&buf[..PREFIX + plen + 4]], &mut cd);
+    let cd = sha256(&[&buf[..PREFIX + plen + 4]]);
     let mut u = [0u8; CB];
-    let mut v = [0u8; CB];
     if lgw == 2 && l == 64 {
         let c0 = be64(&cd, 0);
         let c1 = be64(&cd, 8);
@@ -386,7 +382,6 @@ fn layer(
         }
         put(&mut u, 0, buf, 0);
         set_adrs(&mut u, WOTS_HASH, j as u8, g);
-        v[..PREFIX].copy_from_slice(&u[..PREFIX]);
         let mut w = c0;
         let mut i = 0;
         while i < 64 {
@@ -395,7 +390,7 @@ fn layer(
             }
             let d = w >> 62;
             w <<= 2;
-            chain(&mut u, &mut v, sig, o + 4 + N * i, i, d, 3, buf);
+            chain(&mut u, sig, o + 4 + N * i, i, d, 3, buf);
             i += 1;
         }
     } else if lgw == 4 && l == 32 {
@@ -406,7 +401,6 @@ fn layer(
         }
         put(&mut u, 0, buf, 0);
         set_adrs(&mut u, WOTS_HASH, j as u8, g);
-        v[..PREFIX].copy_from_slice(&u[..PREFIX]);
         let mut w = c0;
         let mut i = 0;
         while i < 32 {
@@ -415,7 +409,7 @@ fn layer(
             }
             let d = w >> 60;
             w <<= 4;
-            chain(&mut u, &mut v, sig, o + 4 + N * i, i, d, 15, buf);
+            chain(&mut u, sig, o + 4 + N * i, i, d, 15, buf);
             i += 1;
         }
     } else if lgw == 3 && l == 43 {
@@ -429,7 +423,6 @@ fn layer(
         }
         put(&mut u, 0, buf, 0);
         set_adrs(&mut u, WOTS_HASH, j as u8, g);
-        v[..PREFIX].copy_from_slice(&u[..PREFIX]);
         let mut w = c0;
         let mut i = 0;
         while i < 43 {
@@ -443,7 +436,7 @@ fn layer(
                 w <<= 3;
                 d
             };
-            chain(&mut u, &mut v, sig, o + 4 + N * i, i, d, 7, buf);
+            chain(&mut u, sig, o + 4 + N * i, i, d, 7, buf);
             i += 1;
         }
     } else {
@@ -453,10 +446,9 @@ fn layer(
         }
         put(&mut u, 0, buf, 0);
         set_adrs(&mut u, WOTS_HASH, j as u8, g);
-        v[..PREFIX].copy_from_slice(&u[..PREFIX]);
         let mut i = 0;
         while i < l {
-            chain(&mut u, &mut v, sig, o + 4 + N * i, i, bits(&cw, i * lgw, lgw), w1, buf);
+            chain(&mut u, sig, o + 4 + N * i, i, bits(&cw, i * lgw, lgw), w1, buf);
             i += 1;
         }
     }
@@ -465,7 +457,7 @@ fn layer(
     y[N..PREFIX].copy_from_slice(&x[N..PREFIX]);
     buf[N] = WOTS_PK;
     let slot = if q > 0 { leaf % 4 } else { leaf % 2 } as usize;
-    hash_to(&buf[..PREFIX + N * l], x, PREFIX + N * slot);
+    sha256_to(&[&buf[..PREFIX + N * l]], x, PREFIX + N * slot);
     let so = o + 4 + N * l;
     if j + 1 < p.layers as usize {
         let top = ((leaf >> (h - 1)) % 2) as usize;
@@ -508,7 +500,7 @@ pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
         set_b7(&mut y, 0);
         set_b8(&mut y, pos as u32);
         put(&mut y, PREFIX, sig, o);
-        hash_to(&y[..PREFIX + N], &mut x, PREFIX + N * (pos & leaf_mask) as usize);
+        sha256_to(&[&y[..PREFIX + N]], &mut x, PREFIX + N * (pos & leaf_mask) as usize);
         let top = ((pos >> (a - 1)) % 2) as usize;
         climb(&mut x, &mut y, sig, o + N, pos, fq, a - fq - 1, &mut buf, PREFIX + 2 * N * i + N * top);
         put(&mut buf, PREFIX + 2 * N * i + N * (1 - top), sig, o + N * (a + fq));
