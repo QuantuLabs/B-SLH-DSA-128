@@ -45,7 +45,7 @@ def w : Nat := 2 ^ p.lgw
 /-- Every limit of the SPEC "Parameters" table, with `k ≥ 1` and `a ≥ 1`. -/
 def valid : Bool :=
   1 ≤ p.d && p.d ≤ 3 && 1 ≤ p.bx && p.bx ≤ 4 &&
-  p.heights.all (fun hj => hj ≤ 32 && hj % p.bx == 0) && p.h ≤ 40 &&
+  p.heights.all (fun hj => 1 ≤ hj && hj ≤ 32 && hj % p.bx == 0) && p.h ≤ 40 &&
   1 ≤ p.k && p.k ≤ 16 && 1 ≤ p.a && p.k * 2 ^ p.a ≤ 2 ^ 32 &&
   1 ≤ p.bf && p.bf ≤ 4 && p.a % p.bf == 0 &&
   p.k * p.a + p.h + p.z ≤ 256 &&

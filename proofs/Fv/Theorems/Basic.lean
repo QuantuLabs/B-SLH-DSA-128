@@ -75,6 +75,7 @@ structure Params.Valid (p : Params) : Prop where
   d_le : p.d ≤ 3
   bx_pos : 1 ≤ p.bx
   bx_le : p.bx ≤ 4
+  heights_pos : ∀ hj ∈ p.heights, 1 ≤ hj
   heights_le : ∀ hj ∈ p.heights, hj ≤ 32
   heights_dvd : ∀ hj ∈ p.heights, hj % p.bx = 0
   h_le : p.h ≤ 40
@@ -98,10 +99,11 @@ theorem Params.valid_iff (p : Params) : p.valid = true ↔ p.Valid := by
   simp only [Params.valid, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, beq_iff_eq, and_assoc]
   constructor
   · rintro ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21⟩
-    exact ⟨h1, h2, h3, h4, fun hj m => (h5 hj m).1, fun hj m => (h5 hj m).2, h6, h7, h8, h9, h10, h11, h12,
-      h13, h14, h15, h16, h17, h18, h19, h20, h21⟩
+    exact ⟨h1, h2, h3, h4, fun hj m => (h5 hj m).1, fun hj m => (h5 hj m).2.1, fun hj m => (h5 hj m).2.2, h6,
+      h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21⟩
   · intro h
-    exact ⟨h.d_pos, h.d_le, h.bx_pos, h.bx_le, fun hj m => ⟨h.heights_le hj m, h.heights_dvd hj m⟩, h.h_le,
+    exact ⟨h.d_pos, h.d_le, h.bx_pos, h.bx_le,
+      fun hj m => ⟨h.heights_pos hj m, h.heights_le hj m, h.heights_dvd hj m⟩, h.h_le,
       h.k_pos, h.k_le, h.a_pos, h.ka_le, h.bf_pos, h.bf_le, h.a_dvd, h.bits_le, h.lgw_pos, h.lgw_le,
       h.l_lgw_ge, h.l_lgw_le, h.l_le, h.T_pos, h.T_lt⟩
 
