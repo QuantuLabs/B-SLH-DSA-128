@@ -1,0 +1,24 @@
+[package]
+name = "slh-dsa-fv-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+litesvm = "=0.18.1"
+serde_json = "=1.0.154"
+solana-account = "=4.7.0"
+solana-address = "=2.7.0"
+solana-instruction = "=3.5.1"
+solana-keypair = "=3.1.2"
+solana-message = "=4.6.0"
+solana-signer = "=3.0.1"
+solana-transaction = { version = "=4.3.0", features = ["wincode"] }
+solana-transaction-error = "=3.4.0"
+wincode = "=0.6.3"
+
+[profile.dev]
+debug = false
+incremental = false
+
+[workspace]
