@@ -68,7 +68,7 @@ impl Params {
         }
         let mut j = 0;
         while j < d {
-            if !(self.tree_heights[j] as u32).is_multiple_of(bx) {
+            if self.tree_heights[j] > 32 || !(self.tree_heights[j] as u32).is_multiple_of(bx) {
                 return false;
             }
             j += 1;

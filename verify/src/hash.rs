@@ -15,7 +15,7 @@ pub const MSG_DIGEST: u8 = 6;
 pub const WOTS_PRF: u8 = 7;
 pub const FORS_PRF: u8 = 8;
 
-/// Number of SHA-256 calls made since start.
+/// Number of SHA-256 calls made by the verifier since start.
 #[cfg(feature = "count")]
 pub static CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
@@ -31,9 +31,15 @@ pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {
 /// SHA-256 over the concatenation of `parts`.
 #[cfg(not(target_os = "solana"))]
 pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
     #[cfg(feature = "count")]
     CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    sha256_uncounted(parts)
+}
+
+/// SHA-256 over the concatenation of `parts`, outside the `count` statistics (signer bulk work).
+#[cfg(not(target_os = "solana"))]
+pub fn sha256_uncounted(parts: &[&[u8]]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     for p in parts {
         h.update(p);

@@ -112,7 +112,7 @@ impl Signer {
         set_adrs(&mut pre, typ, layer, index);
         set_b7(&mut pre, b7);
         set_b8(&mut pre, b8);
-        sha256(&[&pre, payload])[..N].try_into().unwrap()
+        sha256_uncounted(&[&pre, payload])[..N].try_into().unwrap()
     }
 
     fn fors_sk(&self, g0: u64, pos: u64) -> Node {
@@ -127,7 +127,7 @@ impl Signer {
         let mut pre = [0u8; PREFIX];
         pre[..N].copy_from_slice(&self.pk_seed);
         set_adrs(&mut pre, WOTS_DIGEST, j, g);
-        sha256(&[&pre, &ctr.to_be_bytes(), node])
+        sha256_uncounted(&[&pre, &ctr.to_be_bytes(), node])
     }
 
     /// Applies the chain steps for positions `start .. start + steps` to `v`.
