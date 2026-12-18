@@ -10,7 +10,8 @@
    their header (scripts/sources.py) is the current one.
 3. Rebuilds every owned module from scratch with warnings as errors: with Lake, except the modules on
    Aeneas, compiled with `lean` against the prebuilt Aeneas and Mathlib that vendor/ links to (checked by
-   scripts/link-aeneas.sh --check), so that nothing is ever built or written there.
+   scripts/link-aeneas.sh --check), so that nothing is ever built or written there. Fv/Security/Statements.lean,
+   which must exist, restates the main security theorems, so a changed statement fails the build.
 4. Checks that Fv/Spec/Sets.lean is the one verify/src/sets.rs gives (scripts/sets.py --check), and replays
    vectors/vectors.jsonl with the executable specification.
 5. Audits every owned declaration, and checks that each theorem named in the "Proved" table of LEAN.md
@@ -154,15 +155,21 @@ def aeneas_env():
 
 
 def listed_theorems():
-    """The names in the first column of the "Proved" table of LEAN.md."""
+    """The names in the first column of the "Proved" and "Security" tables of LEAN.md."""
     text = (REPO / "LEAN.md").read_text()
     if "\n## Proved" not in text:
         sys.exit("LEAN.md has no Proved section")
-    section = text.split("\n## Proved", 1)[1].split("\n## ", 1)[0]
+    if "\n## Security" not in text:
+        sys.exit("LEAN.md has no Security section")
+    sections = [
+        text.split("\n## Proved", 1)[1].split("\n## ", 1)[0],
+        text.split("\n## Security", 1)[1].split("\n## ", 1)[0].split("\n### ", 1)[0],
+    ]
     names = []
-    for line in section.splitlines():
-        if line.startswith("|"):
-            names += re.findall(r"`([A-Za-z_][\w.']*)`", line.split("|")[1])
+    for section in sections:
+        for line in section.splitlines():
+            if line.startswith("|"):
+                names += re.findall(r"`([A-Za-z_][\w.']*)`", line.split("|")[1])
     if not names:
         sys.exit("LEAN.md lists no theorems")
     return names
@@ -188,6 +195,8 @@ def main():
     if '"-DwarningAsError=true"' not in lakefile:
         sys.exit("lakefile.toml does not make warnings errors")
     modules = [".".join(p.with_suffix("").parts) for p in sources if p.suffix == ".lean"]
+    if "Fv.Security.Statements" not in modules:
+        sys.exit("Fv/Security/Statements.lean is missing")
     print(f"Source scan passed: {len(sources)} files.", flush=True)
 
     check_extracted()

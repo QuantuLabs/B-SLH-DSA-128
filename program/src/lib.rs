@@ -46,13 +46,68 @@ fn verify_b32_f(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
 }
 
 #[inline(never)]
-fn verify_b32_g(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B32_G, pk, ctx, msg, sig)
+fn verify_b34_37a(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B34_37A, pk, ctx, msg, sig)
 }
 
 #[inline(never)]
-fn verify_b40_a(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B40_A, pk, ctx, msg, sig)
+fn verify_b34_37b(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B34_37B, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b34_37c(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B34_37C, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b34_35(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B34_35, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b34_33(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B34_33, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b32_37(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B32_37, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b32_35(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B32_35, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b32_33(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B32_33, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b34_37d(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B34_37D, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b34_37e(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B34_37E, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b34_35b(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B34_35B, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b34_32(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B34_32, pk, ctx, msg, sig)
+}
+
+#[inline(never)]
+fn verify_b32_31(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    verify(&B32_31, pk, ctx, msg, sig)
 }
 
 pub fn process(mut context: InstructionContext) -> ProgramResult {
@@ -89,8 +144,19 @@ pub fn process(mut context: InstructionContext) -> ProgramResult {
         2 => verify_b32_d1(pk, ctx, msg, sig),
         3 => verify_b32_a(pk, ctx, msg, sig),
         4 => verify_b32_f(pk, ctx, msg, sig),
-        5 => verify_b32_g(pk, ctx, msg, sig),
-        6 => verify_b40_a(pk, ctx, msg, sig),
+        5 => verify_b34_37a(pk, ctx, msg, sig),
+        6 => verify_b34_37b(pk, ctx, msg, sig),
+        7 => verify_b34_37c(pk, ctx, msg, sig),
+        8 => verify_b34_35(pk, ctx, msg, sig),
+        9 => verify_b34_33(pk, ctx, msg, sig),
+        10 => verify_b32_37(pk, ctx, msg, sig),
+        11 => verify_b32_35(pk, ctx, msg, sig),
+        12 => verify_b32_33(pk, ctx, msg, sig),
+        13 => verify_b34_37d(pk, ctx, msg, sig),
+        14 => verify_b34_37e(pk, ctx, msg, sig),
+        15 => verify_b34_35b(pk, ctx, msg, sig),
+        16 => verify_b34_32(pk, ctx, msg, sig),
+        17 => verify_b32_31(pk, ctx, msg, sig),
         _ => return Err(ProgramError::InvalidInstructionData),
     };
     if ok {
