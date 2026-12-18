@@ -38,6 +38,13 @@ def truncY (Y : Adrs → Vector UInt8 32) (a : Adrs) : Bytes :=
 theorem truncY_length (Y : Adrs → Vector UInt8 32) (a : Adrs) : (truncY Y a).length = 16 := by
   simp [truncY]
 
+/-- Derived parameter-bound seed `PK.seed′ = Trunc16(Y_pub .params)` from `Y_pub`. -/
+def boundSeedY (Y_pub : Adrs → Vector UInt8 32) : Bytes :=
+  truncY Y_pub .params
+
+theorem boundSeedY_length (Y_pub : Adrs → Vector UInt8 32) : (boundSeedY Y_pub).length = 16 :=
+  truncY_length Y_pub .params
+
 /-- Direct WOTS chain value at position `pos` of chain `(j, g, i)` from `Y_sec`. -/
 def chainY (Y_sec : Adrs → Vector UInt8 32) (j g i : Nat) : Nat → Bytes
   | 0 => truncY Y_sec (.wotsPrf j g i)
@@ -140,11 +147,46 @@ def honestPayloadY (p : Params) (skSeed : Bytes) (Y_pub Y_sec : Adrs → Vector 
   | .msgDigest => []
   | .wotsPrf _ _ _ => skSeed
   | .forsPrf _ _ => skSeed
+  | .params => p.enc
 
-/-- Direct honest hash input at address `a`. -/
+/-- Direct honest hash input at address `a`: type 9 (`params`) uses the raw `PK.seed` and `p.enc`,
+while every other address uses the derived seed `PK.seed′ = boundSeedY Y_pub`. -/
 def honestInputY (p : Params) (seed skSeed : Bytes) (Y_pub Y_sec : Adrs → Vector UInt8 32)
-    (wctr : Nat → Nat → Bytes → Bytes) (a : Adrs) : Bytes :=
-  tweakInput seed a (honestPayloadY p skSeed Y_pub Y_sec wctr a)
+    (wctr : Nat → Nat → Bytes → Bytes) : Adrs → Bytes
+  | .params => bindInput p seed
+  | a => tweakInput (boundSeedY Y_pub) a (honestPayloadY p skSeed Y_pub Y_sec wctr a)
+
+theorem honestInputY_of_ne_params {p : Params} {seed skSeed : Bytes}
+    {Y_pub Y_sec : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
+    {a : Adrs} (hne : a ≠ .params) :
+    honestInputY p seed skSeed Y_pub Y_sec wctr a =
+      tweakInput (boundSeedY Y_pub) a (honestPayloadY p skSeed Y_pub Y_sec wctr a) := by
+  cases a with
+  | params => exact absurd rfl hne
+  | _ => rfl
+
+theorem honestInputY_inj {p : Params} (hv : p.Valid) {seed skSeed : Bytes} (hseed : seed.length = 16)
+    {Y_pub Y_sec : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
+    {a1 a2 : Adrs} (h1 : a1.InDomain p) (h2 : a2.InDomain p)
+    (heq : honestInputY p seed skSeed Y_pub Y_sec wctr a1 =
+      honestInputY p seed skSeed Y_pub Y_sec wctr a2) :
+    a1 = a2 := by
+  have hlen : (boundSeedY Y_pub).length = seed.length := (boundSeedY_length Y_pub).trans hseed.symm
+  cases a1 with
+  | params =>
+    cases a2 with
+    | params => rfl
+    | wotsHash _ _ _ _ | wotsPk _ _ | tree _ _ _ _ | forsTree _ _ _ | wotsDigest _ _
+    | msgDigest | wotsPrf _ _ _ | forsPrf _ _ =>
+      exact absurd heq.symm (tweakInput_ne_bindInput hlen (fun h => by cases h))
+  | wotsHash _ _ _ _ | wotsPk _ _ | tree _ _ _ _ | forsTree _ _ _ | wotsDigest _ _
+  | msgDigest | wotsPrf _ _ _ | forsPrf _ _ =>
+    cases a2 with
+    | params =>
+      exact absurd heq (tweakInput_ne_bindInput hlen (fun h => by cases h))
+    | wotsHash _ _ _ _ | wotsPk _ _ | tree _ _ _ _ | forsTree _ _ _ | wotsDigest _ _
+    | msgDigest | wotsPrf _ _ _ | forsPrf _ _ =>
+      exact (tweakInput_inDomain_inj hv h1 h2 heq).1
 
 /-- WOTS+C digits determined by `Y_pub (.wotsDigest j g)`. -/
 def wotsDigitsY (p : Params) (Y_pub : Adrs → Vector UInt8 32) (j g : Nat) : List Nat :=
@@ -233,6 +275,7 @@ abbrev mkHashModel (p : Params) (seed skSeed : Bytes) (Y_pub Y_sec : Adrs → Ve
   ⟨mkHashModelFn p seed skSeed Y_pub Y_sec wctr signed tbl⟩
 
 theorem lookupHonest_eq_some_iff {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+    (hseed : seed.length = 16)
     {Y_pub Y_sec : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes} {u : Bytes}
     {v : Vector UInt8 32} :
     lookupHonest p seed skSeed Y_pub Y_sec wctr u = some v ↔
@@ -259,16 +302,17 @@ theorem lookupHonest_eq_some_iff {p : Params} (hv : p.Valid) {seed skSeed : Byte
     · rintro ⟨a, hdom, hu, rfl⟩
       have heq : honestInputY p seed skSeed Y_pub Y_sec wctr a0 =
           honestInputY p seed skSeed Y_pub Y_sec wctr a := hpred0.symm.trans hu
-      have ha := (tweakInput_inDomain_inj hv hdom0.1 hdom.1 heq).1
+      have ha := honestInputY_inj hv hseed hdom0.1 hdom.1 heq
       subst ha
       rfl
 
 theorem lookupHonest_honestInputY {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+    (hseed : seed.length = 16)
     {Y_pub Y_sec : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     {a : Adrs} (ha : IsKeyDomain p a) :
     lookupHonest p seed skSeed Y_pub Y_sec wctr (honestInputY p seed skSeed Y_pub Y_sec wctr a) =
       some (combineY Y_pub Y_sec a) :=
-  (lookupHonest_eq_some_iff hv).mpr ⟨a, ha, rfl, rfl⟩
+  (lookupHonest_eq_some_iff hv hseed).mpr ⟨a, ha, rfl, rfl⟩
 
 theorem lookupHonest_eq_none_iff {p : Params} {seed skSeed : Bytes}
     {Y_pub Y_sec : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes} {u : Bytes} :
@@ -290,8 +334,8 @@ theorem lookupHonest_eq_none_iff {p : Params} {seed skSeed : Bytes}
     simp only [decide_eq_true_eq] at hpred0
     exact hall a0 ((mem_keyDomainAdrs p a0).mp hmem0) hpred0
 
-theorem mkHashModel_honestInputY {p : Params} (hv : p.Valid) (seed skSeed : Bytes)
-    (Y_pub Y_sec : Adrs → Vector UInt8 32) (wctr : Nat → Nat → Bytes → Bytes)
+theorem mkHashModel_honestInputY {p : Params} (hv : p.Valid) {seed : Bytes} (hseed : seed.length = 16)
+    (skSeed : Bytes) (Y_pub Y_sec : Adrs → Vector UInt8 32) (wctr : Nat → Nat → Bytes → Bytes)
     (signed tbl : List (Bytes × Vector UInt8 32))
     {a : Adrs} (ha : IsKeyDomain p a) :
     (mkHashModel p seed skSeed Y_pub Y_sec wctr signed tbl).sha256
@@ -299,7 +343,7 @@ theorem mkHashModel_honestInputY {p : Params} (hv : p.Valid) (seed skSeed : Byte
       combineY Y_pub Y_sec a := by
   unfold mkHashModel mkHashModelFn
   dsimp only
-  rw [lookupHonest_honestInputY hv ha]
+  rw [lookupHonest_honestInputY hv hseed ha]
 
 theorem mkHashModel_of_not_honest {p : Params} {seed skSeed : Bytes}
     {Y_pub Y_sec : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
@@ -317,17 +361,20 @@ theorem mkHashModel_of_not_honest {p : Params} {seed skSeed : Bytes}
   rw [lookupHonest_eq_none_iff.mpr hnot]
 
 theorem msgInput_ne_honestInputY {p : Params} {seed skSeed root r ctx msg ctr : Bytes}
+    (hseed : seed.length = 16)
     {Y_pub Y_sec : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     {a : Adrs} (ha : IsKeyDomain p a) :
-    msgInput seed root r ctx msg ctr ≠ honestInputY p seed skSeed Y_pub Y_sec wctr a := by
-  unfold msgInput honestInputY
-  apply tweakInput_ne_of_type_ne rfl
-  intro hty
+    msgInput (boundSeedY Y_pub) root r ctx msg ctr ≠
+      honestInputY p seed skSeed Y_pub Y_sec wctr a := by
   cases a with
-  | msgDigest => exact ha.2 rfl
+  | msgDigest => exact absurd rfl ha.2
+  | params =>
+    exact tweakInput_ne_bindInput ((boundSeedY_length Y_pub).trans hseed.symm) (fun h => by cases h)
   | wotsHash _ _ _ _ | wotsPk _ _ | tree _ _ _ _ | forsTree _ _ _
   | wotsDigest _ _ | wotsPrf _ _ _ | forsPrf _ _ =>
-    simp [Adrs.type, Adrs.fields] at hty
+    unfold msgInput honestInputY
+    apply tweakInput_ne_of_type_ne rfl
+    simp [Adrs.type, Adrs.fields]
 
 /-! ## Exact agreement between `Fv.Spec.Sign` (under `mkHashModel`) and direct `Y` formulas -/
 
@@ -337,16 +384,17 @@ private theorem sched_getD_eq_getElem {H Q k : Nat} (hk : k < (sched H Q).length
 
 section Agreement
 
-variable {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+variable {p : Params} (hv : p.Valid) {seed skSeed : Bytes} (hseed : seed.length = 16)
   {Y_pub Y_sec : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
   {signed tbl : List (Bytes × Vector UInt8 32)}
 
-include hv
+include hv hseed
 
 private abbrev Hmod (p : Params) (seed skSeed : Bytes) (Y_pub Y_sec : Adrs → Vector UInt8 32)
     (wctr : Nat → Nat → Bytes → Bytes) (signed tbl : List (Bytes × Vector UInt8 32)) : HashModel :=
   mkHashModel p seed skSeed Y_pub Y_sec wctr signed tbl
 
+omit hseed in
 private theorem trees_drop_eq {j : Nat} (hj : j < p.d) :
     p.trees.drop j = (p.heights.getD j 0, p.quats.getD j 0) :: p.trees.drop (j + 1) := by
   have hj1 : j < p.heights.length := hj
@@ -358,76 +406,85 @@ private theorem trees_drop_eq {j : Nat} (hj : j < p.d) :
     Option.getD_some]
   rfl
 
+theorem boundSeed_mkHashModel :
+    @boundSeed (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p seed =
+      boundSeedY Y_pub := by
+  have hdom : IsKeyDomain p .params := ⟨trivial, fun h => by cases h⟩
+  simp only [boundSeed, boundSeedT, th, hash, Traced.val_bind, Traced.val_pure]
+  have h1 := mkHashModel_honestInputY hv hseed skSeed Y_pub Y_sec wctr signed tbl hdom
+  simpa [honestInputY, bindInput, combineY, isSecAdrs, boundSeedY, truncY] using
+    congrArg (fun v => v.toList.take 16) h1
+
 theorem wotsSecret_mkHashModel {j g i : Nat}
     (hj : j < p.d) (hg : g < 2 ^ (p.h - (p.heights.take j).sum)) (hi : i < p.l) :
-    @wotsSecret (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) seed skSeed j g i =
+    @wotsSecret (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) (boundSeedY Y_pub) skSeed j g i =
       truncY Y_sec (.wotsPrf j g i) := by
   have hdom : IsKeyDomain p (.wotsPrf j g i) := ⟨⟨hj, hg, hi⟩, fun h => by cases h⟩
   simp only [wotsSecret, th, hash, Traced.val_bind, Traced.val_pure]
-  have h1 := mkHashModel_honestInputY hv seed skSeed Y_pub Y_sec wctr signed tbl hdom
+  have h1 := mkHashModel_honestInputY hv hseed skSeed Y_pub Y_sec wctr signed tbl hdom
   simpa [honestInputY, honestPayloadY, combineY, isSecAdrs, truncY] using congrArg (fun v => v.toList.take 16) h1
 
 theorem chain_mkHashModel {j g i : Nat}
     (hj : j < p.d) (hg : g < 2 ^ (p.h - (p.heights.take j).sum)) (hi : i < p.l) :
     ∀ r, r ≤ p.w - 1 →
-      (@chain (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) seed j g i
-        (@wotsSecret (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) seed skSeed j g i) 0 r).val =
+      (@chain (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) (boundSeedY Y_pub) j g i
+        (@wotsSecret (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) (boundSeedY Y_pub) skSeed j g i) 0 r).val =
         chainY Y_sec j g i r
   | 0, _ => by
     simp only [chain, Traced.val_pure, chainY]
-    exact wotsSecret_mkHashModel hv hj hg hi
+    exact wotsSecret_mkHashModel hv hseed hj hg hi
   | r + 1, hr => by
     have hsplit := congrArg Traced.val
-      (@chain_add (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) seed j g i
-        (@wotsSecret (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) seed skSeed j g i) 0 r 1)
+      (@chain_add (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) (boundSeedY Y_pub) j g i
+        (@wotsSecret (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) (boundSeedY Y_pub) skSeed j g i) 0 r 1)
     simp only [Traced.val_bind, Nat.zero_add] at hsplit
     rw [hsplit, chain_mkHashModel hj hg hi r (by omega)]
     have hdom : IsKeyDomain p (.wotsHash j g i r) := ⟨⟨hj, hg, hi, by omega⟩, fun h => by cases h⟩
     simp only [chain, th, hash, Traced.val_bind, Traced.val_pure]
-    have h1 := mkHashModel_honestInputY hv seed skSeed Y_pub Y_sec wctr signed tbl hdom
+    have h1 := mkHashModel_honestInputY hv hseed skSeed Y_pub Y_sec wctr signed tbl hdom
     simpa [honestInputY, honestPayloadY, combineY, isSecAdrs, chainY, truncY] using
       congrArg (fun v => v.toList.take 16) h1
 
 theorem wotsPublic_mkHashModel {j g : Nat}
     (hj : j < p.d) (hg : g < 2 ^ (p.h - (p.heights.take j).sum)) :
-    (@wotsPublic (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p seed skSeed j g).val =
+    (@wotsPublic (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p (boundSeedY Y_pub) skSeed j g).val =
       truncY Y_pub (.wotsPk j g) := by
   letI : HashModel := Hmod p seed skSeed Y_pub Y_sec wctr signed tbl
-  have hends : (Traced.forList (fun i => chain seed j g i (wotsSecret seed skSeed j g i) 0 (p.w - 1))
+  have hends : (Traced.forList (fun i => chain (boundSeedY Y_pub) j g i (wotsSecret (boundSeedY Y_pub) skSeed j g i) 0 (p.w - 1))
       (List.range p.l)).val =
       (List.range p.l).map fun i => chainY Y_sec j g i (p.w - 1) := by
     rw [Traced.forList_val]
     refine List.map_congr_left fun i hi => ?_
     rw [List.mem_range] at hi
-    exact chain_mkHashModel hv hj hg hi (p.w - 1) (Nat.le_refl _)
+    exact chain_mkHashModel hv hseed hj hg hi (p.w - 1) (Nat.le_refl _)
   have hdom : IsKeyDomain p (.wotsPk j g) := ⟨⟨hj, hg⟩, fun h => by cases h⟩
   simp only [wotsPublic, Traced.val_bind, hends, th, hash, Traced.val_pure]
-  have h1 := mkHashModel_honestInputY hv seed skSeed Y_pub Y_sec wctr signed tbl hdom
+  have h1 := mkHashModel_honestInputY hv hseed skSeed Y_pub Y_sec wctr signed tbl hdom
   simpa [honestInputY, honestPayloadY, combineY, isSecAdrs, truncY] using
     congrArg (fun v => v.toList.take 16) h1
 
 theorem forsSecret_mkHashModel {g m : Nat}
     (hg : g < 2 ^ p.h) (hm : m < p.k * 2 ^ p.a) :
-    @forsSecret (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) seed skSeed g m =
+    @forsSecret (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) (boundSeedY Y_pub) skSeed g m =
       truncY Y_sec (.forsPrf g m) := by
   have hdom : IsKeyDomain p (.forsPrf g m) := ⟨⟨hg, hm⟩, fun h => by cases h⟩
   simp only [forsSecret, th, hash, Traced.val_bind, Traced.val_pure]
-  have h1 := mkHashModel_honestInputY hv seed skSeed Y_pub Y_sec wctr signed tbl hdom
+  have h1 := mkHashModel_honestInputY hv hseed skSeed Y_pub Y_sec wctr signed tbl hdom
   simpa [honestInputY, honestPayloadY, combineY, isSecAdrs, truncY] using
     congrArg (fun v => v.toList.take 16) h1
 
 theorem forsLeaf_mkHashModel {g m : Nat}
     (hg : g < 2 ^ p.h) (hm : m < p.k * 2 ^ p.a) :
-    (@forsLeaf (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) seed skSeed g m).val =
+    (@forsLeaf (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) (boundSeedY Y_pub) skSeed g m).val =
       forsLeafY Y_pub g m := by
   letI : HashModel := Hmod p seed skSeed Y_pub Y_sec wctr signed tbl
   have hsec := forsSecret_mkHashModel (seed := seed) (skSeed := skSeed) (Y_pub := Y_pub)
-    (Y_sec := Y_sec) (wctr := wctr) (signed := signed) (tbl := tbl) hv hg hm
+    (Y_sec := Y_sec) (wctr := wctr) (signed := signed) (tbl := tbl) hv hseed hg hm
   have hdom : IsKeyDomain p (.forsTree g 0 m) := by
     refine ⟨⟨hg, Nat.zero_le _, ?_⟩, fun h => by cases h⟩
     simpa [shift] using hm
   simp only [forsLeaf, hsec, th, hash, Traced.val_bind, Traced.val_pure]
-  have h1 := mkHashModel_honestInputY hv seed skSeed Y_pub Y_sec wctr signed tbl hdom
+  have h1 := mkHashModel_honestInputY hv hseed skSeed Y_pub Y_sec wctr signed tbl hdom
   simpa [honestInputY, honestPayloadY, combineY, isSecAdrs, forsLeafY, truncY, forsAdrs] using
     congrArg (fun v => v.toList.take 16) h1
 
@@ -435,12 +492,13 @@ private theorem treeNode_mkHashModel_gen {adrs : Nat → Nat → Adrs} {bs : Lis
     {leaf : Nat → Traced Bytes} {leafY : Nat → Bytes}
     (hdom_node : ∀ lv m, 1 ≤ lv → lv ≤ bs.length → m < 2 ^ (bs.sum - (bs.take lv).sum) →
       IsKeyDomain p (adrs lv m) ∧
+      adrs lv m ≠ .params ∧
       honestPayloadY p skSeed Y_pub Y_sec wctr (adrs lv m) =
         honestChildrenY Y_pub adrs leafY bs (lv - 1) m ∧
       isSecAdrs (adrs lv m) = false)
     (hleaf : ∀ m, m < 2 ^ bs.sum → (leaf m).val = leafY m) :
     ∀ lv, lv ≤ bs.length → ∀ m, m < 2 ^ (bs.sum - (bs.take lv).sum) →
-      (@treeNode (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) seed adrs leaf (bs.take lv).reverse m).val =
+      (@treeNode (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) (boundSeedY Y_pub) adrs leaf (bs.take lv).reverse m).val =
         treeNodeY Y_pub adrs leafY (bs.take lv).reverse m
   | 0, _, m, hm => by
     simp only [List.take_zero, List.reverse_nil, treeNode, treeNodeY]
@@ -463,7 +521,7 @@ private theorem treeNode_mkHashModel_gen {adrs : Nat → Nat → Adrs} {bs : Lis
       rw [List.sum_append] at this
       omega
     have hchild : ∀ c < 2 ^ bs.getD lv 1,
-        (treeNode seed adrs leaf (bs.take lv).reverse (m * 2 ^ bs.getD lv 1 + c)).val =
+        (treeNode (boundSeedY Y_pub) adrs leaf (bs.take lv).reverse (m * 2 ^ bs.getD lv 1 + c)).val =
           treeNodeY Y_pub adrs leafY (bs.take lv).reverse (m * 2 ^ bs.getD lv 1 + c) := by
       intro c hc
       refine treeNode_mkHashModel_gen hdom_node hleaf lv (by omega) _ ?_
@@ -474,36 +532,35 @@ private theorem treeNode_mkHashModel_gen {adrs : Nat → Nat → Adrs} {bs : Lis
       rw [Nat.add_mul, Nat.one_mul] at hmul
       omega
     have hfor : (Traced.forList (fun c =>
-          treeNode seed adrs leaf (bs.take lv).reverse (m * 2 ^ bs.getD lv 1 + c))
+          treeNode (boundSeedY Y_pub) adrs leaf (bs.take lv).reverse (m * 2 ^ bs.getD lv 1 + c))
           (List.range (2 ^ bs.getD lv 1))).val =
         (List.range (2 ^ bs.getD lv 1)).map fun c =>
           treeNodeY Y_pub adrs leafY (bs.take lv).reverse (m * 2 ^ bs.getD lv 1 + c) := by
       rw [Traced.forList_val]
       refine List.map_congr_left fun c hc => hchild c (List.mem_range.mp hc)
-    obtain ⟨hdom, hpl, hsec⟩ := hdom_node (lv + 1) m (Nat.succ_le_succ (Nat.zero_le _)) hlv hm
+    obtain ⟨hdom, hne9, hpl, hsec⟩ := hdom_node (lv + 1) m (Nat.succ_le_succ (Nat.zero_le _)) hlv hm
     have hlen_rev : (bs.take lv).reverse.length = lv := by simp [Nat.min_eq_left (by omega : lv ≤ bs.length)]
     rw [hrev]
     simp only [treeNode, Traced.val_bind, hfor, hlen_rev, th, hash, Traced.val_pure]
-    have h1 := mkHashModel_honestInputY hv seed skSeed Y_pub Y_sec wctr signed tbl hdom
-    have hinput : tweakInput seed (adrs (lv + 1) m)
+    have h1 := mkHashModel_honestInputY hv hseed skSeed Y_pub Y_sec wctr signed tbl hdom
+    have hinput : tweakInput (boundSeedY Y_pub) (adrs (lv + 1) m)
         ((List.range (2 ^ bs.getD lv 1)).map fun c =>
           treeNodeY Y_pub adrs leafY (bs.take lv).reverse (m * 2 ^ bs.getD lv 1 + c)).flatten =
         honestInputY p seed skSeed Y_pub Y_sec wctr (adrs (lv + 1) m) := by
-      unfold honestInputY
-      rw [hpl]
+      rw [honestInputY_of_ne_params hne9, hpl]
       rfl
     rw [hinput, h1]
     simp [treeNodeY, hlen_rev, combineY, hsec, truncY]
 
 private theorem treeNode_fors_mkHashModel_gen {g0 : Nat} (hg0 : g0 < 2 ^ p.h) :
     ∀ lv, lv ≤ p.a - p.fq → ∀ m, m < p.k * 2 ^ (p.a - shift p.fq lv) →
-      (@treeNode (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) seed (forsAdrs g0)
-        (@forsLeaf (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) seed skSeed g0)
+      (@treeNode (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) (boundSeedY Y_pub) (forsAdrs g0)
+        (@forsLeaf (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) (boundSeedY Y_pub) skSeed g0)
         ((sched p.a p.fq).take lv).reverse m).val =
         treeNodeY Y_pub (forsAdrs g0) (forsLeafY Y_pub g0) ((sched p.a p.fq).take lv).reverse m
   | 0, _, m, hm => by
     simp only [List.take_zero, List.reverse_nil, treeNode, treeNodeY]
-    exact forsLeaf_mkHashModel hv hg0 (by simpa [shift] using hm)
+    exact forsLeaf_mkHashModel hv hseed hg0 (by simpa [shift] using hm)
   | lv + 1, hlv, m, hm => by
     letI : HashModel := Hmod p seed skSeed Y_pub Y_sec wctr signed tbl
     have hfq : 2 * p.fq ≤ p.a := by have := hv.fq_lt; omega
@@ -524,7 +581,7 @@ private theorem treeNode_fors_mkHashModel_gen {g0 : Nat} (hg0 : g0 < 2 ^ p.h) :
       rw [← hsum1, ← hsum0, h1, h2, List.sum_append, List.sum_singleton]
     have hsh_le : shift p.fq (lv + 1) ≤ p.a := shift_le p.a p.fq (lv + 1) hfq hlv
     have hchild : ∀ c < 2 ^ (sched p.a p.fq).getD lv 1,
-        (treeNode seed (forsAdrs g0) (forsLeaf seed skSeed g0) ((sched p.a p.fq).take lv).reverse
+        (treeNode (boundSeedY Y_pub) (forsAdrs g0) (forsLeaf (boundSeedY Y_pub) skSeed g0) ((sched p.a p.fq).take lv).reverse
           (m * 2 ^ (sched p.a p.fq).getD lv 1 + c)).val =
           treeNodeY Y_pub (forsAdrs g0) (forsLeafY Y_pub g0) ((sched p.a p.fq).take lv).reverse
             (m * 2 ^ (sched p.a p.fq).getD lv 1 + c) := by
@@ -538,7 +595,7 @@ private theorem treeNode_fors_mkHashModel_gen {g0 : Nat} (hg0 : g0 < 2 ^ p.h) :
       rw [Nat.add_mul, Nat.one_mul] at hmul
       omega
     have hfor : (Traced.forList (fun c =>
-          treeNode seed (forsAdrs g0) (forsLeaf seed skSeed g0) ((sched p.a p.fq).take lv).reverse
+          treeNode (boundSeedY Y_pub) (forsAdrs g0) (forsLeaf (boundSeedY Y_pub) skSeed g0) ((sched p.a p.fq).take lv).reverse
             (m * 2 ^ (sched p.a p.fq).getD lv 1 + c))
           (List.range (2 ^ (sched p.a p.fq).getD lv 1))).val =
         (List.range (2 ^ (sched p.a p.fq).getD lv 1)).map fun c =>
@@ -551,8 +608,8 @@ private theorem treeNode_fors_mkHashModel_gen {g0 : Nat} (hg0 : g0 < 2 ^ p.h) :
       simp [Nat.min_eq_left (by omega : lv ≤ (sched p.a p.fq).length)]
     rw [hrev]
     simp only [treeNode, Traced.val_bind, hfor, hlen_rev, th, hash, Traced.val_pure]
-    have h1 := mkHashModel_honestInputY hv seed skSeed Y_pub Y_sec wctr signed tbl hdom
-    have hinput : tweakInput seed (forsAdrs g0 (lv + 1) m)
+    have h1 := mkHashModel_honestInputY hv hseed skSeed Y_pub Y_sec wctr signed tbl hdom
+    have hinput : tweakInput (boundSeedY Y_pub) (forsAdrs g0 (lv + 1) m)
         ((List.range (2 ^ (sched p.a p.fq).getD lv 1)).map fun c =>
           treeNodeY Y_pub (forsAdrs g0) (forsLeafY Y_pub g0) ((sched p.a p.fq).take lv).reverse
             (m * 2 ^ (sched p.a p.fq).getD lv 1 + c)).flatten =
@@ -561,6 +618,7 @@ private theorem treeNode_fors_mkHashModel_gen {g0 : Nat} (hg0 : g0 < 2 ^ p.h) :
     rw [hinput, h1]
     simp [treeNodeY, hlen_rev, combineY, isSecAdrs, truncY, forsAdrs]
 
+omit hseed in
 private theorem heights_quats_ok {j : Nat} (hj : j < p.d) :
     let hj' := p.heights.getD j 0
     let qj' := p.quats.getD j 0
@@ -603,8 +661,8 @@ theorem treeNode_hypertree_mkHashModel {j tr : Nat} (hj : j < p.d)
     let hj' := p.heights.getD j 0
     let qj' := p.quats.getD j 0
     ∀ lv, lv ≤ hj' - qj' → ∀ m, m < 2 ^ (hj' - shift qj' lv) →
-      (@treeNode (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) seed (treeAdrs j tr)
-        (@wotsLeaf (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p seed skSeed j tr hj')
+      (@treeNode (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) (boundSeedY Y_pub) (treeAdrs j tr)
+        (@wotsLeaf (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p (boundSeedY Y_pub) skSeed j tr hj')
         ((sched hj' qj').take lv).reverse m).val =
         treeNodeY Y_pub (treeAdrs j tr) (wotsLeafY Y_pub j tr hj') ((sched hj' qj').take lv).reverse m := by
   intro hj' qj'
@@ -625,11 +683,11 @@ theorem treeNode_hypertree_mkHashModel {j tr : Nat} (hj : j < p.d)
   intro lv hlv m hm
   have hsum_lv : ((sched hj' qj').take lv).sum = shift qj' lv := by
     rw [sched_take_sum hj' qj' lv hq, Nat.min_eq_left hlv]
-  refine treeNode_mkHashModel_gen hv (bs := sched hj' qj') ?_ ?_ lv (by omega) m (by rw [hsched_sum, hsum_lv]; exact hm)
+  refine treeNode_mkHashModel_gen hv hseed (bs := sched hj' qj') ?_ ?_ lv (by omega) m (by rw [hsched_sum, hsum_lv]; exact hm)
   · intro lv' m' h1 h2 hm'
     rw [hsched_len] at h2
     rw [hsched_sum, sched_take_sum hj' qj' lv' hq, Nat.min_eq_left h2] at hm'
-    refine ⟨⟨⟨hj, htr, h1, h2, hm'⟩, fun h => by cases h⟩, ?_, rfl⟩
+    refine ⟨⟨⟨hj, htr, h1, h2, hm'⟩, fun h => by cases h⟩, (fun h => by cases h), ?_, rfl⟩
     simp [honestPayloadY, treeAdrs, hj', qj']
   · intro m' hm'
     rw [hsched_sum] at hm'
@@ -640,11 +698,11 @@ theorem treeNode_hypertree_mkHashModel {j tr : Nat} (hj : j < p.d)
         Nat.mul_le_mul_right _ htr
       rw [Nat.add_mul, Nat.one_mul] at hmul
       omega
-    exact wotsPublic_mkHashModel hv hj hg_lt
+    exact wotsPublic_mkHashModel hv hseed hj hg_lt
 
 theorem treeRoot_mkHashModel {j tr : Nat} (hj : j < p.d)
     (htr : tr < 2 ^ (p.h - (p.heights.take (j + 1)).sum)) :
-    @treeRoot (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p seed skSeed j tr
+    @treeRoot (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p (boundSeedY Y_pub) skSeed j tr
         (p.heights.getD j 0) (p.quats.getD j 0) =
       treeRootY Y_pub j tr (p.heights.getD j 0) (p.quats.getD j 0) := by
   obtain ⟨-, -, hq, -⟩ := heights_quats_ok hv hj
@@ -654,13 +712,13 @@ theorem treeRoot_mkHashModel {j tr : Nat} (hj : j < p.d)
     List.take_of_length_le (by rw [sched_length hj' qj' hq]; exact Nat.le_refl _)
   have h0 : 0 < 2 ^ (hj' - shift qj' (hj' - qj')) := Nat.two_pow_pos _
   have h := treeNode_hypertree_mkHashModel (seed := seed) (skSeed := skSeed) (Y_pub := Y_pub)
-    (Y_sec := Y_sec) (wctr := wctr) (signed := signed) (tbl := tbl) hv hj htr (hj' - qj') (Nat.le_refl _) 0 h0
+    (Y_sec := Y_sec) (wctr := wctr) (signed := signed) (tbl := tbl) hv hseed hj htr (hj' - qj') (Nat.le_refl _) 0 h0
   rw [htake] at h
   exact h
 
 theorem treeTop_mkHashModel {j tr : Nat} (hj : j + 1 < p.d)
     (htr : tr < 2 ^ (p.h - (p.heights.take (j + 1)).sum)) :
-    @treeTop (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p seed skSeed j tr
+    @treeTop (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p (boundSeedY Y_pub) skSeed j tr
         (p.heights.getD j 0) (p.quats.getD j 0) =
       treeTopY Y_pub j tr (p.heights.getD j 0) (p.quats.getD j 0) := by
   have hj_lt : j < p.d := by omega
@@ -676,10 +734,10 @@ theorem treeTop_mkHashModel {j tr : Nat} (hj : j + 1 < p.d)
   have hpow : 2 ^ (hj' - shift qj' (hj' - 1 - qj')) = 2 := by
     rw [hsh, show hj' - (hj' - 1) = 1 by omega]
   have h0 := treeNode_hypertree_mkHashModel (seed := seed) (skSeed := skSeed) (Y_pub := Y_pub)
-    (Y_sec := Y_sec) (wctr := wctr) (signed := signed) (tbl := tbl) hv hj_lt htr (hj' - 1 - qj')
+    (Y_sec := Y_sec) (wctr := wctr) (signed := signed) (tbl := tbl) hv hseed hj_lt htr (hj' - 1 - qj')
     (by omega) 0 (by rw [hpow]; decide)
   have h1 := treeNode_hypertree_mkHashModel (seed := seed) (skSeed := skSeed) (Y_pub := Y_pub)
-    (Y_sec := Y_sec) (wctr := wctr) (signed := signed) (tbl := tbl) hv hj_lt htr (hj' - 1 - qj')
+    (Y_sec := Y_sec) (wctr := wctr) (signed := signed) (tbl := tbl) hv hseed hj_lt htr (hj' - 1 - qj')
     (by omega) 1 (by rw [hpow]; decide)
   rw [htake] at h0 h1
   unfold treeTop treeTopY
@@ -705,11 +763,11 @@ theorem pkRoot_mkHashModel :
     unfold Params.d Params.h
     rw [List.take_of_length_le (Nat.le_refl _)]
   unfold pkRoot pkRootY
-  rw [hlast]
-  exact treeRoot_mkHashModel hv (by omega) (by rw [htake, Nat.sub_self]; decide)
+  rw [hlast, boundSeed_mkHashModel hv hseed]
+  exact treeRoot_mkHashModel hv hseed (by omega) (by rw [htake, Nat.sub_self]; decide)
 
 theorem forsTop_mkHashModel {g0 i : Nat} (hg0 : g0 < 2 ^ p.h) (hi : i < p.k) :
-    @forsTop (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p seed skSeed g0 i =
+    @forsTop (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p (boundSeedY Y_pub) skSeed g0 i =
       forsTopY p Y_pub g0 i := by
   have hfq := hv.fq_lt
   have htake : (sched p.a p.fq).take (p.a - 1 - p.fq) = sched (p.a - 1) p.fq := by
@@ -720,63 +778,64 @@ theorem forsTop_mkHashModel {g0 i : Nat} (hg0 : g0 < 2 ^ p.h) (hi : i < p.k) :
   have hpow : p.k * 2 ^ (p.a - shift p.fq (p.a - 1 - p.fq)) = p.k * 2 := by
     rw [hsh, show p.a - (p.a - 1) = 1 by omega]
   have h0 := treeNode_fors_mkHashModel_gen (seed := seed) (skSeed := skSeed) (Y_pub := Y_pub)
-    (Y_sec := Y_sec) (wctr := wctr) (signed := signed) (tbl := tbl) hv hg0 (p.a - 1 - p.fq)
+    (Y_sec := Y_sec) (wctr := wctr) (signed := signed) (tbl := tbl) hv hseed hg0 (p.a - 1 - p.fq)
     (by omega) (2 * i) (by rw [hpow]; omega)
   have h1 := treeNode_fors_mkHashModel_gen (seed := seed) (skSeed := skSeed) (Y_pub := Y_pub)
-    (Y_sec := Y_sec) (wctr := wctr) (signed := signed) (tbl := tbl) hv hg0 (p.a - 1 - p.fq)
+    (Y_sec := Y_sec) (wctr := wctr) (signed := signed) (tbl := tbl) hv hseed hg0 (p.a - 1 - p.fq)
     (by omega) (2 * i + 1) (by rw [hpow]; omega)
   rw [htake] at h0 h1
   unfold forsTop forsTopY
   rw [h0, h1]
 
 theorem forsMsg_mkHashModel {g0 : Nat} (hg0 : g0 < 2 ^ p.h) :
-    @forsMsg (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p seed skSeed g0 =
+    @forsMsg (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p (boundSeedY Y_pub) skSeed g0 =
       forsMsgY p Y_pub g0 := by
   unfold forsMsg forsMsgY
   congr 1
-  refine List.map_congr_left fun i hi => forsTop_mkHashModel hv hg0 (List.mem_range.mp hi)
+  refine List.map_congr_left fun i hi => forsTop_mkHashModel hv hseed hg0 (List.mem_range.mp hi)
 
 theorem honestP_mkHashModel {j g : Nat} (hj : j < p.d)
     (hg : g < 2 ^ (p.h - (p.heights.take j).sum)) :
-    @honestP (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p seed skSeed j g =
+    @honestP (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p (boundSeedY Y_pub) skSeed j g =
       honestPY p Y_pub j g := by
   cases j with
   | zero =>
     simp only [honestP, honestPY]
-    exact forsMsg_mkHashModel hv (by simpa using hg)
+    exact forsMsg_mkHashModel hv hseed (by simpa using hg)
   | succ j =>
     simp only [honestP, honestPY]
-    exact treeTop_mkHashModel hv hj hg
+    exact treeTop_mkHashModel hv hseed hj hg
 
 /-- Under `mkHashModel`, `Fv.Security.honestPayload` agrees with `honestPayloadY` on every
-key-determined address `a` (`IsKeyDomain p a`). -/
-theorem honestPayload_mkHashModel {a : Adrs} (ha : IsKeyDomain p a) :
-    @honestPayload (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p seed skSeed wctr a =
+post-derivation key-determined address `a` (`IsKeyDomain p a`, `a ≠ .params`). -/
+theorem honestPayload_mkHashModel {a : Adrs} (ha : IsKeyDomain p a) (hne : a ≠ .params) :
+    @honestPayload (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p (boundSeedY Y_pub) skSeed wctr a =
       some (honestPayloadY p skSeed Y_pub Y_sec wctr a) := by
   cases a with
   | msgDigest => exact absurd rfl ha.2
+  | params => exact absurd rfl hne
   | wotsPrf j g i => rfl
   | forsPrf g m => rfl
   | wotsHash j g i pos =>
     obtain ⟨hj, hg, hi, hpos⟩ := ha.1
     simp only [honestPayload, honestPayloadY, Option.some.injEq]
-    exact chain_mkHashModel hv hj hg hi pos (by omega)
+    exact chain_mkHashModel hv hseed hj hg hi pos (by omega)
   | wotsPk j g =>
     obtain ⟨hj, hg⟩ := ha.1
     simp only [honestPayload, honestPayloadY, Option.some.injEq]
     congr 1
     refine List.map_congr_left fun i hi =>
-      chain_mkHashModel hv hj hg (List.mem_range.mp hi) (p.w - 1) (Nat.le_refl _)
+      chain_mkHashModel hv hseed hj hg (List.mem_range.mp hi) (p.w - 1) (Nat.le_refl _)
   | wotsDigest j g =>
     obtain ⟨hj, hg⟩ := ha.1
     simp only [honestPayload, honestPayloadY, Option.some.injEq]
-    rw [honestP_mkHashModel hv hj hg]
+    rw [honestP_mkHashModel hv hseed hj hg]
   | forsTree g lv m =>
     obtain ⟨hg, hlv, hm⟩ := ha.1
     cases lv with
     | zero =>
       simp only [honestPayload, honestPayloadY, ↓reduceIte, Option.some.injEq]
-      exact forsSecret_mkHashModel hv hg (by simpa [shift] using hm)
+      exact forsSecret_mkHashModel hv hseed hg (by simpa [shift] using hm)
     | succ lv =>
       simp only [honestPayload, honestPayloadY, Nat.succ_ne_zero, ↓reduceIte, Nat.add_sub_cancel,
         Option.some.injEq, honestChildren, honestChildrenY]
@@ -793,7 +852,7 @@ theorem honestPayload_mkHashModel {a : Adrs} (ha : IsKeyDomain p a) :
       have hsh_le : shift p.fq (lv + 1) ≤ p.a := shift_le p.a p.fq (lv + 1) hfq hlv
       refine List.map_congr_left fun c hc => ?_
       have hc' := List.mem_range.mp hc
-      refine treeNode_fors_mkHashModel_gen hv hg lv (by omega) _ ?_
+      refine treeNode_fors_mkHashModel_gen hv hseed hg lv (by omega) _ ?_
       have hexp : p.a - shift p.fq lv = (p.a - shift p.fq (lv + 1)) + (sched p.a p.fq).getD lv 1 := by omega
       rw [hexp, Nat.pow_add, ← Nat.mul_assoc]
       have hmul : (m + 1) * 2 ^ (sched p.a p.fq).getD lv 1 ≤
@@ -823,7 +882,7 @@ theorem honestPayload_mkHashModel {a : Adrs} (ha : IsKeyDomain p a) :
       have hsh_le : shift qj' (lv + 1) ≤ hj' := shift_le hj' qj' (lv + 1) hq hlv
       refine List.map_congr_left fun c hc => ?_
       have hc' := List.mem_range.mp hc
-      refine treeNode_hypertree_mkHashModel hv hj htr lv (by omega) _ ?_
+      refine treeNode_hypertree_mkHashModel hv hseed hj htr lv (by omega) _ ?_
       have hexp : hj' - shift qj' lv = (hj' - shift qj' (lv + 1)) + (sched hj' qj').getD lv 1 := by omega
       rw [hexp, Nat.pow_add]
       have hmul : (m + 1) * 2 ^ (sched hj' qj').getD lv 1 ≤
@@ -833,14 +892,14 @@ theorem honestPayload_mkHashModel {a : Adrs} (ha : IsKeyDomain p a) :
       dsimp only [hj', qj'] at hmul ⊢
       omega
 
-omit hv in
+omit hv hseed in
 private theorem authPath_mkHashModel_gen {adrs : Nat → Nat → Adrs} {leaf : Nat → Traced Bytes}
     {leafY : Nat → Bytes} {all : List Nat}
     (hnode : ∀ lv, lv ≤ all.length → ∀ m, m < 2 ^ (all.sum - (all.take lv).sum) →
-      (@treeNode (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) seed adrs leaf (all.take lv).reverse m).val =
+      (@treeNode (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) (boundSeedY Y_pub) adrs leaf (all.take lv).reverse m).val =
         treeNodeY Y_pub adrs leafY (all.take lv).reverse m) :
     ∀ (bs pre : List Nat) (pos : Nat), pre ++ bs = all → pos < 2 ^ all.sum →
-      @authPath (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) seed adrs leaf bs pre pos =
+      @authPath (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) (boundSeedY Y_pub) adrs leaf bs pre pos =
         authPathY Y_pub adrs leafY bs pre pos
   | [], _, _, _, _ => rfl
   | b :: bs, pre, pos, happ, hpos => by
@@ -851,7 +910,7 @@ private theorem authPath_mkHashModel_gen {adrs : Nat → Nat → Adrs} {leaf : N
     have hsum_app : pre.sum + (b + bs.sum) = all.sum := by
       have := congrArg List.sum happ
       simpa [List.sum_append] using this
-    have hsib : siblings seed adrs leaf pre.reverse b (pos / 2 ^ pre.sum / 2 ^ b) (pos / 2 ^ pre.sum % 2 ^ b) =
+    have hsib : siblings (boundSeedY Y_pub) adrs leaf pre.reverse b (pos / 2 ^ pre.sum / 2 ^ b) (pos / 2 ^ pre.sum % 2 ^ b) =
         siblingsY Y_pub adrs leafY pre.reverse b (pos / 2 ^ pre.sum / 2 ^ b) (pos / 2 ^ pre.sum % 2 ^ b) := by
       unfold siblings siblingsY
       congr 1
@@ -881,8 +940,8 @@ private theorem authPath_mkHashModel_gen {adrs : Nat → Nat → Adrs} {leaf : N
 private theorem authPath_fors_mkHashModel {g0 pos : Nat} (hg0 : g0 < 2 ^ p.h)
     (hpos : pos < p.k * 2 ^ p.a) :
     ∀ (bs pre : List Nat), pre ++ bs = sched p.a p.fq →
-      @authPath (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) seed (forsAdrs g0)
-        (@forsLeaf (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) seed skSeed g0) bs pre pos =
+      @authPath (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) (boundSeedY Y_pub) (forsAdrs g0)
+        (@forsLeaf (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) (boundSeedY Y_pub) skSeed g0) bs pre pos =
         authPathY Y_pub (forsAdrs g0) (forsLeafY Y_pub g0) bs pre pos
   | [], _, _ => rfl
   | b :: bs, pre, happ => by
@@ -901,7 +960,7 @@ private theorem authPath_fors_mkHashModel {g0 pos : Nat} (hg0 : g0 < 2 ^ p.h)
     have hsum_app : pre.sum + (b + bs.sum) = p.a := by
       have := congrArg List.sum happ
       simpa [List.sum_append, hsum_all] using this
-    have hsib : siblings seed (forsAdrs g0) (forsLeaf seed skSeed g0) pre.reverse b
+    have hsib : siblings (boundSeedY Y_pub) (forsAdrs g0) (forsLeaf (boundSeedY Y_pub) skSeed g0) pre.reverse b
           (pos / 2 ^ pre.sum / 2 ^ b) (pos / 2 ^ pre.sum % 2 ^ b) =
         siblingsY Y_pub (forsAdrs g0) (forsLeafY Y_pub g0) pre.reverse b
           (pos / 2 ^ pre.sum / 2 ^ b) (pos / 2 ^ pre.sum % 2 ^ b) := by
@@ -911,7 +970,7 @@ private theorem authPath_fors_mkHashModel {g0 pos : Nat} (hg0 : g0 < 2 ^ p.h)
       rw [List.mem_filter, List.mem_range] at hc
       have hc_lt : c < 2 ^ b := hc.1
       rw [hpre_take]
-      refine treeNode_fors_mkHashModel_gen hv hg0 pre.length hpre_le _ ?_
+      refine treeNode_fors_mkHashModel_gen hv hseed hg0 pre.length hpre_le _ ?_
       rw [← hpre_sum]
       have hq_lt : pos / 2 ^ pre.sum < p.k * 2 ^ (p.a - pre.sum) := by
         apply Nat.div_lt_of_lt_mul
@@ -936,17 +995,17 @@ private theorem authPath_fors_mkHashModel {g0 pos : Nat} (hg0 : g0 < 2 ^ p.h)
 private theorem wotsSigValues_mkHashModel {j g : Nat}
     (hj : j < p.d) (hg : g < 2 ^ (p.h - (p.heights.take j).sum)) :
     ∀ (cs : List Nat) (i : Nat), i + cs.length ≤ p.l → (∀ c ∈ cs, c ≤ p.w - 1) →
-      @wotsSigValues (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) seed skSeed j g cs i =
+      @wotsSigValues (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) (boundSeedY Y_pub) skSeed j g cs i =
         wotsSigValuesY Y_sec j g cs i
   | [], _, _, _ => rfl
   | c :: cs, i, hlen, hcs => by
     simp only [wotsSigValues, wotsSigValuesY, List.length_cons] at hlen ⊢
-    rw [chain_mkHashModel hv hj hg (by omega) c (hcs c (List.mem_cons_self ..)),
+    rw [chain_mkHashModel hv hseed hj hg (by omega) c (hcs c (List.mem_cons_self ..)),
       wotsSigValues_mkHashModel hj hg cs (i + 1) (by omega) (fun x hx => hcs x (List.mem_cons_of_mem _ hx))]
 
 private theorem signFors_mkHashModel {g0 : Nat} {dg : Bytes} (hg0 : g0 < 2 ^ p.h) :
     ∀ (i n : Nat), i + n ≤ p.k →
-      @signFors (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p seed skSeed g0 dg i n =
+      @signFors (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p (boundSeedY Y_pub) skSeed g0 dg i n =
         signForsY p Y_pub Y_sec g0 dg i n
   | _, 0, _ => rfl
   | i, n + 1, hin => by
@@ -956,13 +1015,13 @@ private theorem signFors_mkHashModel {g0 : Nat} {dg : Bytes} (hg0 : g0 < 2 ^ p.h
       rw [Nat.add_mul, Nat.one_mul] at hmul
       omega
     simp only [signFors, signForsY]
-    rw [forsSecret_mkHashModel hv hg0 hm_lt,
-      authPath_fors_mkHashModel hv hg0 hm_lt (sched p.a p.fq) [] rfl,
+    rw [forsSecret_mkHashModel hv hseed hg0 hm_lt,
+      authPath_fors_mkHashModel hv hseed hg0 hm_lt (sched p.a p.fq) [] rfl,
       signFors_mkHashModel hg0 (i + 1) n (by omega)]
 
 private theorem signLayers_mkHashModel {idx : Nat} (hidx : idx < 2 ^ p.h) :
     ∀ (j : Nat), j ≤ p.d →
-      @signLayers (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p seed skSeed wctr idx j
+      @signLayers (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p (boundSeedY Y_pub) skSeed wctr idx j
         (p.heights.take j).sum (p.trees.drop j)
         (if j = 0 then forsMsgY p Y_pub idx
          else treeTopY Y_pub (j - 1) (idx / 2 ^ (p.heights.take j).sum)
@@ -973,7 +1032,7 @@ private theorem signLayers_mkHashModel {idx : Nat} (hidx : idx < 2 ^ p.h) :
            (p.heights.getD (j - 1) 0) (p.quats.getD (j - 1) 0)) := by
   letI : HashModel := Hmod p seed skSeed Y_pub Y_sec wctr signed tbl
   have step : ∀ k, ∀ j, j + k = p.d →
-      signLayers p seed skSeed wctr idx j (p.heights.take j).sum (p.trees.drop j) (honestPY p Y_pub j (idx / 2 ^ (p.heights.take j).sum)) =
+      signLayers p (boundSeedY Y_pub) skSeed wctr idx j (p.heights.take j).sum (p.trees.drop j) (honestPY p Y_pub j (idx / 2 ^ (p.heights.take j).sum)) =
       signLayersY p Y_pub Y_sec wctr idx j (p.heights.take j).sum (p.trees.drop j) (honestPY p Y_pub j (idx / 2 ^ (p.heights.take j).sum)) := by
     intro k
     induction k with
@@ -1015,13 +1074,13 @@ private theorem signLayers_mkHashModel {idx : Nat} (hidx : idx < 2 ^ p.h) :
         apply Nat.div_lt_of_lt_mul
         rw [← Nat.pow_add, show hj' + (p.h - (s + hj')) = p.h - s by omega]
         exact hg_lt
-      have hwd : (hash (wotsDigestInput seed j g (honestPY p Y_pub j g) (wctr j g (honestPY p Y_pub j g)))).val =
+      have hwd : (hash (wotsDigestInput (boundSeedY Y_pub) j g (honestPY p Y_pub j g) (wctr j g (honestPY p Y_pub j g)))).val =
           (Y_pub (.wotsDigest j g)).toList := by
         have hdom : IsKeyDomain p (.wotsDigest j g) := ⟨⟨hj, hg_lt⟩, fun h => by cases h⟩
-        have h1 := mkHashModel_honestInputY hv seed skSeed Y_pub Y_sec wctr signed tbl hdom
+        have h1 := mkHashModel_honestInputY hv hseed skSeed Y_pub Y_sec wctr signed tbl hdom
         simpa [hash, wotsDigestInput, honestInputY, honestPayloadY, combineY, isSecAdrs] using
           congrArg Vector.toList h1
-      have hcs_eq : (digits p (hash (wotsDigestInput seed j g (honestPY p Y_pub j g)
+      have hcs_eq : (digits p (hash (wotsDigestInput (boundSeedY Y_pub) j g (honestPY p Y_pub j g)
             (wctr j g (honestPY p Y_pub j g)))).val).getD [] = wotsDigitsY p Y_pub j g := by
         rw [hwd]; rfl
       have hcs_len : (wotsDigitsY p Y_pub j g).length ≤ p.l := by
@@ -1038,8 +1097,8 @@ private theorem signLayers_mkHashModel {idx : Nat} (hidx : idx < 2 ^ p.h) :
           have := digits_lt hdig c hc
           omega
       obtain ⟨-, -, hq, -⟩ := heights_quats_ok hv hj
-      have hauth : authPath seed (treeAdrs j (g / 2 ^ hj'))
-            (wotsLeaf p seed skSeed j (g / 2 ^ hj') hj') (sched hj' qj') [] (g % 2 ^ hj') =
+      have hauth : authPath (boundSeedY Y_pub) (treeAdrs j (g / 2 ^ hj'))
+            (wotsLeaf p (boundSeedY Y_pub) skSeed j (g / 2 ^ hj') hj') (sched hj' qj') [] (g % 2 ^ hj') =
           authPathY Y_pub (treeAdrs j (g / 2 ^ hj')) (wotsLeafY Y_pub j (g / 2 ^ hj') hj')
             (sched hj' qj') [] (g % 2 ^ hj') := by
         refine authPath_mkHashModel_gen (all := sched hj' qj') ?_ (sched hj' qj') [] (g % 2 ^ hj') rfl
@@ -1047,10 +1106,10 @@ private theorem signLayers_mkHashModel {idx : Nat} (hidx : idx < 2 ^ p.h) :
         intro lv hlv m hm
         rw [sched_length hj' qj' hq] at hlv
         rw [sched_sum hj' qj' hq, sched_take_sum hj' qj' lv hq, Nat.min_eq_left hlv] at hm
-        exact treeNode_hypertree_mkHashModel hv hj htr_lt lv hlv m hm
+        exact treeNode_hypertree_mkHashModel hv hseed hj htr_lt lv hlv m hm
       rw [hdrop]
       simp only [signLayers, signLayersY]
-      rw [hcs_eq, wotsSigValues_mkHashModel hv hj hg_lt _ 0 (by omega) hcs_lt, hauth]
+      rw [hcs_eq, wotsSigValues_mkHashModel hv hseed hj hg_lt _ 0 (by omega) hcs_lt, hauth]
       congr 1
       cases k with
       | zero =>
@@ -1058,7 +1117,7 @@ private theorem signLayers_mkHashModel {idx : Nat} (hidx : idx < 2 ^ p.h) :
         rw [hdrop2]; rfl
       | succ k' =>
         have hj1_lt : j + 1 < p.d := by omega
-        rw [treeTop_mkHashModel hv hj1_lt htr_lt]
+        rw [treeTop_mkHashModel hv hseed hj1_lt htr_lt]
         have hg_next : g / 2 ^ hj' = idx / 2 ^ (p.heights.take (j + 1)).sum := by
           rw [hs_next, Nat.pow_add, Nat.div_div_eq_div_mul]
         have hih := ih (j + 1) (by omega)
@@ -1071,21 +1130,22 @@ private theorem signLayers_mkHashModel {idx : Nat} (hidx : idx < 2 ^ p.h) :
   | succ j => simpa [honestPY] using h
 
 /-- Exact agreement between `Fv.sign` (under `mkHashModel`) and `signY` whenever the message digest
-input maps to `d`. -/
+input (under `PK.seed′ = boundSeedY Y_pub`) maps to `d`. -/
 theorem sign_mkHashModel {r ctr ctx msg : Bytes} {d : Vector UInt8 32}
     (hdig : (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl).sha256
-      (msgInput seed (pkRootY p Y_pub) r ctx msg ctr) = d) :
+      (msgInput (boundSeedY Y_pub) (pkRootY p Y_pub) r ctx msg ctr) = d) :
     @sign (Hmod p seed skSeed Y_pub Y_sec wctr signed tbl) p seed skSeed r ctr wctr ctx msg =
       signY p Y_pub Y_sec wctr r ctr d.toList := by
   letI : HashModel := Hmod p seed skSeed Y_pub Y_sec wctr signed tbl
-  have hdg : (hash (msgInput seed (pkRoot p seed skSeed) r ctx msg ctr)).val = d.toList := by
-    rw [pkRoot_mkHashModel hv, hash, hdig]
+  have hdg : (hash (msgInput (boundSeed p seed) (pkRoot p seed skSeed) r ctx msg ctr)).val = d.toList := by
+    rw [boundSeed_mkHashModel hv hseed, pkRoot_mkHashModel hv hseed, hash, hdig]
   have hidx : leafIndex p d.toList < 2 ^ p.h := leafIndex_lt p d.toList
   unfold sign signY
   dsimp only
-  rw [hdg, signFors_mkHashModel hv hidx 0 p.k (by omega), forsMsg_mkHashModel hv hidx]
+  rw [hdg, boundSeed_mkHashModel hv hseed, signFors_mkHashModel hv hseed hidx 0 p.k (by omega),
+    forsMsg_mkHashModel hv hseed hidx]
   have hlay := signLayers_mkHashModel (seed := seed) (skSeed := skSeed) (Y_pub := Y_pub)
-    (Y_sec := Y_sec) (wctr := wctr) (signed := signed) (tbl := tbl) hv hidx 0 (Nat.zero_le _)
+    (Y_sec := Y_sec) (wctr := wctr) (signed := signed) (tbl := tbl) hv hseed hidx 0 (Nat.zero_le _)
   simpa using hlay
 
 end Agreement
@@ -1121,6 +1181,7 @@ def isExposedAdrs (p : Params) (Y_pub : Adrs → Vector UInt8 32)
   | .wotsPk j g => wotsUsedInDs p Ds j g
   | .wotsHash j g i pos => wotsUsedInDs p Ds j g && decide ((wotsDigitsY p Y_pub j g).getD i p.w ≤ pos)
   | .msgDigest => false
+  | .params => true
 
 /-- Merge exposed and hidden secret-address tables according to `isExposedSec`. -/
 def mergeSec (p : Params) (Y_pub : Adrs → Vector UInt8 32) (Ds : List (Vector UInt8 32))
@@ -1252,6 +1313,7 @@ theorem exposed_depends_on_exp {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
     combineY Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) a = combineY Y_pub Y_exp a := by
   cases a with
   | msgDigest => exact absurd rfl hdom.2
+  | params => simp [honestInputY, combineY, isSecAdrs]
   | wotsPrf _ _ _ => simp [isExposedAdrs] at hexp
   | forsPrf _ _ => simp [isExposedAdrs] at hexp
   | tree _ _ _ _ => simp [honestInputY, honestPayloadY, combineY, isSecAdrs]
@@ -1324,20 +1386,23 @@ theorem prob_hidden_hit_le {p : Params} (hv : p.Valid) (seed : Bytes)
   let hidList := (secDomainAdrs p).filter fun a => !isExposedSec p Y_pub Ds a
   have hnd : hidList.Nodup := (secDomainAdrs_nodup p).filter _
   by_cases hex : ∃ a payload, IsKeyDomain p a ∧ isExposedAdrs p Y_pub Ds a = false ∧
-      u = tweakInput seed a payload
+      u = tweakInput (boundSeedY Y_pub) a payload
   · obtain ⟨a, payload, hdom, hnotexp, hu⟩ := hex
+    have ha_ne9 : a ≠ .params := fun e => by subst e; simp [isExposedAdrs] at hnotexp
     have heq_ev : ∀ skSeed Y_hid,
         (∃ a', IsKeyDomain p a' ∧ isExposedAdrs p Y_pub Ds a' = false ∧
           u = honestInputY p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr a') ↔
         payload = honestPayloadY p skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr a := by
       intro skSeed Y_hid
       constructor
-      · rintro ⟨a', hdom', -, hu'⟩
+      · rintro ⟨a', hdom', hnotexp', hu'⟩
+        have ha'_ne9 : a' ≠ .params := fun e => by subst e; simp [isExposedAdrs] at hnotexp'
+        rw [honestInputY_of_ne_params ha'_ne9] at hu'
         have h1 := tweakInput_inDomain_inj hv hdom.1 hdom'.1 (hu.symm.trans hu')
         rcases h1 with ⟨rfl, hpl⟩
         exact hpl
       · intro hpl
-        exact ⟨a, hdom, hnotexp, by rw [hu, honestInputY, hpl]⟩
+        exact ⟨a, hdom, hnotexp, by rw [hu, honestInputY_of_ne_params ha_ne9, hpl]⟩
     have hprob_eq : prob (.bind unifSecret fun skSeed =>
           .bind (sampleMap hidList) fun Y_hid => .pure (skSeed, Y_hid))
         (fun p0 => ∃ a', IsKeyDomain p a' ∧ isExposedAdrs p Y_pub Ds a' = false ∧
@@ -1396,6 +1461,7 @@ theorem prob_hidden_hit_le {p : Params} (hv : p.Valid) (seed : Bytes)
       exact le_trans h1 (sampleMap_eval_take16_le hnd hb target)
     cases a with
     | msgDigest => exact absurd rfl hdom.2
+    | params => exact absurd rfl ha_ne9
     | tree _ _ _ _ => simp [isExposedAdrs] at hnotexp
     | wotsDigest _ _ => simp [isExposedAdrs] at hnotexp
     | wotsPrf j g i => exact hby_sk fun _ _ h => h.symm
@@ -1468,7 +1534,10 @@ theorem prob_hidden_hit_le {p : Params} (hv : p.Valid) (seed : Bytes)
           .bind (sampleMap hidList) fun Y_hid => .pure (skSeed, Y_hid))
         (fun p0 => ∃ a, IsKeyDomain p a ∧ isExposedAdrs p Y_pub Ds a = false ∧
           u = honestInputY p seed p0.1 Y_pub (mergeSec p Y_pub Ds Y_exp p0.2) wctr a) = 0 :=
-      prob_eq_zero _ fun p0 ⟨a, hdom, hnotexp, hu⟩ => hex ⟨a, _, hdom, hnotexp, hu⟩
+      prob_eq_zero _ fun p0 ⟨a, hdom, hnotexp, hu⟩ => by
+        have ha_ne9 : a ≠ .params := fun e => by subst e; simp [isExposedAdrs] at hnotexp
+        rw [honestInputY_of_ne_params ha_ne9] at hu
+        exact hex ⟨a, _, hdom, hnotexp, hu⟩
     rw [hzero]
     exact zero_le _
 
@@ -1477,6 +1546,7 @@ theorem prob_hidden_hit_le {p : Params} (hv : p.Valid) (seed : Bytes)
 /-- `WotsPreimage` under `mkHashModel` against a transcript `qs` whose digests match `Ds` implies
 an unexposed `honestInputY` hit in `log`. -/
 theorem wotsPreimage_implies_hidden {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+    (hseed : seed.length = 16)
     {Y_pub Y_sec : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     {signed tbl : List (Bytes × Vector UInt8 32)}
     {qs : List SignRecord} {Ds : List (Vector UInt8 32)}
@@ -1488,12 +1558,14 @@ theorem wotsPreimage_implies_hidden {p : Params} (hv : p.Valid) {seed skSeed : B
     ∃ u ∈ log, ∃ a, IsKeyDomain p a ∧ isExposedAdrs p Y_pub Ds a = false ∧
       u = honestInputY p seed skSeed Y_pub Y_sec wctr a := by
   letI : HashModel := Hmod p seed skSeed Y_pub Y_sec wctr signed tbl
+  have hbs : boundSeed p seed = boundSeedY Y_pub := boundSeed_mkHashModel hv hseed
   obtain ⟨j, g, t, c, hj, hg, ht, hcw, hbelow, hmem⟩ := hw
+  rw [hbs] at hbelow hmem
   have hdom : IsKeyDomain p (.wotsHash j g t c) := ⟨⟨hj, hg, ht, hcw⟩, fun h => by cases h⟩
-  have hu_eq : tweakInput seed (.wotsHash j g t c)
-        (chain seed j g t (wotsSecret seed skSeed j g t) 0 c).val =
+  have hu_eq : tweakInput (boundSeedY Y_pub) (.wotsHash j g t c)
+        (chain (boundSeedY Y_pub) j g t (wotsSecret (boundSeedY Y_pub) skSeed j g t) 0 c).val =
       honestInputY p seed skSeed Y_pub Y_sec wctr (.wotsHash j g t c) := by
-    rw [chain_mkHashModel hv hj hg ht c (by omega)]
+    rw [chain_mkHashModel hv hseed hj hg ht c (by omega)]
     rfl
   refine ⟨_, hmem, .wotsHash j g t c, hdom, ?_, hu_eq⟩
   simp only [isExposedAdrs, Bool.and_eq_false_iff, decide_eq_false_iff_not]
@@ -1507,11 +1579,11 @@ theorem wotsPreimage_implies_hidden {p : Params} (hv : p.Valid) {seed skSeed : B
     have hd_eq := hdigs s hs' qs[s] d (List.getElem?_eq_getElem hs') (by rw [List.getElem?_eq_getElem hs, hds])
     have hused_qs : WotsKeyUsed p seed skSeed qs j g :=
       ⟨qs[s], hq_mem, by unfold WotsKeyUsedBy SignRecord.leaf; rw [hd_eq]; exact hleaf⟩
-    have hwd : (hash (wotsDigestInput seed j g (honestP p seed skSeed j g)
-          (wctr j g (honestP p seed skSeed j g)))).val = (Y_pub (.wotsDigest j g)).toList := by
-      rw [honestP_mkHashModel hv hj hg]
+    have hwd : (hash (wotsDigestInput (boundSeedY Y_pub) j g (honestP p (boundSeedY Y_pub) skSeed j g)
+          (wctr j g (honestP p (boundSeedY Y_pub) skSeed j g)))).val = (Y_pub (.wotsDigest j g)).toList := by
+      rw [honestP_mkHashModel hv hseed hj hg]
       have hdom5 : IsKeyDomain p (.wotsDigest j g) := ⟨⟨hj, hg⟩, fun h => by cases h⟩
-      have h1 := mkHashModel_honestInputY hv seed skSeed Y_pub Y_sec wctr signed tbl hdom5
+      have h1 := mkHashModel_honestInputY hv hseed skSeed Y_pub Y_sec wctr signed tbl hdom5
       simpa [hash, wotsDigestInput, honestInputY, honestPayloadY, combineY, isSecAdrs] using
         congrArg Vector.toList h1
     cases hdig : digits p (Y_pub (.wotsDigest j g)).toList with
@@ -1532,6 +1604,7 @@ theorem wotsPreimage_implies_hidden {p : Params} (hv : p.Valid) {seed skSeed : B
 /-- `ForsPreimage` under `mkHashModel` against a transcript `qs` whose digests match `Ds` implies
 an unexposed `honestInputY` hit in `log`. -/
 theorem forsPreimage_implies_hidden {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+    (hseed : seed.length = 16)
     {Y_pub Y_sec : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     {signed tbl : List (Bytes × Vector UInt8 32)}
     {qs : List SignRecord} {Ds : List (Vector UInt8 32)}
@@ -1543,16 +1616,18 @@ theorem forsPreimage_implies_hidden {p : Params} (hv : p.Valid) {seed skSeed : B
     ∃ u ∈ log, ∃ a, IsKeyDomain p a ∧ isExposedAdrs p Y_pub Ds a = false ∧
       u = honestInputY p seed skSeed Y_pub Y_sec wctr a := by
   letI : HashModel := Hmod p seed skSeed Y_pub Y_sec wctr signed tbl
+  have hbs : boundSeed p seed = boundSeedY Y_pub := boundSeed_mkHashModel hv hseed
   obtain ⟨idx, i, x, hidx, hi, hx, hnotopen, hmem⟩ := hf
+  rw [hbs] at hmem
   have hm_lt : i * 2 ^ p.a + x < p.k * 2 ^ p.a := by
     have hmul : (i + 1) * 2 ^ p.a ≤ p.k * 2 ^ p.a := Nat.mul_le_mul_right _ hi
     rw [Nat.add_mul, Nat.one_mul] at hmul; omega
   have hdom : IsKeyDomain p (.forsTree idx 0 (i * 2 ^ p.a + x)) :=
     ⟨⟨hidx, Nat.zero_le _, by simpa [shift] using hm_lt⟩, fun h => by cases h⟩
-  have hu_eq : tweakInput seed (.forsTree idx 0 (i * 2 ^ p.a + x))
-        (forsSecret seed skSeed idx (i * 2 ^ p.a + x)) =
+  have hu_eq : tweakInput (boundSeedY Y_pub) (.forsTree idx 0 (i * 2 ^ p.a + x))
+        (forsSecret (boundSeedY Y_pub) skSeed idx (i * 2 ^ p.a + x)) =
       honestInputY p seed skSeed Y_pub Y_sec wctr (.forsTree idx 0 (i * 2 ^ p.a + x)) := by
-    rw [forsSecret_mkHashModel hv hidx hm_lt]
+    rw [forsSecret_mkHashModel hv hseed hidx hm_lt]
     rfl
   refine ⟨_, hmem, .forsTree idx 0 (i * 2 ^ p.a + x), hdom, ?_, hu_eq⟩
   have hdiv : (i * 2 ^ p.a + x) / 2 ^ p.a = i := by

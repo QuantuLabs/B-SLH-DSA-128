@@ -7,10 +7,11 @@ publish = false
 [dependencies]
 slh-dsa-fv = { path = "../verify" }
 sha2 = { version = "=0.10.9", features = ["asm", "compress"] }
-hmac = "=0.12.1"
+getrandom = "=0.2.17"
 rayon = "=1.11.0"
 zeroize = "=1.8.2"
 
 [dev-dependencies]
 slh-dsa-fv = { path = "../verify", features = ["count"] }
 hex = "=0.4.3"
+hmac = "=0.12.1"

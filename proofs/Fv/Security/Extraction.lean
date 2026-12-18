@@ -229,6 +229,7 @@ def honestPayload (p : Params) (seed skSeed : Bytes) (wctr : Nat → Nat → Byt
   | .msgDigest => none
   | .wotsPrf _ _ _ => some skSeed
   | .forsPrf _ _ => some skSeed
+  | .params => none
 
 /-- One signing record in a transcript: context, message, randomizer `R`, and message counter `ctr`. -/
 structure SignRecord where
@@ -238,9 +239,9 @@ structure SignRecord where
   ctr : Bytes
   deriving Repr, DecidableEq
 
-/-- The message digest of signing record `e`. -/
+/-- The message digest of signing record `e` (under `PK.seed′ = boundSeed p seed`). -/
 def SignRecord.digest (p : Params) (seed skSeed : Bytes) (e : SignRecord) : Bytes :=
-  (hash (msgInput seed (pkRoot p seed skSeed) e.r e.ctx e.msg e.ctr)).val
+  (hash (msgInput (boundSeed p seed) (pkRoot p seed skSeed) e.r e.ctx e.msg e.ctr)).val
 
 /-- The hypertree leaf index `idx` of signing record `e`. -/
 def SignRecord.leaf (p : Params) (seed skSeed : Bytes) (e : SignRecord) : Nat :=
@@ -267,63 +268,68 @@ def ForsOpened (p : Params) (seed skSeed : Bytes) (qs : List SignRecord) (idx i 
 condition, and `wctr` produced valid 4-byte WOTS+C counters for every WOTS key used by `qs`. -/
 def TranscriptValid (p : Params) (seed skSeed : Bytes) (wctr : Nat → Nat → Bytes → Bytes)
     (qs : List SignRecord) : Prop :=
+  let seed' := boundSeed p seed
   ∀ e ∈ qs,
     e.ctx.length ≤ 255 ∧ e.r.length = 16 ∧ e.ctr.length = 4 ∧
     zeroOK p (e.digest p seed skSeed) = true ∧
     ∀ j < p.d,
       let g := e.leaf p seed skSeed / 2 ^ (p.heights.take j).sum
-      let P := honestP p seed skSeed j g
+      let P := honestP p seed' skSeed j g
       (wctr j g P).length = 4 ∧
-      (digits p (hash (wotsDigestInput seed j g P (wctr j g P))).val).isSome
+      (digits p (hash (wotsDigestInput seed' j g P (wctr j g P))).val).isSome
 
 /-- Event (a): a same-address `Trunc16` collision against the unique honest payload at an address
-`a ∈ Adrs.InDomain p`, witnessed by an input in `log`. -/
+`a ∈ Adrs.InDomain p` under `PK.seed′ = boundSeed p seed`, witnessed by an input in `log`. -/
 def TargetCollision (p : Params) (seed skSeed : Bytes) (wctr : Nat → Nat → Bytes → Bytes)
     (log : List Bytes) : Prop :=
+  let seed' := boundSeed p seed
   ∃ (a : Adrs) (x y : Bytes),
     a.InDomain p ∧
-    honestPayload p seed skSeed wctr a = some y ∧
+    honestPayload p seed' skSeed wctr a = some y ∧
     x ≠ y ∧
-    tweakInput seed a x ∈ log ∧
-    Collision (tweakInput seed a x) (tweakInput seed a y)
+    tweakInput seed' a x ∈ log ∧
+    Collision (tweakInput seed' a x) (tweakInput seed' a y)
 
 /-- Event (b): an honest WOTS+C chain value strictly below the signer's published position on that chain
 (or strictly below `w − 1` for a WOTS key the signer never used), witnessed in `log`. -/
 def WotsPreimage (p : Params) (seed skSeed : Bytes) (wctr : Nat → Nat → Bytes → Bytes)
     (qs : List SignRecord) (log : List Bytes) : Prop :=
+  let seed' := boundSeed p seed
   ∃ (j g t c : Nat),
     j < p.d ∧
     g < 2 ^ (p.h - (p.heights.take j).sum) ∧
     t < p.l ∧
     c < p.w - 1 ∧
     (∀ cs, WotsKeyUsed p seed skSeed qs j g →
-      digits p (hash (wotsDigestInput seed j g (honestP p seed skSeed j g)
-        (wctr j g (honestP p seed skSeed j g)))).val = some cs →
+      digits p (hash (wotsDigestInput seed' j g (honestP p seed' skSeed j g)
+        (wctr j g (honestP p seed' skSeed j g)))).val = some cs →
       ∀ q, cs[t]? = some q → c < q) ∧
-    tweakInput seed (.wotsHash j g t c)
-      (chain seed j g t (wotsSecret seed skSeed j g t) 0 c).val ∈ log
+    tweakInput seed' (.wotsHash j g t c)
+      (chain seed' j g t (wotsSecret seed' skSeed j g t) 0 c).val ∈ log
 
 /-- Event (c): an honest FORS secret value for a leaf `(idx, i, x)` that the signer never opened in `qs`,
 witnessed in `log`. -/
 def ForsPreimage (p : Params) (seed skSeed : Bytes) (qs : List SignRecord) (log : List Bytes) : Prop :=
+  let seed' := boundSeed p seed
   ∃ (idx i x : Nat),
     idx < 2 ^ p.h ∧
     i < p.k ∧
     x < 2 ^ p.a ∧
     ¬ ForsOpened p seed skSeed qs idx i x ∧
-    tweakInput seed (.forsTree idx 0 (i * 2 ^ p.a + x))
-      (forsSecret seed skSeed idx (i * 2 ^ p.a + x)) ∈ log
+    tweakInput seed' (.forsTree idx 0 (i * 2 ^ p.a + x))
+      (forsSecret seed' skSeed idx (i * 2 ^ p.a + x)) ∈ log
 
-/-- Event (d): the forgery's Type-6 message digest input differs from every signed Type-6 input in `qs`,
-meets the `z` zero-bits test, and every FORS index it selects at `idx*` was already opened at that same
-hypertree leaf `idx*` in `qs`. -/
+/-- Event (d): the forgery's Type-6 message digest input (under `PK.seed′ = boundSeed p seed`) differs
+from every signed Type-6 input in `qs`, meets the `z` zero-bits test, and every FORS index it selects
+at `idx*` was already opened at that same hypertree leaf `idx*` in `qs`. -/
 def ForsSubsetHit (p : Params) (seed skSeed : Bytes) (qs : List SignRecord)
     (ctx msg sig : Bytes) : Prop :=
+  let seed' := boundSeed p seed
   let root := pkRoot p seed skSeed
   let s := parse p sig
-  let input := msgInput seed root s.r ctx msg s.ctr
+  let input := msgInput seed' root s.r ctx msg s.ctr
   let dg := (hash input).val
-  (∀ e ∈ qs, input ≠ msgInput seed root e.r e.ctx e.msg e.ctr) ∧
+  (∀ e ∈ qs, input ≠ msgInput seed' root e.r e.ctx e.msg e.ctr) ∧
   zeroOK p dg = true ∧
   ∀ i < p.k, ForsOpened p seed skSeed qs (leafIndex p dg) i (forsIndex p dg i)
 
@@ -468,23 +474,24 @@ private theorem tree_climb_collision {p : Params} (hv : p.Valid) (seed skSeed : 
     {H : Nat} (hH : H = hj ∨ (H = hj - 1 ∧ 2 * qj + 1 ≤ hj))
     {node path : Bytes}
     (hcol : CollidesIn
-      (climb seed (treeAdrs j tr) (sched H qj) 0 pos node path).log
-      (climb seed (treeAdrs j tr) (sched H qj) 0 pos
-        (wotsLeaf p seed skSeed j tr hj pos).val
-        (authPath seed (treeAdrs j tr) (wotsLeaf p seed skSeed j tr hj) (sched H qj) [] pos)).log) :
-    TargetCollision p seed skSeed wctr (climb seed (treeAdrs j tr) (sched H qj) 0 pos node path).log := by
+      (climb (boundSeed p seed) (treeAdrs j tr) (sched H qj) 0 pos node path).log
+      (climb (boundSeed p seed) (treeAdrs j tr) (sched H qj) 0 pos
+        (wotsLeaf p (boundSeed p seed) skSeed j tr hj pos).val
+        (authPath (boundSeed p seed) (treeAdrs j tr) (wotsLeaf p (boundSeed p seed) skSeed j tr hj) (sched H qj) [] pos)).log) :
+    TargetCollision p seed skSeed wctr (climb (boundSeed p seed) (treeAdrs j tr) (sched H qj) 0 pos node path).log := by
+  let seed' := boundSeed p seed
   have _ := hv
   have hHq : 2 * qj ≤ H := by rcases hH with rfl | ⟨rfl, h⟩ <;> omega
   obtain ⟨u, v, hzip, hc⟩ := hcol
   obtain ⟨k, hk1, -, hu, hv_eq⟩ := mem_zip_exists_idx hzip
   rw [climb_log_length] at hk1
   have hk_len : k < H - qj := by rwa [sched_length H qj hHq] at hk1
-  obtain ⟨x, hx⟩ := climb_log_getElem? seed (treeAdrs j tr) (sched H qj) 0 pos node path k hk1
-  have hy := climb_authPath_log_getElem? seed (treeAdrs j tr) (leaf := wotsLeaf p seed skSeed j tr hj)
-    (fun m => wotsPublic_length p seed skSeed j _) (sched H qj) pos k hk1
+  obtain ⟨x, hx⟩ := climb_log_getElem? seed' (treeAdrs j tr) (sched H qj) 0 pos node path k hk1
+  have hy := climb_authPath_log_getElem? seed' (treeAdrs j tr) (leaf := wotsLeaf p seed' skSeed j tr hj)
+    (fun m => wotsPublic_length p seed' skSeed j _) (sched H qj) pos k hk1
   rw [hx, Option.some.injEq] at hu
   rw [hy, Option.some.injEq] at hv_eq
-  have hu_mem : u ∈ (climb seed (treeAdrs j tr) (sched H qj) 0 pos node path).log := getElem?_mem (hu ▸ hx)
+  have hu_mem : u ∈ (climb seed' (treeAdrs j tr) (sched H qj) 0 pos node path).log := getElem?_mem (hu ▸ hx)
   subst hu hv_eq
   have hsum : ((sched H qj).take (k + 1)).sum = shift qj (k + 1) := by
     rw [sched_take_sum H qj (k + 1) hHq, Nat.min_eq_left (by omega)]
@@ -494,15 +501,15 @@ private theorem tree_climb_collision {p : Params} (hv : p.Valid) (seed skSeed : 
       (by rw [hhj, hqj]; exact ht_le) (by rw [hhj, hqj]; exact hq) (by rw [hhj]; exact hpos)
     rw [hqj] at hd
     exact hd
-  have hhon : honestPayload p seed skSeed wctr (.tree j tr (k + 1) (pos / 2 ^ shift qj (k + 1))) =
-      some (honestChildren seed (treeAdrs j tr) (wotsLeaf p seed skSeed j tr hj) (sched H qj) k
+  have hhon : honestPayload p seed' skSeed wctr (.tree j tr (k + 1) (pos / 2 ^ shift qj (k + 1))) =
+      some (honestChildren seed' (treeAdrs j tr) (wotsLeaf p seed' skSeed j tr hj) (sched H qj) k
         (pos / 2 ^ shift qj (k + 1))) := by
     simp only [honestPayload, hhj, hqj, Nat.add_sub_cancel, Option.some.injEq]
     rcases hH with rfl | ⟨rfl, hq1⟩
     · rfl
     · rw [sched_top hj qj hq1, honestChildren_append _ _ _ _ _ _ _ hk1]
   rw [Nat.zero_add] at hc hu_mem
-  have hne : x ≠ honestChildren seed (treeAdrs j tr) (wotsLeaf p seed skSeed j tr hj) (sched H qj) k
+  have hne : x ≠ honestChildren seed' (treeAdrs j tr) (wotsLeaf p seed' skSeed j tr hj) (sched H qj) k
       (pos / 2 ^ ((sched H qj).take (k + 1)).sum) := by
     intro heq
     apply hc.1
@@ -516,40 +523,41 @@ private theorem fors_climb_collision {p : Params} (hv : p.Valid) (seed skSeed : 
     (hg0 : g0 < 2 ^ p.h) (hi : i < p.k) (hxidx : xidx < 2 ^ p.a)
     {node path : Bytes}
     (hcol : CollidesIn
-      (climb seed (forsAdrs g0) (sched (p.a - 1) p.fq) 0 (i * 2 ^ p.a + xidx) node path).log
-      (climb seed (forsAdrs g0) (sched (p.a - 1) p.fq) 0 (i * 2 ^ p.a + xidx)
-        (forsLeaf seed skSeed g0 (i * 2 ^ p.a + xidx)).val
-        (authPath seed (forsAdrs g0) (forsLeaf seed skSeed g0) (sched (p.a - 1) p.fq) []
+      (climb (boundSeed p seed) (forsAdrs g0) (sched (p.a - 1) p.fq) 0 (i * 2 ^ p.a + xidx) node path).log
+      (climb (boundSeed p seed) (forsAdrs g0) (sched (p.a - 1) p.fq) 0 (i * 2 ^ p.a + xidx)
+        (forsLeaf (boundSeed p seed) skSeed g0 (i * 2 ^ p.a + xidx)).val
+        (authPath (boundSeed p seed) (forsAdrs g0) (forsLeaf (boundSeed p seed) skSeed g0) (sched (p.a - 1) p.fq) []
           (i * 2 ^ p.a + xidx))).log) :
     TargetCollision p seed skSeed wctr
-      (climb seed (forsAdrs g0) (sched (p.a - 1) p.fq) 0 (i * 2 ^ p.a + xidx) node path).log := by
+      (climb (boundSeed p seed) (forsAdrs g0) (sched (p.a - 1) p.fq) 0 (i * 2 ^ p.a + xidx) node path).log := by
+  let seed' := boundSeed p seed
   have hfq := hv.fq_lt
   have hfq' : 2 * p.fq ≤ p.a - 1 := by omega
   obtain ⟨u, v, hzip, hc⟩ := hcol
   obtain ⟨k, hk1, -, hu, hv_eq⟩ := mem_zip_exists_idx hzip
   rw [climb_log_length] at hk1
   have hk_len : k < p.a - 1 - p.fq := by rwa [sched_length (p.a - 1) p.fq hfq'] at hk1
-  obtain ⟨x, hx⟩ := climb_log_getElem? seed (forsAdrs g0) (sched (p.a - 1) p.fq) 0
+  obtain ⟨x, hx⟩ := climb_log_getElem? seed' (forsAdrs g0) (sched (p.a - 1) p.fq) 0
     (i * 2 ^ p.a + xidx) node path k hk1
-  have hy := climb_authPath_log_getElem? seed (forsAdrs g0)
-    (forsLeaf_length seed skSeed g0) (sched (p.a - 1) p.fq) (i * 2 ^ p.a + xidx) k hk1
+  have hy := climb_authPath_log_getElem? seed' (forsAdrs g0)
+    (forsLeaf_length seed' skSeed g0) (sched (p.a - 1) p.fq) (i * 2 ^ p.a + xidx) k hk1
   rw [hx, Option.some.injEq] at hu
   rw [hy, Option.some.injEq] at hv_eq
-  have hu_mem : u ∈ (climb seed (forsAdrs g0) (sched (p.a - 1) p.fq) 0
+  have hu_mem : u ∈ (climb seed' (forsAdrs g0) (sched (p.a - 1) p.fq) 0
       (i * 2 ^ p.a + xidx) node path).log := getElem?_mem (hu ▸ hx)
   subst hu hv_eq
   have hsum : ((sched (p.a - 1) p.fq).take (k + 1)).sum = shift p.fq (k + 1) := by
     rw [sched_take_sum (p.a - 1) p.fq (k + 1) hfq', Nat.min_eq_left (by omega)]
   have hdom : (Adrs.forsTree g0 (k + 1) ((i * 2 ^ p.a + xidx) / 2 ^ shift p.fq (k + 1))).InDomain p :=
     Adrs.fors_node_inDomain hv hg0 (by omega) hi hxidx
-  have hhon : honestPayload p seed skSeed wctr
+  have hhon : honestPayload p seed' skSeed wctr
       (.forsTree g0 (k + 1) ((i * 2 ^ p.a + xidx) / 2 ^ shift p.fq (k + 1))) =
-      some (honestChildren seed (forsAdrs g0) (forsLeaf seed skSeed g0) (sched (p.a - 1) p.fq) k
+      some (honestChildren seed' (forsAdrs g0) (forsLeaf seed' skSeed g0) (sched (p.a - 1) p.fq) k
         ((i * 2 ^ p.a + xidx) / 2 ^ shift p.fq (k + 1))) := by
     simp only [honestPayload, Nat.succ_ne_zero, ↓reduceIte, Nat.add_sub_cancel, Option.some.injEq]
     rw [sched_top p.a p.fq hfq, honestChildren_append _ _ _ _ _ _ _ hk1]
   rw [Nat.zero_add] at hc hu_mem
-  have hne : x ≠ honestChildren seed (forsAdrs g0) (forsLeaf seed skSeed g0) (sched (p.a - 1) p.fq) k
+  have hne : x ≠ honestChildren seed' (forsAdrs g0) (forsLeaf seed' skSeed g0) (sched (p.a - 1) p.fq) k
       ((i * 2 ^ p.a + xidx) / 2 ^ ((sched (p.a - 1) p.fq).take (k + 1)).sum) := by
     intro heq
     apply hc.1
@@ -562,43 +570,44 @@ private theorem fors_climb_collision {p : Params} (hv : p.Valid) (seed skSeed : 
 private theorem wots_chain_collision {p : Params} (hv : p.Valid) (seed skSeed : Bytes)
     (wctr : Nat → Nat → Bytes → Bytes) {j g t c : Nat} {P ctr vals : Bytes} {cs : List Nat}
     (hj : j < p.d) (hg : g < 2 ^ (p.h - (p.heights.take j).sum)) (ht : t < p.l)
-    (hcs : digits p (hash (wotsDigestInput seed j g P ctr)).val = some cs)
+    (hcs : digits p (hash (wotsDigestInput (boundSeed p seed) j g P ctr)).val = some cs)
     (hct : cs[t]? = some c)
-    (hne : slice vals (16 * t) 16 ≠ (chain seed j g t (wotsSecret seed skSeed j g t) 0 c).val)
-    (hend : (chain seed j g t (slice vals (16 * t) 16) c (p.w - 1 - c)).val =
-      (chain seed j g t (chain seed j g t (wotsSecret seed skSeed j g t) 0 c).val c (p.w - 1 - c)).val) :
-    TargetCollision p seed skSeed wctr (wotsPkFromSig p seed j g P ctr vals).log := by
+    (hne : slice vals (16 * t) 16 ≠ (chain (boundSeed p seed) j g t (wotsSecret (boundSeed p seed) skSeed j g t) 0 c).val)
+    (hend : (chain (boundSeed p seed) j g t (slice vals (16 * t) 16) c (p.w - 1 - c)).val =
+      (chain (boundSeed p seed) j g t (chain (boundSeed p seed) j g t (wotsSecret (boundSeed p seed) skSeed j g t) 0 c).val c (p.w - 1 - c)).val) :
+    TargetCollision p seed skSeed wctr (wotsPkFromSig p (boundSeed p seed) j g P ctr vals).log := by
+  let seed' := boundSeed p seed
   have _ := hv
   have hcw : c ≤ p.w - 1 := by
     have := digits_lt hcs c (List.mem_of_getElem? hct)
     omega
-  have hlog : (wotsPkFromSig p seed j g P ctr vals).log =
-      [wotsDigestInput seed j g P ctr] ++ ((chainEnds p seed j g cs vals 0).log ++
-        [tweakInput seed (.wotsPk j g) (chainEnds p seed j g cs vals 0).val.flatten]) := by
-    simp only [wotsPkFromSig, Traced.log_bind, hcs, Traced.log_pure, th_log, hash_log, List.append_nil]
-  obtain ⟨u, v, hzip, hc⟩ := chain_binding seed j g t _ _ c (p.w - 1 - c) hne hend
+  have hlog : (wotsPkFromSig p seed' j g P ctr vals).log =
+      [wotsDigestInput seed' j g P ctr] ++ ((chainEnds p seed' j g cs vals 0).log ++
+        [tweakInput seed' (.wotsPk j g) (chainEnds p seed' j g cs vals 0).val.flatten]) := by
+    simp only [wotsPkFromSig, Traced.log_bind, seed', hcs, Traced.log_pure, th_log, hash_log, List.append_nil]
+  obtain ⟨u, v, hzip, hc⟩ := chain_binding seed' j g t _ _ c (p.w - 1 - c) hne hend
   obtain ⟨r, hr, -, hu, hv_eq⟩ := mem_zip_exists_idx hzip
   rw [chain_log_length] at hr
-  have hu' := chain_log_getElem? seed j g t (slice vals (16 * t) 16) c (p.w - 1 - c) r hr
-  have hv' := chain_log_getElem? seed j g t
-    (chain seed j g t (wotsSecret seed skSeed j g t) 0 c).val c (p.w - 1 - c) r hr
+  have hu' := chain_log_getElem? seed' j g t (slice vals (16 * t) 16) c (p.w - 1 - c) r hr
+  have hv' := chain_log_getElem? seed' j g t
+    (chain seed' j g t (wotsSecret seed' skSeed j g t) 0 c).val c (p.w - 1 - c) r hr
   rw [hu', Option.some.injEq] at hu
   rw [hv', Option.some.injEq] at hv_eq
-  have hval_hon : (chain seed j g t (chain seed j g t (wotsSecret seed skSeed j g t) 0 c).val c r).val =
-      (chain seed j g t (wotsSecret seed skSeed j g t) 0 (c + r)).val := by
-    have hsplit := congrArg Traced.val (chain_add seed j g t (wotsSecret seed skSeed j g t) 0 c r)
+  have hval_hon : (chain seed' j g t (chain seed' j g t (wotsSecret seed' skSeed j g t) 0 c).val c r).val =
+      (chain seed' j g t (wotsSecret seed' skSeed j g t) 0 (c + r)).val := by
+    have hsplit := congrArg Traced.val (chain_add seed' j g t (wotsSecret seed' skSeed j g t) 0 c r)
     simpa [Traced.val_bind] using hsplit.symm
   rw [hval_hon] at hv_eq
-  have hu_mem : u ∈ (wotsPkFromSig p seed j g P ctr vals).log := by
+  have hu_mem : u ∈ (wotsPkFromSig p seed' j g P ctr vals).log := by
     rw [hlog]
     refine List.mem_append_right _ (List.mem_append_left _
-      (chainEnds_log_mem p seed j g cs vals 0 t c hct u ?_))
+      (chainEnds_log_mem p seed' j g cs vals 0 t c hct u ?_))
     rw [Nat.zero_add]
     exact getElem?_mem (hu ▸ hu')
   subst hu hv_eq
   have hpos_lt : c + r < p.w - 1 := by omega
-  have hne_val : (chain seed j g t (slice vals (16 * t) 16) c r).val ≠
-      (chain seed j g t (wotsSecret seed skSeed j g t) 0 (c + r)).val := by
+  have hne_val : (chain seed' j g t (slice vals (16 * t) 16) c r).val ≠
+      (chain seed' j g t (wotsSecret seed' skSeed j g t) 0 (c + r)).val := by
     intro heq
     exact hc.1 (by rw [heq])
   exact ⟨.wotsHash j g t (c + r), _, _, ⟨hj, hg, ht, hpos_lt⟩, rfl, hne_val, hu_mem, hc⟩
@@ -611,46 +620,49 @@ theorem wots_layer_extract {p : Params} (hp : p.valid = true) (seed skSeed : Byt
     {j g : Nat} (hj : j < p.d) (hg : g < 2 ^ (p.h - (p.heights.take j).sum))
     {P ctr vals : Bytes} (hctr : ctr.length = 4) (hvals : vals.length = 16 * p.l)
     (hused_valid : WotsKeyUsed p seed skSeed qs j g →
-      let P0 := honestP p seed skSeed j g
+      let seed' := boundSeed p seed
+      let P0 := honestP p seed' skSeed j g
       (wctr j g P0).length = 4 ∧
-      (digits p (hash (wotsDigestInput seed j g P0 (wctr j g P0))).val).isSome)
-    (hw : (wotsPkFromSig p seed j g P ctr vals).val = some (wotsPublic p seed skSeed j g).val) :
-    TargetCollision p seed skSeed wctr (wotsPkFromSig p seed j g P ctr vals).log ∨
-    WotsPreimage p seed skSeed wctr qs (wotsPkFromSig p seed j g P ctr vals).log ∨
+      (digits p (hash (wotsDigestInput seed' j g P0 (wctr j g P0))).val).isSome)
+    (hw : (wotsPkFromSig p (boundSeed p seed) j g P ctr vals).val =
+      some (wotsPublic p (boundSeed p seed) skSeed j g).val) :
+    TargetCollision p seed skSeed wctr (wotsPkFromSig p (boundSeed p seed) j g P ctr vals).log ∨
+    WotsPreimage p seed skSeed wctr qs (wotsPkFromSig p (boundSeed p seed) j g P ctr vals).log ∨
     (WotsKeyUsed p seed skSeed qs j g ∧
-      P = honestP p seed skSeed j g ∧
-      ctr = wctr j g (honestP p seed skSeed j g) ∧
-      vals = wotsSigValues seed skSeed j g
-        ((digits p (hash (wotsDigestInput seed j g (honestP p seed skSeed j g)
-          (wctr j g (honestP p seed skSeed j g)))).val).getD []) 0) := by
+      P = honestP p (boundSeed p seed) skSeed j g ∧
+      ctr = wctr j g (honestP p (boundSeed p seed) skSeed j g) ∧
+      vals = wotsSigValues (boundSeed p seed) skSeed j g
+        ((digits p (hash (wotsDigestInput (boundSeed p seed) j g (honestP p (boundSeed p seed) skSeed j g)
+          (wctr j g (honestP p (boundSeed p seed) skSeed j g)))).val).getD []) 0) := by
+  let seed' := boundSeed p seed
   have hv := (Params.valid_iff p).mp hp
-  cases hcs : digits p (hash (wotsDigestInput seed j g P ctr)).val with
+  cases hcs : digits p (hash (wotsDigestInput seed' j g P ctr)).val with
   | none =>
-    simp [wotsPkFromSig, hcs] at hw
+    simp [wotsPkFromSig, hcs, seed'] at hw
   | some cs =>
     have hcs_len := digits_length hcs
     have hcs_lt := digits_lt hcs
-    let E := (List.range p.l).map fun i => (chain seed j g i (wotsSecret seed skSeed j g i) 0 (p.w - 1)).val
-    have hlog : (wotsPkFromSig p seed j g P ctr vals).log =
-        [wotsDigestInput seed j g P ctr] ++ ((chainEnds p seed j g cs vals 0).log ++
-          [tweakInput seed (.wotsPk j g) (chainEnds p seed j g cs vals 0).val.flatten]) := by
+    let E := (List.range p.l).map fun i => (chain seed' j g i (wotsSecret seed' skSeed j g i) 0 (p.w - 1)).val
+    have hlog : (wotsPkFromSig p seed' j g P ctr vals).log =
+        [wotsDigestInput seed' j g P ctr] ++ ((chainEnds p seed' j g cs vals 0).log ++
+          [tweakInput seed' (.wotsPk j g) (chainEnds p seed' j g cs vals 0).val.flatten]) := by
       simp only [wotsPkFromSig, Traced.log_bind, hcs, Traced.log_pure, th_log, hash_log, List.append_nil]
-    have hw_eq : trunc (tweakInput seed (.wotsPk j g) (chainEnds p seed j g cs vals 0).val.flatten) =
-        trunc (tweakInput seed (.wotsPk j g) E.flatten) := by
+    have hw_eq : trunc (tweakInput seed' (.wotsPk j g) (chainEnds p seed' j g cs vals 0).val.flatten) =
+        trunc (tweakInput seed' (.wotsPk j g) E.flatten) := by
       simp only [wotsPkFromSig, Traced.val_bind, hcs, Traced.val_pure, th_val,
-        wotsPublic, Traced.forList_val, Option.some.injEq] at hw
+        wotsPublic, Traced.forList_val, Option.some.injEq, seed'] at hw
       exact hw
-    by_cases hflat : (chainEnds p seed j g cs vals 0).val.flatten = E.flatten
-    · have hends : (chainEnds p seed j g cs vals 0).val = E := by
+    by_cases hflat : (chainEnds p seed' j g cs vals 0).val.flatten = E.flatten
+    · have hends : (chainEnds p seed' j g cs vals 0).val = E := by
         refine flatten_inj_16
-          (chainEnds_length16 p seed j g cs vals 0 (by rw [hcs_len, hvals]; exact Nat.le_refl _))
+          (chainEnds_length16 p seed' j g cs vals 0 (by rw [hcs_len, hvals]; exact Nat.le_refl _))
           ?_ hflat
         simp only [E, List.mem_map, List.mem_range]
         rintro e ⟨i, -, rfl⟩
-        exact chain_val_length seed j g i _ 0 _ (wotsSecret_length ..)
+        exact chain_val_length seed' j g i _ 0 _ (wotsSecret_length ..)
       have hchain_end : ∀ t c, cs[t]? = some c →
-          (chain seed j g t (slice vals (16 * t) 16) c (p.w - 1 - c)).val =
-          (chain seed j g t (chain seed j g t (wotsSecret seed skSeed j g t) 0 c).val c (p.w - 1 - c)).val := by
+          (chain seed' j g t (slice vals (16 * t) 16) c (p.w - 1 - c)).val =
+          (chain seed' j g t (chain seed' j g t (wotsSecret seed' skSeed j g t) 0 c).val c (p.w - 1 - c)).val := by
         intro t c hct
         have htl : t < p.l := by
           obtain ⟨ht, -⟩ := List.getElem_of_getElem? hct
@@ -658,25 +670,25 @@ theorem wots_layer_extract {p : Params} (hp : p.valid = true) (seed skSeed : Byt
         have hcw : c ≤ p.w - 1 := by
           have := hcs_lt c (List.mem_of_getElem? hct)
           omega
-        have hf := chainEnds_getElem? p seed j g cs vals 0 t c hct
+        have hf := chainEnds_getElem? p seed' j g cs vals 0 t c hct
         rw [hends, Nat.zero_add] at hf
-        have hE : E[t]? = some (chain seed j g t (wotsSecret seed skSeed j g t) 0 (p.w - 1)).val := by
+        have hE : E[t]? = some (chain seed' j g t (wotsSecret seed' skSeed j g t) 0 (p.w - 1)).val := by
           simp only [E, List.getElem?_map, List.getElem?_range htl, Option.map_some]
         rw [hE, Option.some.injEq] at hf
-        have hsplit := congrArg Traced.val (chain_add seed j g t (wotsSecret seed skSeed j g t) 0 c (p.w - 1 - c))
+        have hsplit := congrArg Traced.val (chain_add seed' j g t (wotsSecret seed' skSeed j g t) 0 c (p.w - 1 - c))
         rw [Traced.val_bind, Nat.zero_add, Nat.add_sub_of_le hcw] at hsplit
         rw [← hf, hsplit]
       have hfirst_mem : ∀ t c, cs[t]? = some c → c < p.w - 1 →
-          slice vals (16 * t) 16 = (chain seed j g t (wotsSecret seed skSeed j g t) 0 c).val →
-          tweakInput seed (.wotsHash j g t c)
-            (chain seed j g t (wotsSecret seed skSeed j g t) 0 c).val ∈
-              (wotsPkFromSig p seed j g P ctr vals).log := by
+          slice vals (16 * t) 16 = (chain seed' j g t (wotsSecret seed' skSeed j g t) 0 c).val →
+          tweakInput seed' (.wotsHash j g t c)
+            (chain seed' j g t (wotsSecret seed' skSeed j g t) 0 c).val ∈
+              (wotsPkFromSig p seed' j g P ctr vals).log := by
         intro t c hct hclt hval
         rw [hlog]
         refine List.mem_append_right _ (List.mem_append_left _
-          (chainEnds_log_mem p seed j g cs vals 0 t c hct _ ?_))
+          (chainEnds_log_mem p seed' j g cs vals 0 t c hct _ ?_))
         rw [Nat.zero_add]
-        have hget := chain_log_getElem? seed j g t (slice vals (16 * t) 16) c (p.w - 1 - c) 0 (by omega)
+        have hget := chain_log_getElem? seed' j g t (slice vals (16 * t) 16) c (p.w - 1 - c) 0 (by omega)
         simp only [Nat.add_zero, chain, Traced.val_pure] at hget
         have hm := getElem?_mem hget
         rw [← hval]
@@ -693,7 +705,7 @@ theorem wots_layer_extract {p : Params} (hp : p.valid = true) (seed skSeed : Byt
             have := hcs0_lt q (List.mem_of_getElem? hqt)
             omega
           by_cases hval : slice vals (16 * t) 16 =
-              (chain seed j g t (wotsSecret seed skSeed j g t) 0 c).val
+              (chain seed' j g t (wotsSecret seed' skSeed j g t) 0 c).val
           · refine Or.inr (Or.inl ⟨j, g, t, c, hj, hg, htl, hclt, ?_, hfirst_mem t c hct hclt hval⟩)
             intro cs' _ hcs' q' hq'
             rw [hcs0, Option.some.injEq] at hcs'
@@ -706,8 +718,8 @@ theorem wots_layer_extract {p : Params} (hp : p.valid = true) (seed skSeed : Byt
             refine ⟨by rw [hcs0_len, hcs_len], fun i hx hy => Nat.le_of_not_lt fun hlt => ?_⟩
             exact hbelow ⟨i, cs[i], cs0[i], List.getElem?_eq_getElem hy, List.getElem?_eq_getElem hx, hlt⟩
           have hcs_eq : cs = cs0 := (digits_dominance hcs0 hcs hdom).symm
-          by_cases hchains : vals = wotsSigValues seed skSeed j g cs0 0
-          · let P0 := honestP p seed skSeed j g
+          by_cases hchains : vals = wotsSigValues seed' skSeed j g cs0 0
+          · let P0 := honestP p seed' skSeed j g
             let ctr0 := wctr j g P0
             by_cases hPctr : P = P0 ∧ ctr = ctr0
             · exact Or.inr (Or.inr ⟨hused, hPctr.1, hPctr.2, by rw [hcs0, Option.getD_some]; exact hchains⟩)
@@ -716,10 +728,10 @@ theorem wots_layer_extract {p : Params} (hp : p.valid = true) (seed skSeed : Byt
                 intro heq
                 obtain ⟨hP, hC⟩ := List.append_inj' heq (hctr.trans hctr0_len.symm)
                 exact hPctr ⟨hP, hC⟩
-              have hraw_eq : rawDigits p (hash (wotsDigestInput seed j g P ctr)).val =
-                  rawDigits p (hash (wotsDigestInput seed j g P0 ctr0)).val := by
-                have hcs' : digits p (hash (wotsDigestInput seed j g P ctr)).val =
-                    digits p (hash (wotsDigestInput seed j g P0 ctr0)).val := by
+              have hraw_eq : rawDigits p (hash (wotsDigestInput seed' j g P ctr)).val =
+                  rawDigits p (hash (wotsDigestInput seed' j g P0 ctr0)).val := by
+                have hcs' : digits p (hash (wotsDigestInput seed' j g P ctr)).val =
+                    digits p (hash (wotsDigestInput seed' j g P0 ctr0)).val := by
                   rw [hcs, hcs0, hcs_eq]
                 simp only [digits] at hcs hcs0 hcs'
                 split at hcs
@@ -728,18 +740,18 @@ theorem wots_layer_extract {p : Params} (hp : p.valid = true) (seed skSeed : Byt
                     rw [hcs, hcs_eq, ← hcs0]
                   · simp at hcs0
                 · simp at hcs
-              have htake : trunc (wotsDigestInput seed j g P ctr) =
-                  trunc (wotsDigestInput seed j g P0 ctr0) := by
+              have htake : trunc (wotsDigestInput seed' j g P ctr) =
+                  trunc (wotsDigestInput seed' j g P0 ctr0) := by
                 unfold trunc
                 exact rawDigits_eq_implies_take16_eq hv (by simp) (by simp) hraw_eq
-              have hmem : tweakInput seed (.wotsDigest j g) (P ++ ctr) ∈
-                  (wotsPkFromSig p seed j g P ctr vals).log := by
+              have hmem : tweakInput seed' (.wotsDigest j g) (P ++ ctr) ∈
+                  (wotsPkFromSig p seed' j g P ctr vals).log := by
                 rw [hlog]
                 simp [wotsDigestInput]
               exact ⟨.wotsDigest j g, P ++ ctr, P0 ++ ctr0, ⟨hj, hg⟩, rfl, hne_pl, hmem,
                 ⟨fun e => hne_pl (tweakInput_inj e), htake⟩⟩
           · have hdiff : ∃ t < p.l, slice vals (16 * t) 16 ≠
-                slice (wotsSigValues seed skSeed j g cs0 0) (16 * t) 16 :=
+                slice (wotsSigValues seed' skSeed j g cs0 0) (16 * t) 16 :=
               Classical.byContradiction fun hall => hchains <|
                 eq_of_slice16 p.l hvals (by rw [wotsSigValues_length, hcs0_len]) fun t ht =>
                   Classical.byContradiction fun hne' => hall ⟨t, ht, hne'⟩
@@ -747,7 +759,7 @@ theorem wots_layer_extract {p : Params} (hp : p.valid = true) (seed skSeed : Byt
             let c := cs[t]'(by omega)
             have hct : cs[t]? = some c := List.getElem?_eq_getElem (by omega)
             have hct0 : cs0[t]? = some c := hcs_eq ▸ hct
-            have hsl := wotsSigValues_slice seed skSeed j g cs0 0 t c hct0
+            have hsl := wotsSigValues_slice seed' skSeed j g cs0 0 t c hct0
             rw [Nat.zero_add] at hsl
             rw [hsl] at hne_sl
             exact Or.inl (wots_chain_collision hv seed skSeed wctr hj hg ht hcs hct hne_sl
@@ -764,15 +776,15 @@ theorem wots_layer_extract {p : Params} (hp : p.valid = true) (seed skSeed : Byt
         obtain ⟨t, c, hct, hclt⟩ := hex
         have htl : t < p.l := by obtain ⟨ht, -⟩ := List.getElem_of_getElem? hct; omega
         by_cases hval : slice vals (16 * t) 16 =
-            (chain seed j g t (wotsSecret seed skSeed j g t) 0 c).val
+            (chain seed' j g t (wotsSecret seed' skSeed j g t) 0 c).val
         · exact Or.inr (Or.inl ⟨j, g, t, c, hj, hg, htl, hclt, fun _ hu => absurd hu hused,
             hfirst_mem t c hct hclt hval⟩)
         · exact Or.inl (wots_chain_collision hv seed skSeed wctr hj hg htl hcs hct hval
             (hchain_end t c hct))
-    · refine Or.inl ⟨.wotsPk j g, (chainEnds p seed j g cs vals 0).val.flatten, E.flatten,
+    · refine Or.inl ⟨.wotsPk j g, (chainEnds p seed' j g cs vals 0).val.flatten, E.flatten,
         ⟨hj, hg⟩, rfl, hflat, ?_, ⟨fun e => hflat (tweakInput_inj e), hw_eq⟩⟩
       rw [hlog]
-      simp
+      simp [seed']
 
 /-! ## FORS extraction -/
 
@@ -782,24 +794,26 @@ private theorem forsTops_extract_aux {p : Params} (hv : p.Valid) (seed skSeed : 
       i + n ≤ p.k →
       fs.length = n →
       (∀ f ∈ fs, f.path.length = pathLen (sched p.a p.fq)) →
-      (forsTops p seed g0 dg i fs).val = (forsTops p seed g0 dg i (signFors p seed skSeed g0 dg i n)).val →
-      TargetCollision p seed skSeed wctr (forsTops p seed g0 dg i fs).log ∨
-      fs = signFors p seed skSeed g0 dg i n
+      (forsTops p (boundSeed p seed) g0 dg i fs).val =
+        (forsTops p (boundSeed p seed) g0 dg i (signFors p (boundSeed p seed) skSeed g0 dg i n)).val →
+      TargetCollision p seed skSeed wctr (forsTops p (boundSeed p seed) g0 dg i fs).log ∨
+      fs = signFors p (boundSeed p seed) skSeed g0 dg i n
   | 0, _, [], _, _, _, _ => Or.inr rfl
   | 0, _, _ :: _, _, hl, _, _ => absurd hl (by simp)
   | _ + 1, _, [], _, hl, _, _ => absurd hl (by simp)
   | n + 1, i, f :: fs, hin, hl, hwf, heq => by
+    let seed' := boundSeed p seed
     have hfq := hv.fq_lt
     have hi : i < p.k := by omega
     let xidx := forsIndex p dg i
     let start := i * 2 ^ p.a + xidx
-    let fHon : ForsPart := ⟨forsSecret seed skSeed g0 start,
-      authPath seed (forsAdrs g0) (forsLeaf seed skSeed g0) (sched p.a p.fq) [] start⟩
-    have hlog_eq : (forsTops p seed g0 dg i (f :: fs)).log =
-        [tweakInput seed (forsAdrs g0 0 start) f.sk] ++
-        (climbTop seed (forsAdrs g0) (sched (p.a - 1) p.fq) start
-          (th seed (forsAdrs g0 0 start) f.sk).val f.path).log ++
-        (forsTops p seed g0 dg (i + 1) fs).log := by
+    let fHon : ForsPart := ⟨forsSecret seed' skSeed g0 start,
+      authPath seed' (forsAdrs g0) (forsLeaf seed' skSeed g0) (sched p.a p.fq) [] start⟩
+    have hlog_eq : (forsTops p seed' g0 dg i (f :: fs)).log =
+        [tweakInput seed' (forsAdrs g0 0 start) f.sk] ++
+        (climbTop seed' (forsAdrs g0) (sched (p.a - 1) p.fq) start
+          (th seed' (forsAdrs g0 0 start) f.sk).val f.path).log ++
+        (forsTops p seed' g0 dg (i + 1) fs).log := by
       simp [forsTops, start, xidx]
     simp only [signFors, forsTops, Traced.val_bind, Traced.val_pure, List.cons.injEq] at heq
     obtain ⟨htop, hrest⟩ := heq
@@ -808,36 +822,36 @@ private theorem forsTops_extract_aux {p : Params} (hv : p.Valid) (seed skSeed : 
       rcases forsTops_extract_aux hv seed skSeed wctr g0 dg hg0 n (i + 1) fs (by omega)
           (by simpa using hl) (fun g hg => hwf g (List.mem_cons_of_mem _ hg)) hrest with hcol | heq_fs
       · exact Or.inl (hcol.mono fun x hx => by rw [hlog_eq]; exact List.mem_append_right _ hx)
-      · exact Or.inr (by simp [signFors, fHon, start, xidx, heq_fs])
-    · by_cases hpair : ((th seed (forsAdrs g0 0 start) f.sk).val, f.path) =
-          ((th seed (forsAdrs g0 0 start) fHon.sk).val, fHon.path)
+      · exact Or.inr (by simp [signFors, fHon, start, xidx, heq_fs, seed'])
+    · by_cases hpair : ((th seed' (forsAdrs g0 0 start) f.sk).val, f.path) =
+          ((th seed' (forsAdrs g0 0 start) fHon.sk).val, fHon.path)
       · obtain ⟨hleaf, hpath⟩ := Prod.mk.inj hpair
-        have hsk_ne : f.sk ≠ forsSecret seed skSeed g0 start := fun e =>
+        have hsk_ne : f.sk ≠ forsSecret seed' skSeed g0 start := fun e =>
           hf (ForsPart.eq_of e hpath)
-        refine Or.inl ⟨.forsTree g0 0 start, f.sk, forsSecret seed skSeed g0 start, ?_, ?_, hsk_ne,
+        refine Or.inl ⟨.forsTree g0 0 start, f.sk, forsSecret seed' skSeed g0 start, ?_, ?_, hsk_ne,
           ?_, ⟨fun e => hsk_ne (tweakInput_inj e), hleaf⟩⟩
         · have h0 := Adrs.fors_node_inDomain hv hg0 (Nat.zero_le _) hi (forsIndex_lt p dg i)
           simpa [shift, start, xidx] using h0
-        · simp [honestPayload]
-        · rw [hlog_eq]; simp [forsAdrs]
+        · simp [honestPayload, seed']
+        · rw [hlog_eq]; simp [forsAdrs, seed']
       · have hwf_f := hwf f (List.mem_cons_self ..)
         have hwf_h : fHon.path.length = pathLen (sched p.a p.fq) :=
-          authPath_length seed (forsAdrs g0) (forsLeaf_length seed skSeed g0) (sched p.a p.fq) [] start
-        have hbind := climbTop_binding_pair seed (forsAdrs g0) (sched (p.a - 1) p.fq) start
-          (th seed (forsAdrs g0 0 start) f.sk).val (th seed (forsAdrs g0 0 start) fHon.sk).val
+          authPath_length seed' (forsAdrs g0) (forsLeaf_length seed' skSeed g0) (sched p.a p.fq) [] start
+        have hbind := climbTop_binding_pair seed' (forsAdrs g0) (sched (p.a - 1) p.fq) start
+          (th seed' (forsAdrs g0 0 start) f.sk).val (th seed' (forsAdrs g0 0 start) fHon.sk).val
           f.path fHon.path (th_length ..) (th_length ..)
           (by rw [hwf_f, fors_pathLen hfq]) (by rw [hwf_h, fors_pathLen hfq]) hpair htop
         rw [climbTop_log, climbTop_log] at hbind
-        have hhon_log : (climb seed (forsAdrs g0) (sched (p.a - 1) p.fq) 0 start
-            (th seed (forsAdrs g0 0 start) fHon.sk).val fHon.path).log =
-          (climb seed (forsAdrs g0) (sched (p.a - 1) p.fq) 0 start
-            (forsLeaf seed skSeed g0 start).val
-            (authPath seed (forsAdrs g0) (forsLeaf seed skSeed g0) (sched (p.a - 1) p.fq) [] start)).log := by
-          have ha := authPath_length seed (forsAdrs g0) (forsLeaf_length seed skSeed g0)
+        have hhon_log : (climb seed' (forsAdrs g0) (sched (p.a - 1) p.fq) 0 start
+            (th seed' (forsAdrs g0 0 start) fHon.sk).val fHon.path).log =
+          (climb seed' (forsAdrs g0) (sched (p.a - 1) p.fq) 0 start
+            (forsLeaf seed' skSeed g0 start).val
+            (authPath seed' (forsAdrs g0) (forsLeaf seed' skSeed g0) (sched (p.a - 1) p.fq) [] start)).log := by
+          have ha := authPath_length seed' (forsAdrs g0) (forsLeaf_length seed' skSeed g0)
             (sched (p.a - 1) p.fq) [] start
-          show (climb seed (forsAdrs g0) (sched (p.a - 1) p.fq) 0 start
-            (forsLeaf seed skSeed g0 start).val
-            (authPath seed (forsAdrs g0) (forsLeaf seed skSeed g0) (sched p.a p.fq) [] start)).log = _
+          show (climb seed' (forsAdrs g0) (sched (p.a - 1) p.fq) 0 start
+            (forsLeaf seed' skSeed g0 start).val
+            (authPath seed' (forsAdrs g0) (forsLeaf seed' skSeed g0) (sched p.a p.fq) [] start)).log = _
           rw [sched_top p.a p.fq hfq, authPath_append,
             climb_append_path _ _ _ _ _ _ _ _ (by rw [ha]; exact Nat.le_refl _)]
         rw [hhon_log] at hbind
@@ -876,24 +890,26 @@ private theorem signFors_getElem? (p : Params) (seed skSeed : Bytes) (g0 : Nat) 
     rw [signFors_getElem? p seed skSeed g0 dg n (i + 1) t (by omega),
       show i + 1 + t = i + (t + 1) by omega]
 
-/-- Complete FORS extraction given that `forsTops` reconstructs `forsMsg p seed skSeed idx`:
+/-- Complete FORS extraction given that `forsTops` reconstructs `forsMsg p (boundSeed p seed) skSeed idx`:
 either a Type-3 `TargetCollision`, or an unopened `ForsPreimage`, or `s.fors = signFors ...` and every
 FORS index of `dg` at `idx` was already opened in `qs`. -/
 theorem fors_extract {p : Params} (hv : p.Valid) (seed skSeed : Bytes)
     (wctr : Nat → Nat → Bytes → Bytes) (qs : List SignRecord)
     (idx : Nat) (dg : Bytes) (fs : List ForsPart) (hidx : idx < 2 ^ p.h)
     (hlen : fs.length = p.k) (hwf : ∀ f ∈ fs, f.path.length = pathLen (sched p.a p.fq))
-    (hP0 : (forsTops p seed idx dg 0 fs).val.flatten = forsMsg p seed skSeed idx) :
-    TargetCollision p seed skSeed wctr (forsTops p seed idx dg 0 fs).log ∨
-    ForsPreimage p seed skSeed qs (forsTops p seed idx dg 0 fs).log ∨
-    (fs = signFors p seed skSeed idx dg 0 p.k ∧
+    (hP0 : (forsTops p (boundSeed p seed) idx dg 0 fs).val.flatten =
+      forsMsg p (boundSeed p seed) skSeed idx) :
+    TargetCollision p seed skSeed wctr (forsTops p (boundSeed p seed) idx dg 0 fs).log ∨
+    ForsPreimage p seed skSeed qs (forsTops p (boundSeed p seed) idx dg 0 fs).log ∨
+    (fs = signFors p (boundSeed p seed) skSeed idx dg 0 p.k ∧
       ∀ i < p.k, ForsOpened p seed skSeed qs idx i (forsIndex p dg i)) := by
-  have hval_eq : (forsTops p seed idx dg 0 fs).val =
-      (forsTops p seed idx dg 0 (signFors p seed skSeed idx dg 0 p.k)).val := by
-    have hsign := forsMsg_sign hv seed skSeed idx dg
+  let seed' := boundSeed p seed
+  have hval_eq : (forsTops p seed' idx dg 0 fs).val =
+      (forsTops p seed' idx dg 0 (signFors p seed' skSeed idx dg 0 p.k)).val := by
+    have hsign := forsMsg_sign hv seed' skSeed idx dg
     refine flatten_inj_len (by decide : 0 < 32)
-      (forsTops_val p hv.fq_lt seed idx dg 0 fs hwf).2
-      (forsTops_val p hv.fq_lt seed idx dg 0 _ (fun f hf => (signFors_wf p seed skSeed idx dg p.k 0 f hf).2)).2
+      (forsTops_val p hv.fq_lt seed' idx dg 0 fs hwf).2
+      (forsTops_val p hv.fq_lt seed' idx dg 0 _ (fun f hf => (signFors_wf p seed' skSeed idx dg p.k 0 f hf).2)).2
       (hP0.trans hsign.symm)
   rcases forsTops_extract_aux hv seed skSeed wctr idx dg hidx p.k 0 fs (by omega) hlen hwf hval_eq
     with hcol | hfs_eq
@@ -905,12 +921,12 @@ theorem fors_extract {p : Params} (hv : p.Valid) (seed skSeed : Bytes)
         Classical.byContradiction fun hnone =>
           hall fun i hi => Classical.byContradiction fun hnot => hnone ⟨i, hi, hnot⟩
       obtain ⟨i, hi, hnot⟩ := hex
-      have hget : fs[i]? = some ⟨forsSecret seed skSeed idx (i * 2 ^ p.a + forsIndex p dg i),
-          authPath seed (forsAdrs idx) (forsLeaf seed skSeed idx) (sched p.a p.fq) []
+      have hget : fs[i]? = some ⟨forsSecret seed' skSeed idx (i * 2 ^ p.a + forsIndex p dg i),
+          authPath seed' (forsAdrs idx) (forsLeaf seed' skSeed idx) (sched p.a p.fq) []
             (i * 2 ^ p.a + forsIndex p dg i)⟩ := by
         rw [hfs_eq]
-        simpa using signFors_getElem? p seed skSeed idx dg p.k 0 i hi
-      have hmem := forsTops_sk_mem_log p seed idx dg 0 i fs _ hget
+        simpa using signFors_getElem? p seed' skSeed idx dg p.k 0 i hi
+      have hmem := forsTops_sk_mem_log p seed' idx dg 0 i fs _ hget
       rw [Nat.zero_add] at hmem
       exact ⟨idx, i, forsIndex p dg i, hidx, hi, forsIndex_lt p dg i, hnot, hmem⟩
 
@@ -921,24 +937,27 @@ private theorem top_climb_extract {p : Params} (hv : p.Valid) (seed skSeed : Byt
     (hj_lt : j < p.d) (hhj : p.heights.getD j 0 = hj) (hqj : p.quats.getD j 0 = qj)
     (hq : 2 * qj ≤ hj) (hpos : pos < 2 ^ hj)
     {pk path : Bytes} (hpk : pk.length = 16) (hpath : path.length = pathLen (sched hj qj))
-    (hroot : (climb seed (treeAdrs j 0) (sched hj qj) 0 pos pk path).val =
-      treeRoot p seed skSeed j 0 hj qj) :
-    TargetCollision p seed skSeed wctr (climb seed (treeAdrs j 0) (sched hj qj) 0 pos pk path).log ∨
-    (pk = (wotsPublic p seed skSeed j pos).val ∧
-      path = authPath seed (treeAdrs j 0) (wotsLeaf p seed skSeed j 0 hj) (sched hj qj) [] pos) := by
-  let hleaf := wotsLeaf p seed skSeed j 0 hj
-  let hpath_hon := authPath seed (treeAdrs j 0) hleaf (sched hj qj) [] pos
+    (hroot : (climb (boundSeed p seed) (treeAdrs j 0) (sched hj qj) 0 pos pk path).val =
+      treeRoot p (boundSeed p seed) skSeed j 0 hj qj) :
+    TargetCollision p seed skSeed wctr
+      (climb (boundSeed p seed) (treeAdrs j 0) (sched hj qj) 0 pos pk path).log ∨
+    (pk = (wotsPublic p (boundSeed p seed) skSeed j pos).val ∧
+      path = authPath (boundSeed p seed) (treeAdrs j 0)
+        (wotsLeaf p (boundSeed p seed) skSeed j 0 hj) (sched hj qj) [] pos) := by
+  let seed' := boundSeed p seed
+  let hleaf := wotsLeaf p seed' skSeed j 0 hj
+  let hpath_hon := authPath seed' (treeAdrs j 0) hleaf (sched hj qj) [] pos
   by_cases hpair : (pk, path) = ((hleaf pos).val, hpath_hon)
   · obtain ⟨h1, h2⟩ := Prod.mk.inj hpair
     exact Or.inr ⟨by simpa [hleaf, wotsLeaf] using h1, h2⟩
   · have htr_lt : 0 < 2 ^ (p.h - (p.heights.take (j + 1)).sum) := Nat.two_pow_pos _
-    have hhon_climb : (climb seed (treeAdrs j 0) (sched hj qj) 0 pos (hleaf pos).val hpath_hon).val =
-        treeRoot p seed skSeed j 0 hj qj := by
-      rw [climb_authPath seed _ (leaf := hleaf) (fun _ => wotsPublic_length p seed skSeed j _),
+    have hhon_climb : (climb seed' (treeAdrs j 0) (sched hj qj) 0 pos (hleaf pos).val hpath_hon).val =
+        treeRoot p seed' skSeed j 0 hj qj := by
+      rw [climb_authPath seed' _ (leaf := hleaf) (fun _ => wotsPublic_length p seed' skSeed j _),
         treeRoot, sched_sum hj qj hq, Nat.div_eq_of_lt hpos]
-    have hbind := climb_binding_pair seed (treeAdrs j 0) (sched hj qj) 0 pos pk (hleaf pos).val
-      path hpath_hon hpk (wotsPublic_length p seed skSeed j _) hpath
-      (authPath_length seed _ (fun _ => wotsPublic_length p seed skSeed j _) _ _ _) hpair
+    have hbind := climb_binding_pair seed' (treeAdrs j 0) (sched hj qj) 0 pos pk (hleaf pos).val
+      path hpath_hon hpk (wotsPublic_length p seed' skSeed j _) hpath
+      (authPath_length seed' _ (fun _ => wotsPublic_length p seed' skSeed j _) _ _ _) hpair
       (hroot.trans hhon_climb.symm)
     exact Or.inl (tree_climb_collision hv seed skSeed wctr hj_lt hhj hqj htr_lt hq hpos
       (Or.inl rfl) hbind)
@@ -949,39 +968,41 @@ private theorem lower_climbTop_extract {p : Params} (hv : p.Valid) (seed skSeed 
     (htr : tr < 2 ^ (p.h - (p.heights.take (j + 1)).sum))
     (hq1 : 2 * qj + 1 ≤ hj) (hpos : pos < 2 ^ hj)
     {pk path : Bytes} (hpk : pk.length = 16) (hpath : path.length = pathLen (sched hj qj))
-    (htop : (climbTop seed (treeAdrs j tr) (sched (hj - 1) qj) pos pk path).val =
-      treeTop p seed skSeed j tr hj qj) :
+    (htop : (climbTop (boundSeed p seed) (treeAdrs j tr) (sched (hj - 1) qj) pos pk path).val =
+      treeTop p (boundSeed p seed) skSeed j tr hj qj) :
     TargetCollision p seed skSeed wctr
-      (climbTop seed (treeAdrs j tr) (sched (hj - 1) qj) pos pk path).log ∨
-    (pk = (wotsPublic p seed skSeed j (tr * 2 ^ hj + pos)).val ∧
-      path = authPath seed (treeAdrs j tr) (wotsLeaf p seed skSeed j tr hj) (sched hj qj) [] pos) := by
-  let hleaf := wotsLeaf p seed skSeed j tr hj
-  let hpath_hon := authPath seed (treeAdrs j tr) hleaf (sched hj qj) [] pos
+      (climbTop (boundSeed p seed) (treeAdrs j tr) (sched (hj - 1) qj) pos pk path).log ∨
+    (pk = (wotsPublic p (boundSeed p seed) skSeed j (tr * 2 ^ hj + pos)).val ∧
+      path = authPath (boundSeed p seed) (treeAdrs j tr)
+        (wotsLeaf p (boundSeed p seed) skSeed j tr hj) (sched hj qj) [] pos) := by
+  let seed' := boundSeed p seed
+  let hleaf := wotsLeaf p seed' skSeed j tr hj
+  let hpath_hon := authPath seed' (treeAdrs j tr) hleaf (sched hj qj) [] pos
   by_cases hpair : (pk, path) = ((hleaf pos).val, hpath_hon)
   · obtain ⟨h1, h2⟩ := Prod.mk.inj hpair
     exact Or.inr ⟨h1, h2⟩
-  · have hhon_top : (climbTop seed (treeAdrs j tr) (sched (hj - 1) qj) pos
-        (hleaf pos).val hpath_hon).val = treeTop p seed skSeed j tr hj qj := by
-      have h1 := climbTop_sign (p := p) seed skSeed j (tr * 2 ^ hj + pos) hj qj hq1
+  · have hhon_top : (climbTop seed' (treeAdrs j tr) (sched (hj - 1) qj) pos
+        (hleaf pos).val hpath_hon).val = treeTop p seed' skSeed j tr hj qj := by
+      have h1 := climbTop_sign (p := p) seed' skSeed j (tr * 2 ^ hj + pos) hj qj hq1
       have hdiv : (tr * 2 ^ hj + pos) / 2 ^ hj = tr := by
         rw [Nat.add_comm, Nat.add_mul_div_right _ _ (Nat.two_pow_pos hj), Nat.div_eq_of_lt hpos, Nat.zero_add]
       have hmod : (tr * 2 ^ hj + pos) % 2 ^ hj = pos := by
         rw [Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hpos]
       rw [hdiv, hmod] at h1
       exact h1
-    have hbind := layerTop_binding seed j tr hj qj pos hq1 pk (hleaf pos).val path hpath_hon
-      hpk (wotsPublic_length p seed skSeed j _) hpath
-      (authPath_length seed _ (fun _ => wotsPublic_length p seed skSeed j _) _ _ _) hpair
+    have hbind := layerTop_binding seed' j tr hj qj pos hq1 pk (hleaf pos).val path hpath_hon
+      hpk (wotsPublic_length p seed' skSeed j _) hpath
+      (authPath_length seed' _ (fun _ => wotsPublic_length p seed' skSeed j _) _ _ _) hpair
       (htop.trans hhon_top.symm)
     rw [climbTop_log, climbTop_log] at hbind
-    have hhon_log : (climb seed (treeAdrs j tr) (sched (hj - 1) qj) 0 pos
+    have hhon_log : (climb seed' (treeAdrs j tr) (sched (hj - 1) qj) 0 pos
         (hleaf pos).val hpath_hon).log =
-      (climb seed (treeAdrs j tr) (sched (hj - 1) qj) 0 pos
-        (hleaf pos).val (authPath seed (treeAdrs j tr) hleaf (sched (hj - 1) qj) [] pos)).log := by
-      have ha := authPath_length seed (treeAdrs j tr) (leaf := hleaf)
-        (fun _ => wotsPublic_length p seed skSeed j _) (sched (hj - 1) qj) [] pos
-      show (climb seed (treeAdrs j tr) (sched (hj - 1) qj) 0 pos (hleaf pos).val
-        (authPath seed (treeAdrs j tr) hleaf (sched hj qj) [] pos)).log = _
+      (climb seed' (treeAdrs j tr) (sched (hj - 1) qj) 0 pos
+        (hleaf pos).val (authPath seed' (treeAdrs j tr) hleaf (sched (hj - 1) qj) [] pos)).log := by
+      have ha := authPath_length seed' (treeAdrs j tr) (leaf := hleaf)
+        (fun _ => wotsPublic_length p seed' skSeed j _) (sched (hj - 1) qj) [] pos
+      show (climb seed' (treeAdrs j tr) (sched (hj - 1) qj) 0 pos (hleaf pos).val
+        (authPath seed' (treeAdrs j tr) hleaf (sched hj qj) [] pos)).log = _
       rw [sched_top hj qj hq1, authPath_append,
         climb_append_path _ _ _ _ _ _ _ _ (by rw [ha]; exact Nat.le_refl _)]
     rw [hhon_log] at hbind
@@ -1001,8 +1022,8 @@ private theorem wotsPkFromSig_val_length {p : Params} {seed : Bytes} {j g : Nat}
     exact th_length ..
 
 /-- Complete hypertree extraction across `d = 1` and `d = 2`: from `(layers ... P0).val = some root`,
-either a `TargetCollision`, or a `WotsPreimage`, or `P0 = forsMsg p seed skSeed idx` and `Ls` is
-identical to `signLayers p seed skSeed wctr idx 0 0 p.trees (forsMsg p seed skSeed idx)`. -/
+either a `TargetCollision`, or a `WotsPreimage`, or `P0 = forsMsg p (boundSeed p seed) skSeed idx`
+and `Ls` is identical to `signLayers p (boundSeed p seed) skSeed wctr idx 0 0 p.trees (forsMsg ...)`. -/
 theorem layers_extract {p : Params} (hp : p.valid = true) (seed skSeed : Bytes)
     (wctr : Nat → Nat → Bytes → Bytes) (qs : List SignRecord)
     (htr : TranscriptValid p seed skSeed wctr qs)
@@ -1010,16 +1031,19 @@ theorem layers_extract {p : Params} (hp : p.valid = true) (seed skSeed : Bytes)
     (hLlen : Ls.length = p.trees.length)
     (hLwf : ∀ L ∈ Ls.zip p.trees, L.1.ctr.length = 4 ∧ L.1.chains.length = 16 * p.l ∧
       L.1.path.length = pathLen (sched L.2.1 L.2.2))
-    (hlay : (layers p seed idx 0 0 p.trees Ls P0).val = some (pkRoot p seed skSeed)) :
-    TargetCollision p seed skSeed wctr (layers p seed idx 0 0 p.trees Ls P0).log ∨
-    WotsPreimage p seed skSeed wctr qs (layers p seed idx 0 0 p.trees Ls P0).log ∨
-    (P0 = forsMsg p seed skSeed idx ∧
-      Ls = signLayers p seed skSeed wctr idx 0 0 p.trees (forsMsg p seed skSeed idx)) := by
+    (hlay : (layers p (boundSeed p seed) idx 0 0 p.trees Ls P0).val =
+      some (pkRoot p seed skSeed)) :
+    TargetCollision p seed skSeed wctr (layers p (boundSeed p seed) idx 0 0 p.trees Ls P0).log ∨
+    WotsPreimage p seed skSeed wctr qs (layers p (boundSeed p seed) idx 0 0 p.trees Ls P0).log ∨
+    (P0 = forsMsg p (boundSeed p seed) skSeed idx ∧
+      Ls = signLayers p (boundSeed p seed) skSeed wctr idx 0 0 p.trees
+        (forsMsg p (boundSeed p seed) skSeed idx)) := by
+  let seed' := boundSeed p seed
   have hv := (Params.valid_iff p).mp hp
   have hused_valid : ∀ j g, j < p.d → WotsKeyUsed p seed skSeed qs j g →
-      let P := honestP p seed skSeed j g
+      let P := honestP p seed' skSeed j g
       (wctr j g P).length = 4 ∧
-      (digits p (hash (wotsDigestInput seed j g P (wctr j g P))).val).isSome := by
+      (digits p (hash (wotsDigestInput seed' j g P (wctr j g P))).val).isSome := by
     intro j g hj ⟨e, he, heg⟩
     have h := (htr e he).2.2.2.2 j hj
     dsimp only [WotsKeyUsedBy] at heg
@@ -1052,19 +1076,25 @@ theorem layers_extract {p : Params} (hp : p.valid = true) (seed skSeed : Bytes)
               | nil =>
                 have hph : p.h = h0 := by simp [Params.h, hh]
                 have hidx0 : idx < 2 ^ h0 := hph ▸ hidx
-                have hroot_eq : pkRoot p seed skSeed = treeRoot p seed skSeed 0 0 h0 q0 := by
-                  simp [pkRoot, htrees, hd1]
+                have hroot_eq : pkRoot p seed skSeed = treeRoot p seed' skSeed 0 0 h0 q0 := by
+                  simp [pkRoot, htrees, hd1, seed']
                 have ⟨hL0c, hL0ch, hL0p⟩ := hLwf (L0, (h0, q0)) (by simp)
                 simp only [layers, Nat.pow_zero, Nat.div_one, Traced.val_bind] at hlay
-                cases hr0 : (wotsPkFromSig p seed 0 idx P0 L0.ctr L0.chains).val with
-                | none => simp [hr0] at hlay
+                cases hr0 : (wotsPkFromSig p seed' 0 idx P0 L0.ctr L0.chains).val with
+                | none => simp [hr0, seed'] at hlay
                 | some pk0 =>
+                  change (match (wotsPkFromSig p seed' 0 idx P0 L0.ctr L0.chains).val with
+                    | none => pure none
+                    | some pk => do
+                      let root ← climb seed' (treeAdrs 0 (idx / 2 ^ h0)) (sched h0 q0) 0
+                        (idx % 2 ^ h0) pk L0.path
+                      pure (some root)).val = some (pkRoot p seed skSeed) at hlay
                   rw [hr0] at hlay
                   simp only [Traced.val_bind, Traced.val_pure, Option.some.injEq] at hlay
                   rw [Nat.div_eq_of_lt hidx0, Nat.mod_eq_of_lt hidx0, hroot_eq] at hlay
-                  have hlog_lay : (layers p seed idx 0 0 [(h0, q0)] [L0] P0).log =
-                      (wotsPkFromSig p seed 0 idx P0 L0.ctr L0.chains).log ++
-                      (climb seed (treeAdrs 0 0) (sched h0 q0) 0 idx pk0 L0.path).log := by
+                  have hlog_lay : (layers p seed' idx 0 0 [(h0, q0)] [L0] P0).log =
+                      (wotsPkFromSig p seed' 0 idx P0 L0.ctr L0.chains).log ++
+                      (climb seed' (treeAdrs 0 0) (sched h0 q0) 0 idx pk0 L0.path).log := by
                     simp only [layers, Nat.pow_zero, Nat.div_one, Traced.log_bind, hr0,
                       Traced.log_pure, List.append_nil, Nat.div_eq_of_lt hidx0, Nat.mod_eq_of_lt hidx0]
                   have hclimb := top_climb_extract hv seed skSeed wctr (j := 0)
@@ -1124,45 +1154,52 @@ theorem layers_extract {p : Params} (hp : p.valid = true) (seed skSeed : Bytes)
                         rw [← Nat.pow_add]
                         exact hidx_sum
                       have hleaf0_lt : idx % 2 ^ h0 < 2 ^ h0 := Nat.mod_lt idx (Nat.two_pow_pos h0)
-                      have hroot_eq : pkRoot p seed skSeed = treeRoot p seed skSeed 1 0 h1 q1 := by
-                        simp [pkRoot, htrees, hd2]
+                      have hroot_eq : pkRoot p seed skSeed = treeRoot p seed' skSeed 1 0 h1 q1 := by
+                        simp [pkRoot, htrees, hd2, seed']
                       have ⟨hL0c, hL0ch, hL0p⟩ := hLwf (L0, (h0, q0)) (by simp)
                       have ⟨hL1c, hL1ch, hL1p⟩ := hLwf (L1, (h1, q1)) (by simp)
                       simp only [layers, Nat.pow_zero, Nat.div_one, Nat.zero_add, Traced.val_bind] at hlay
-                      cases hr0 : (wotsPkFromSig p seed 0 idx P0 L0.ctr L0.chains).val with
-                      | none => simp [hr0] at hlay
+                      cases hr0 : (wotsPkFromSig p seed' 0 idx P0 L0.ctr L0.chains).val with
+                      | none => simp [hr0, seed'] at hlay
                       | some pk0 =>
+                        change (match (wotsPkFromSig p seed' 0 idx P0 L0.ctr L0.chains).val with
+                          | none => pure none
+                          | some pk => do
+                            let next ← climbTop seed' (treeAdrs 0 (idx / 2 ^ h0)) (sched (h0 - 1) q0)
+                              (idx % 2 ^ h0) pk L0.path
+                            layers p seed' idx 1 h0 [(h1, q1)] [L1] next).val =
+                          some (pkRoot p seed skSeed) at hlay
                         rw [hr0] at hlay
                         simp only [Traced.val_bind] at hlay
-                        let P1 := (climbTop seed (treeAdrs 0 g1) (sched (h0 - 1) q0)
+                        let P1 := (climbTop seed' (treeAdrs 0 g1) (sched (h0 - 1) q0)
                           (idx % 2 ^ h0) pk0 L0.path).val
-                        cases hr1 : (wotsPkFromSig p seed 1 g1 P1 L1.ctr L1.chains).val with
+                        cases hr1 : (wotsPkFromSig p seed' 1 g1 P1 L1.ctr L1.chains).val with
                         | none =>
-                          change (match (wotsPkFromSig p seed 1 g1 P1 L1.ctr L1.chains).val with
+                          change (match (wotsPkFromSig p seed' 1 g1 P1 L1.ctr L1.chains).val with
                             | none => pure none
                             | some pk => do
-                              let root ← climb seed (treeAdrs 1 (g1 / 2 ^ h1)) (sched h1 q1) 0
+                              let root ← climb seed' (treeAdrs 1 (g1 / 2 ^ h1)) (sched h1 q1) 0
                                 (g1 % 2 ^ h1) pk L1.path
                               pure (some root)).val = _ at hlay
                           simp [hr1] at hlay
                         | some pk1 =>
-                          have hlay1 : (climb seed (treeAdrs 1 0) (sched h1 q1) 0 g1 pk1 L1.path).val =
-                              treeRoot p seed skSeed 1 0 h1 q1 := by
-                            change (match (wotsPkFromSig p seed 1 g1 P1 L1.ctr L1.chains).val with
+                          have hlay1 : (climb seed' (treeAdrs 1 0) (sched h1 q1) 0 g1 pk1 L1.path).val =
+                              treeRoot p seed' skSeed 1 0 h1 q1 := by
+                            change (match (wotsPkFromSig p seed' 1 g1 P1 L1.ctr L1.chains).val with
                               | none => pure none
                               | some pk => do
-                                let root ← climb seed (treeAdrs 1 (g1 / 2 ^ h1)) (sched h1 q1) 0
+                                let root ← climb seed' (treeAdrs 1 (g1 / 2 ^ h1)) (sched h1 q1) 0
                                   (g1 % 2 ^ h1) pk L1.path
                                 pure (some root)).val = some (pkRoot p seed skSeed) at hlay
                             rw [hr1] at hlay
                             simp only [Traced.val_bind, Traced.val_pure, Option.some.injEq,
                               Nat.div_eq_of_lt hg1_lt, Nat.mod_eq_of_lt hg1_lt, hroot_eq] at hlay
                             exact hlay
-                          have hlog_lay : (layers p seed idx 0 0 [(h0, q0), (h1, q1)] [L0, L1] P0).log =
-                              (wotsPkFromSig p seed 0 idx P0 L0.ctr L0.chains).log ++
-                              (climbTop seed (treeAdrs 0 g1) (sched (h0 - 1) q0) (idx % 2 ^ h0) pk0 L0.path).log ++
-                              (wotsPkFromSig p seed 1 g1 P1 L1.ctr L1.chains).log ++
-                              (climb seed (treeAdrs 1 0) (sched h1 q1) 0 g1 pk1 L1.path).log := by
+                          have hlog_lay : (layers p seed' idx 0 0 [(h0, q0), (h1, q1)] [L0, L1] P0).log =
+                              (wotsPkFromSig p seed' 0 idx P0 L0.ctr L0.chains).log ++
+                              (climbTop seed' (treeAdrs 0 g1) (sched (h0 - 1) q0) (idx % 2 ^ h0) pk0 L0.path).log ++
+                              (wotsPkFromSig p seed' 1 g1 P1 L1.ctr L1.chains).log ++
+                              (climb seed' (treeAdrs 1 0) (sched h1 q1) 0 g1 pk1 L1.path).log := by
                             simp only [layers, Nat.pow_zero, Nat.div_one, Nat.zero_add,
                               Traced.log_bind, hr0, hr1, Traced.log_pure, List.append_nil,
                               Nat.div_eq_of_lt hg1_lt, Nat.mod_eq_of_lt hg1_lt, List.append_assoc, g1, P1]
@@ -1187,8 +1224,8 @@ theorem layers_extract {p : Params} (hp : p.valid = true) (seed skSeed : Bytes)
                                 rw [hlog_lay]
                                 exact List.mem_append_left _ (List.mem_append_right _ hx)))
                             -- Step 3: bottom layer (layer 0) folded top climb
-                            · have hhonP1 : honestP p seed skSeed 1 g1 =
-                                  treeTop p seed skSeed 0 g1 h0 q0 := by
+                            · have hhonP1 : honestP p seed' skSeed 1 g1 =
+                                  treeTop p seed' skSeed 0 g1 h0 q0 := by
                                 simp [honestP, hh, hq_eq]
                               rw [hhonP1] at hP1 hctr1 hch1
                               have hclimb0 := lower_climbTop_extract hv seed skSeed wctr (j := 0)
@@ -1230,12 +1267,12 @@ theorem layers_extract {p : Params} (hp : p.valid = true) (seed skSeed : Bytes)
 
 /-! ## Main Theorem (Item 1): Deterministic SUF-CMA Forgery Extraction -/
 
-/-- **Deterministic SUF-CMA Forgery Extraction**: for every hash function (`HashModel`), every valid
-parameter set (`d = 1` or `d = 2`, mixed arity, folded tops, counter-last message digest), every
-16-byte `PK.seed`, `SK.seed`, deterministic WOTS+C counter function `wctr`, and valid signing
-transcript `qs`, if `verify` accepts `(ctx*, msg*, sig*)` under `PK.seed ∥ PK.root` and
-`(ctx*, msg*, sig*)` is distinct from every signed `(e.ctx, e.msg, (e.sig ...).bytes)` in `qs`, then
-one of the four explicit events holds:
+/-- **Deterministic SUF-CMA Forgery Extraction (v0.3)**: for every hash function (`HashModel`), every
+valid parameter set (`d = 1` or `d = 2`, mixed arity, folded tops, counter-last message digest,
+parameter-bound seed `PK.seed′ = boundSeed p seed`), every 16-byte `PK.seed`, `SK.seed`,
+deterministic WOTS+C counter function `wctr`, and valid signing transcript `qs`, if `verify` accepts
+`(ctx*, msg*, sig*)` under `PK.seed ∥ PK.root` and `(ctx*, msg*, sig*)` is distinct from every
+signed `(e.ctx, e.msg, (e.sig ...).bytes)` in `qs`, then one of the four explicit events holds:
 1. `TargetCollision`: same-address `Trunc16` collision against an honest key-determined input;
 2. `WotsPreimage`: honest WOTS+C chain value strictly below the published position (or `w − 1`);
 3. `ForsPreimage`: honest FORS secret value of an unopened leaf;
@@ -1255,6 +1292,7 @@ theorem suf_cma_extraction {p : Params} (hp : p.valid = true) {seed skSeed : Byt
   have hv := (Params.valid_iff p).mp hp
   have hroot_len : (pkRoot p seed skSeed).length = 16 := treeRoot_length ..
   have hpk_len : (seed ++ pkRoot p seed skSeed).length = 32 := by rw [List.length_append, hseed, hroot_len]
+  have hseed'_len : (boundSeed p seed).length = 16 := boundSeed_length p seed
   unfold verify verifyT at hver
   split at hver
   · rename_i hcond
@@ -1264,23 +1302,25 @@ theorem suf_cma_extraction {p : Params} (hp : p.valid = true) {seed skSeed : Byt
     have htake_pk : (seed ++ pkRoot p seed skSeed).take 16 = seed := List.take_left' hseed
     have hdrop_pk : (seed ++ pkRoot p seed skSeed).drop 16 = pkRoot p seed skSeed := List.drop_left' hseed
     rw [htake_pk, hdrop_pk] at hver
-    simp only [Traced.val_bind] at hver
+    simp only [Traced.val_bind, boundSeedT_val] at hver
     split at hver
     · rename_i hzero
       simp only [Traced.val_bind, Traced.val_pure, decide_eq_true_eq] at hver
       let s := parse p sig
+      let seed' := boundSeed p seed
       let root := pkRoot p seed skSeed
-      let dg := (hash (msgInput seed root s.r ctx msg s.ctr)).val
+      let dg := (hash (msgInput seed' root s.r ctx msg s.ctr)).val
       let idx := leafIndex p dg
-      let P0 := (forsTops p seed idx dg 0 s.fors).val.flatten
+      let P0 := (forsTops p seed' idx dg 0 s.fors).val.flatten
       have hlog_ver : (verifyT p (seed ++ root) ctx msg sig).log =
-          [msgInput seed root s.r ctx msg s.ctr] ++
-          (forsTops p seed idx dg 0 s.fors).log ++
-          (layers p seed idx 0 0 p.trees s.layers P0).log := by
+          [bindInput p seed] ++
+          [msgInput seed' root s.r ctx msg s.ctr] ++
+          (forsTops p seed' idx dg 0 s.fors).log ++
+          (layers p seed' idx 0 0 p.trees s.layers P0).log := by
         unfold verifyT
         rw [ite_eq_left ⟨hp, hpk_len, hctx, hsig_len⟩, htake_pk, hdrop_pk]
-        simp only [Traced.log_bind, hash_log, hzero, ↓reduceIte, Traced.log_pure,
-          List.append_nil, List.append_assoc, s, root, dg, idx, P0]
+        simp only [Traced.log_bind, boundSeedT_val, boundSeedT_log, hash_log, hzero, ↓reduceIte,
+          Traced.log_pure, List.append_nil, List.append_assoc, s, seed', root, dg, idx, P0]
       have hidx_lt : idx < 2 ^ p.h := leafIndex_lt p dg
       -- Extract through the hypertree layers
       rcases layers_extract hp seed skSeed wctr qs htr hidx_lt hsL_len hsL_wf hver
@@ -1300,7 +1340,7 @@ theorem suf_cma_extraction {p : Params} (hp : p.valid = true) {seed skSeed : Byt
           intro e he hmsg_eq
           obtain ⟨he_ctx, he_r, he_ctr, -, -⟩ := htr e he
           obtain ⟨-, -, hr_eq, hctx_eq, hmsg_eq', hctr_eq⟩ :=
-            msgInput_inj hseed hseed hroot_len hroot_len hsr he_r hctx he_ctx hsctr he_ctr hmsg_eq
+            msgInput_inj hseed'_len hseed'_len hroot_len hroot_len hsr he_r hctx he_ctx hsctr he_ctr hmsg_eq
           have hs_eq : s = e.sig p seed skSeed wctr := by
             have hdg_eq : dg = e.digest p seed skSeed := by
               dsimp only [dg, SignRecord.digest]
@@ -1342,35 +1382,37 @@ theorem euf_cma_extraction {p : Params} (hp : p.valid = true) {seed skSeed : Byt
 
 private theorem climb_log_inDomain {p : Params} (seed : Bytes) (adrs : Nat → Nat → Adrs)
     (bs : List Nat) (pos : Nat)
-    (hadrs : ∀ k m, k < bs.length → m = pos / 2 ^ (bs.take (k + 1)).sum → (adrs (k + 1) m).InDomain p)
+    (hadrs : ∀ k m, k < bs.length → m = pos / 2 ^ (bs.take (k + 1)).sum →
+      (adrs (k + 1) m).InDomain p ∧ adrs (k + 1) m ≠ .params)
     (node path : Bytes) :
     ∀ x ∈ (climb seed adrs bs 0 pos node path).log,
-      ∃ a payload, a.InDomain p ∧ x = tweakInput seed a payload := by
+      ∃ a payload, a.InDomain p ∧ a ≠ .params ∧ x = tweakInput seed a payload := by
   intro x hx
   obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hx
   have hk' : k < bs.length := by rwa [climb_log_length] at hk
   obtain ⟨payload, hp⟩ := climb_log_getElem? seed adrs bs 0 pos node path k hk'
   rw [List.getElem?_eq_getElem hk, Option.some.injEq] at hp
-  exact ⟨adrs (k + 1) (pos / 2 ^ (bs.take (k + 1)).sum), payload, hadrs k _ hk' rfl, by simpa using hp⟩
+  obtain ⟨hdom, hne⟩ := hadrs k _ hk' rfl
+  exact ⟨adrs (k + 1) (pos / 2 ^ (bs.take (k + 1)).sum), payload, hdom, hne, by simpa using hp⟩
 
 private theorem chain_log_inDomain {p : Params} (seed : Bytes) {j g i : Nat}
     (hj : j < p.d) (hg : g < 2 ^ (p.h - (p.heights.take j).sum)) (hi : i < p.l)
     (x : Bytes) (start s : Nat) (hs : start + s ≤ p.w - 1) :
     ∀ u ∈ (chain seed j g i x start s).log,
-      ∃ a payload, a.InDomain p ∧ u = tweakInput seed a payload := by
+      ∃ a payload, a.InDomain p ∧ a ≠ .params ∧ u = tweakInput seed a payload := by
   intro u hu
   obtain ⟨r, hr, rfl⟩ := List.getElem_of_mem hu
   have hr' : r < s := by rwa [chain_log_length] at hr
   have hget := chain_log_getElem? seed j g i x start s r hr'
   rw [List.getElem?_eq_getElem hr, Option.some.injEq] at hget
-  exact ⟨.wotsHash j g i (start + r), _, ⟨hj, hg, hi, by omega⟩, hget⟩
+  exact ⟨.wotsHash j g i (start + r), _, ⟨hj, hg, hi, by omega⟩, (fun h => by cases h), hget⟩
 
 private theorem chainEnds_log_inDomain {p : Params} (seed : Bytes) {j g : Nat}
     (hj : j < p.d) (hg : g < 2 ^ (p.h - (p.heights.take j).sum)) :
     ∀ (cs : List Nat) (vals : Bytes) (i : Nat),
       i + cs.length ≤ p.l → (∀ c ∈ cs, c < p.w) →
       ∀ u ∈ (chainEnds p seed j g cs vals i).log,
-        ∃ a payload, a.InDomain p ∧ u = tweakInput seed a payload
+        ∃ a payload, a.InDomain p ∧ a ≠ .params ∧ u = tweakInput seed a payload
   | [], _, _, _, _, _, hu => by simp [chainEnds] at hu
   | c :: cs, vals, i, hlen, hlt, u, hu => by
     simp only [chainEnds, Traced.log_bind, Traced.log_pure, List.append_nil, List.mem_append] at hu
@@ -1383,28 +1425,28 @@ private theorem chainEnds_log_inDomain {p : Params} (seed : Bytes) {j g : Nat}
 private theorem wotsPkFromSig_log_inDomain {p : Params} (seed : Bytes) {j g : Nat}
     (hj : j < p.d) (hg : g < 2 ^ (p.h - (p.heights.take j).sum)) (P ctr vals : Bytes) :
     ∀ u ∈ (wotsPkFromSig p seed j g P ctr vals).log,
-      ∃ a payload, a.InDomain p ∧ u = tweakInput seed a payload := by
+      ∃ a payload, a.InDomain p ∧ a ≠ .params ∧ u = tweakInput seed a payload := by
   intro u hu
   unfold wotsPkFromSig at hu
   simp only [Traced.log_bind, hash_log] at hu
   cases hcs : digits p (hash (wotsDigestInput seed j g P ctr)).val with
   | none =>
     simp only [hcs, Traced.log_pure, List.append_nil, List.mem_singleton] at hu
-    exact ⟨.wotsDigest j g, P ++ ctr, ⟨hj, hg⟩, hu⟩
+    exact ⟨.wotsDigest j g, P ++ ctr, ⟨hj, hg⟩, (fun h => by cases h), hu⟩
   | some cs =>
     simp only [hcs, Traced.log_bind, Traced.log_pure, th_log, List.append_nil, List.mem_append,
       List.mem_singleton] at hu
     rcases hu with rfl | hu1 | rfl
-    · exact ⟨.wotsDigest j g, P ++ ctr, ⟨hj, hg⟩, rfl⟩
+    · exact ⟨.wotsDigest j g, P ++ ctr, ⟨hj, hg⟩, (fun h => by cases h), rfl⟩
     · exact chainEnds_log_inDomain seed hj hg cs vals 0 (by rw [digits_length hcs]; omega)
         (digits_lt hcs) u hu1
-    · exact ⟨.wotsPk j g, _, ⟨hj, hg⟩, rfl⟩
+    · exact ⟨.wotsPk j g, _, ⟨hj, hg⟩, (fun h => by cases h), rfl⟩
 
 private theorem forsTops_log_inDomain {p : Params} (hv : p.Valid) (seed : Bytes)
     {g0 : Nat} (hg0 : g0 < 2 ^ p.h) (dg : Bytes) :
     ∀ (i : Nat) (fs : List ForsPart), i + fs.length ≤ p.k →
       ∀ u ∈ (forsTops p seed g0 dg i fs).log,
-        ∃ a payload, a.InDomain p ∧ u = tweakInput seed a payload
+        ∃ a payload, a.InDomain p ∧ a ≠ .params ∧ u = tweakInput seed a payload
   | _, [], _, _, hu => by simp [forsTops] at hu
   | i, f :: fs, hlen, u, hu => by
     have hfq := hv.fq_lt
@@ -1413,20 +1455,21 @@ private theorem forsTops_log_inDomain {p : Params} (hv : p.Valid) (seed : Bytes)
       List.append_nil, List.mem_append, List.mem_singleton] at hu
     rcases hu with rfl | hu1 | hu2
     · have h0 := Adrs.fors_node_inDomain hv hg0 (Nat.zero_le _) hi (forsIndex_lt p dg i)
-      exact ⟨.forsTree g0 0 (i * 2 ^ p.a + forsIndex p dg i), f.sk, by simpa [shift] using h0, rfl⟩
+      exact ⟨.forsTree g0 0 (i * 2 ^ p.a + forsIndex p dg i), f.sk,
+        by simpa [shift] using h0, (fun h => by cases h), rfl⟩
     · refine climb_log_inDomain seed (forsAdrs g0) (sched (p.a - 1) p.fq) (i * 2 ^ p.a + forsIndex p dg i) ?_ _ _ u hu1
       intro k m hk rfl
       have hfq' : 2 * p.fq ≤ p.a - 1 := by omega
       have hk' : k < p.a - 1 - p.fq := by rwa [sched_length (p.a - 1) p.fq hfq'] at hk
       rw [sched_take_sum (p.a - 1) p.fq (k + 1) hfq', Nat.min_eq_left (by omega)]
-      exact Adrs.fors_node_inDomain hv hg0 (by omega) hi (forsIndex_lt p dg i)
+      exact ⟨Adrs.fors_node_inDomain hv hg0 (by omega) hi (forsIndex_lt p dg i), fun h => by cases h⟩
     · exact forsTops_log_inDomain hv seed hg0 dg (i + 1) fs (by simp at hlen; omega) u hu2
 
 private theorem layers_log_inDomain {p : Params} (hv : p.Valid) (seed : Bytes)
     {idx : Nat} (hidx : idx < 2 ^ p.h) (Ls : List LayerPart) (P0 : Bytes)
     (hLlen : Ls.length = p.trees.length) :
     ∀ u ∈ (layers p seed idx 0 0 p.trees Ls P0).log,
-      ∃ a payload, a.InDomain p ∧ u = tweakInput seed a payload := by
+      ∃ a payload, a.InDomain p ∧ a ≠ .params ∧ u = tweakInput seed a payload := by
   intro u hlay
   have hd_cases : p.d = 1 ∨ p.d = 2 := by have := hv.d_pos; have := hv.d_le; omega
   rcases hd_cases with hd1 | hd2
@@ -1466,6 +1509,7 @@ private theorem layers_log_inDomain {p : Params} (hv : p.Valid) (seed : Bytes)
                     intro k m hk rfl
                     have hk' : k < h0 - q0 := by rwa [sched_length h0 q0 hok.2] at hk
                     rw [sched_take_sum h0 q0 (k + 1) hok.2, Nat.min_eq_left (by omega)]
+                    refine ⟨?_, fun h => by cases h⟩
                     simpa [treeAdrs, hh, hq_eq] using
                       Adrs.tree_node_inDomain (p := p) (j := 0) (tr := 0) (t := k + 1) (pos := idx)
                         (by omega) (Nat.two_pow_pos _) (by omega)
@@ -1528,6 +1572,7 @@ private theorem layers_log_inDomain {p : Params} (hv : p.Valid) (seed : Bytes)
                             have hq0' : 2 * q0 ≤ h0 - 1 := by omega
                             have hk' : k < h0 - 1 - q0 := by rwa [sched_length (h0 - 1) q0 hq0'] at hk
                             rw [sched_take_sum (h0 - 1) q0 (k + 1) hq0', Nat.min_eq_left (by omega)]
+                            refine ⟨?_, fun h => by cases h⟩
                             simpa [treeAdrs, hh, hq_eq, g1] using
                               Adrs.tree_node_inDomain (p := p) (j := 0) (tr := g1) (t := k + 1)
                                 (pos := idx % 2 ^ h0) (by omega) hg1_dom (by omega)
@@ -1547,33 +1592,39 @@ private theorem layers_log_inDomain {p : Params} (hv : p.Valid) (seed : Bytes)
                               intro k m hk rfl
                               have hk' : k < h1 - q1 := by rwa [sched_length h1 q1 hok1.2] at hk
                               rw [sched_take_sum h1 q1 (k + 1) hok1.2, Nat.min_eq_left (by omega)]
+                              refine ⟨?_, fun h => by cases h⟩
                               simpa [treeAdrs, hh, hq_eq] using
                                 Adrs.tree_node_inDomain (p := p) (j := 1) (tr := 0) (t := k + 1)
                                   (pos := g1) (by omega) (Nat.two_pow_pos _) (by omega)
                                   (by simp [hh, hq_eq]; omega) (by simp [hh, hq_eq]; exact hok1.2)
                                   (by simp [hh]; exact hg1_lt)
 
-/-- Every hash input in `(verifyT p pk ctx msg sig).log` has the form `tweakInput (pk.take 16) a payload`
-with `a.InDomain p`. -/
+/-- Every hash input in `(verifyT p pk ctx msg sig).log` is either the step-0 seed-derivation input
+`bindInput p (pk.take 16)` (type 9) or `tweakInput (boundSeed p (pk.take 16)) a payload` with
+`a.InDomain p` and `a ≠ .params`. -/
 theorem verifyT_log_inDomain {p : Params} {pk ctx msg sig : Bytes} :
     ∀ u ∈ (verifyT p pk ctx msg sig).log,
-      ∃ a payload, a.InDomain p ∧ u = tweakInput (pk.take 16) a payload := by
+      u = bindInput p (pk.take 16) ∨
+      ∃ a payload, a.InDomain p ∧ a ≠ .params ∧
+        u = tweakInput (boundSeed p (pk.take 16)) a payload := by
   intro u hu
   unfold verifyT at hu
   split at hu
   · rename_i hcond
     have hv := (Params.valid_iff p).mp hcond.1
     have hwf := parse_wellFormed p sig hcond.2.2.2
-    simp only [Traced.log_bind, hash_log] at hu
-    split at hu
-    · simp only [Traced.log_bind, Traced.log_pure, List.append_nil, List.mem_append,
-        List.mem_singleton] at hu
-      rcases hu with rfl | hfors | hlay
-      · exact ⟨.msgDigest, _, trivial, rfl⟩
-      · exact forsTops_log_inDomain hv _ (leafIndex_lt p _) _ 0 _ (by rw [hwf.2.2.1]; omega) u hfors
-      · exact layers_log_inDomain hv _ (leafIndex_lt p _) _ _ hwf.2.2.2.2.1 u hlay
-    · simp only [Traced.log_pure, List.append_nil, List.mem_singleton] at hu
-      exact ⟨.msgDigest, _, trivial, hu⟩
+    simp only [Traced.log_bind, boundSeedT_val, boundSeedT_log, hash_log,
+      List.mem_append, List.mem_singleton] at hu
+    rcases hu with rfl | hrest
+    · exact Or.inl rfl
+    · split at hrest
+      · simp only [Traced.log_bind, Traced.log_pure, List.append_nil, List.mem_append] at hrest
+        rcases hrest with rfl | hfors | hlay
+        · exact Or.inr ⟨.msgDigest, _, trivial, (fun h => by cases h), rfl⟩
+        · exact Or.inr (forsTops_log_inDomain hv _ (leafIndex_lt p _) _ 0 _ (by rw [hwf.2.2.1]; omega) u hfors)
+        · exact Or.inr (layers_log_inDomain hv _ (leafIndex_lt p _) _ _ hwf.2.2.2.2.1 u hlay)
+      · simp only [Traced.log_pure, List.not_mem_nil, or_false] at hrest
+        exact Or.inr ⟨.msgDigest, _, trivial, (fun h => by cases h), hrest⟩
   · simp at hu
 
 end Security

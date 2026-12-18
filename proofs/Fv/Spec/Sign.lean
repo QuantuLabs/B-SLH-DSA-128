@@ -36,10 +36,11 @@ def treeTop (p : Params) (seed skSeed : Bytes) (j tr hj qj : Nat) : Bytes :=
   (treeNode seed (treeAdrs j tr) (wotsLeaf p seed skSeed j tr hj) (sched (hj - 1) qj).reverse 0).val ++
     (treeNode seed (treeAdrs j tr) (wotsLeaf p seed skSeed j tr hj) (sched (hj - 1) qj).reverse 1).val
 
-/-- `PK.root`: the root of the single tree of the top layer. -/
+/-- `PK.root`: the root of the single tree of the top layer, computed with `PK.seed′ = boundSeed p seed`. -/
 def pkRoot (p : Params) (seed skSeed : Bytes) : Bytes :=
+  let seed' := boundSeed p seed
   let t := p.trees.getLast?.getD (0, 0)
-  treeRoot p seed skSeed (p.d - 1) 0 t.1 t.2
+  treeRoot p seed' skSeed (p.d - 1) 0 t.1 t.2
 
 /-- The secret value of FORS leaf `m` (`m = i·2^a + x` for leaf `x` of tree `i`) of instance `g0`. -/
 def forsSecret (seed skSeed : Bytes) (g0 m : Nat) : Bytes := (th seed (.forsPrf g0 m) skSeed).val
@@ -79,14 +80,15 @@ def signLayers (p : Params) (seed skSeed : Bytes) (wctr : Nat → Nat → Bytes 
       signLayers p seed skSeed wctr idx (j + 1) (s + hj) ts (treeTop p seed skSeed j tr hj qj)
 
 /-- The signature fields for `msg` under `ctx` with randomizer `R` and message counter `ctr`, for the key
-`(SK.seed, PK.seed)`. -/
+`(SK.seed, PK.seed)`, using the bound seed `PK.seed′ = boundSeed p seed`. -/
 def sign (p : Params) (seed skSeed R ctr : Bytes) (wctr : Nat → Nat → Bytes → Bytes) (ctx msg : Bytes) :
     SigParts :=
-  let dg := (hash (msgInput seed (pkRoot p seed skSeed) R ctx msg ctr)).val
+  let seed' := boundSeed p seed
+  let dg := (hash (msgInput seed' (pkRoot p seed skSeed) R ctx msg ctr)).val
   let idx := leafIndex p dg
   { r := R
     ctr := ctr
-    fors := signFors p seed skSeed idx dg 0 p.k
-    layers := signLayers p seed skSeed wctr idx 0 0 p.trees (forsMsg p seed skSeed idx) }
+    fors := signFors p seed' skSeed idx dg 0 p.k
+    layers := signLayers p seed' skSeed wctr idx 0 0 p.trees (forsMsg p seed' skSeed idx) }
 
 end Fv

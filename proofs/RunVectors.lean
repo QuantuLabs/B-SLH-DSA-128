@@ -52,6 +52,24 @@ private def ok (r : Except String α) : IO α :=
 
 private def flipBit (x : Bytes) (pos : Nat) (mask : UInt8) : Bytes := x.set pos (x[pos]! ^^^ mask)
 
+private def paramMutations (p : Params) : List (String × Params) :=
+  let bumpNat (label : String) (v : Nat) (set : Nat → Params) : List (String × Params) :=
+    (if v > 0 then [(s!"{label} - 1", set (v - 1))] else []) ++ [(s!"{label} + 1", set (v + 1))]
+  let bumpList (label : String) (xs : List Nat) (set : List Nat → Params) : List (String × Params) :=
+    (List.range xs.length).flatMap fun j =>
+      let v := xs.getD j 0
+      (if v > 0 then [(s!"{label}_{j} - 1", set (xs.set j (v - 1)))] else []) ++
+        [(s!"{label}_{j} + 1", set (xs.set j (v + 1)))]
+  bumpNat "k" p.k (fun v => { p with k := v }) ++
+  bumpNat "a" p.a (fun v => { p with a := v }) ++
+  bumpNat "fq" p.fq (fun v => { p with fq := v }) ++
+  bumpNat "z" p.z (fun v => { p with z := v }) ++
+  bumpNat "lgw" p.lgw (fun v => { p with lgw := v }) ++
+  bumpNat "l" p.l (fun v => { p with l := v }) ++
+  bumpNat "T" p.T (fun v => { p with T := v }) ++
+  bumpList "h" p.heights (fun xs => { p with heights := xs }) ++
+  bumpList "q" p.quats (fun xs => { p with quats := xs })
+
 /-- Checks one vector line; returns the number of rejected mutations. -/
 def checkLine (line : String) : IO Nat := do
   let j ← ok (Json.parse line)
@@ -83,6 +101,9 @@ def checkLine (line : String) : IO Nat := do
      ("signature extended", pk, ctx, msg, sig ++ [0])]
   for (what, pk', ctx', msg', sig') in others do
     if verify p pk' ctx' msg' sig' then throw (IO.userError s!"{name}: {what} accepted")
+    rejected := rejected + 1
+  for (what, p') in paramMutations p do
+    if verify p' pk ctx msg sig then throw (IO.userError s!"{name}: parameter {what} accepted")
     rejected := rejected + 1
   IO.println s!"PASS {name}: accepted with {run.log.length} hash evaluations, {rejected} mutations rejected"
   return rejected

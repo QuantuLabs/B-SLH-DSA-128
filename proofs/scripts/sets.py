@@ -40,7 +40,7 @@ def closed_forms(s):
     d = len(s["heights"])
     size = 20 + 16 * s["k"] * (1 + s["a"] + s["fq"]) + sum(
         4 + 16 * s["l"] + 16 * (h + q) for h, q in zip(s["heights"], s["quats"]))
-    calls = 1 + s["k"] * (s["a"] - s["fq"]) + sum(
+    calls = 2 + s["k"] * (s["a"] - s["fq"]) + sum(
         s["T"] + 2 + h - q for h, q in zip(s["heights"], s["quats"])) - (d - 1)
     return size, calls
 

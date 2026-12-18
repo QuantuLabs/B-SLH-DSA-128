@@ -154,25 +154,203 @@ def aeneas_env():
     return dict(os.environ, LEAN_PATH=os.pathsep.join(map(str, roots)))
 
 
+REQUIRED_MODULES = (
+    "Fv.Theorems.Binding",
+    "Fv.Security.Correctness",
+    "Fv.Security.EagerLazy",
+    "Fv.Security.UniformOracle",
+    "Fv.Security.Statements",
+)
+
+PROVED_THEOREMS = [
+    "Fv.Sha256.hash_empty",
+    "Fv.Sha256.hash_abc",
+    "Fv.Sha256.hash_two_block",
+    "Fv.Adrs.encode_injective_on_domain",
+    "Fv.Adrs.encode_ne_of_type_ne",
+    "Fv.Adrs.encode_params",
+    "Fv.tweakInput_ne_of_type_ne",
+    "Fv.tweakInput_ne_bindInput",
+    "Fv.bindInput_inj",
+    "Fv.Adrs.tree_nodes_distinct",
+    "Fv.Adrs.fors_nodes_distinct",
+    "Fv.climb_sched_adrs",
+    "Fv.tweakInput_ne_hmac",
+    "Fv.wotsDigestInput_inj",
+    "Fv.msgInput_inj",
+    "Fv.digits_dominance",
+    "Fv.digits_determined",
+    "Fv.chain_add",
+    "Fv.chain_binding",
+    "Fv.wots_forgery_signed",
+    "Fv.wots_forgery_unused",
+    "Fv.sched_sum",
+    "Fv.sched_length",
+    "Fv.pathLen_sched",
+    "Fv.sched_take_sum",
+    "Fv.climb_authPath",
+    "Fv.climbTop_authPath",
+    "Fv.climb_binding",
+    "Fv.climb_binding_pair",
+    "Fv.climbTop_binding_pair",
+    "Fv.layerTop_binding",
+    "Fv.forsMsg_binding",
+    "Fv.forsIndex_eq_bits",
+    "Fv.leafIndex_eq_bits",
+    "Fv.zeroOK_iff",
+    "Fv.verify_zero_bits",
+    "Fv.fors_node_index",
+    "Fv.fors_slot",
+    "Fv.verify_wrong_length",
+    "Fv.parse_wellFormed",
+    "Fv.parse_bytes",
+    "Fv.parse_of_wellFormed",
+    "Fv.SigParts.bytes_length",
+    "Fv.verify_hashCalls",
+    "Fv.Params.sigLen_eq",
+    "Fv.Sets.checked",
+    "Fv.sign_complete",
+    "Fv.sign_complete_honest",
+    "Fv.Params.enc_length",
+    "Fv.Params.enc_B34_37C",
+    "Fv.Params.enc_B32_37",
+    "Fv.Params.decode_enc",
+    "Fv.Params.enc_injective",
+    "Fv.bindInput_injective",
+    "Fv.boundSeed_sep",
+    "Fv.verifyT_log_tail_tweakInput",
+    "Fv.verifyT_log_tail_take16",
+    "Fv.verifyT_log_mem",
+    "Fv.verifyT_tail_first16_ne",
+    "Fv.verifyT_log_disjoint",
+    "Fv.verifyT_sep",
+    "Fv.pkRoot_eq_trunc_honestRootInput",
+    "Fv.verifyT_accept_root_preimage",
+    "Fv.cross_set_forgery",
+    "Fv.cross_set_replay",
+]
+
+REFINE_THEOREMS = [
+    "Fv.Refine.is_valid_refines",
+    "Fv.Refine.signature_len_refines",
+    "Fv.Refine.hash_calls_refines",
+    "Fv.Refine.height_refines",
+    "Fv.Refine.set_adrs_spec",
+    "Fv.Refine.set_b7_spec",
+    "Fv.Refine.set_b8_spec",
+    "Fv.Refine.write_adrs_encode",
+    "Fv.Refine.words_bits_refines",
+    "Fv.Refine.words_wots_sum_refines",
+]
+
+LOOP_THEOREMS = [
+    "Fv.Loop.chainFn_eq",
+    "Fv.Loop.climbFn_eq",
+]
+
+SECURITY_THEOREMS = [
+    "Fv.Security.suf_cma_extraction",
+    "Fv.Security.euf_cma_extraction",
+    "Fv.Security.wots_layer_extract",
+    "Fv.Security.rawDigits_eq_implies_take16_eq",
+    "Fv.Security.verifyT_log_inDomain",
+    "Fv.Security.fors_fixed_transcript_count_32",
+    "Fv.Security.fors_fixed_transcript_prob",
+    "Fv.Security.fors_avg_binomial_nat",
+    "Fv.Security.fors_avg_binomial",
+    "Fv.Security.fors_binomial_le_touchard",
+    "Fv.Security.epsBin_mono",
+    "Fv.Security.epsBin_gt_poisson_example",
+    "Fv.Security.evalVerify_sound",
+    "Fv.Security.rom_suf_cma_security",
+    "Fv.Security.rom_suf_cma_security_touchard",
+    "Fv.Security.rom_suf_cma_security_rand_bind",
+    "Fv.Security.boundSeed_mkHashModel",
+    "Fv.Security.sign_mkHashModel",
+    "Fv.Security.pkRoot_mkHashModel",
+    "Fv.Security.tweakInput_inDomain_inj",
+    "Fv.Security.verifyT_log_length_le",
+    "Fv.Security.verifyT_deterministicTrace",
+    "Fv.Security.Dist.prob_unifDigestVec_trunc_le",
+    "Fv.Security.Dist.prob_unifSecret_eq_le",
+    "Fv.Security.prob_hidden_hit_le",
+    "Fv.Security.Dist.prob_unifDigestVec_digestHit",
+    "Fv.Security.expect_unifValidDigests_fixedProb",
+    "Fv.Security.all_production_sets_fors_cap",
+    "Fv.Security.B34_37C_touchard_exact",
+    "Fv.Security.B34_37C_fors_exact",
+    "Fv.Security.B34_37C_fors_cap",
+    "Fv.Security.B34_37C_combined_cap",
+    "Fv.Security.B34_37C_fors_2Q_cap",
+    "Fv.Security.B34_37C_fors_4Q_cap",
+    "Fv.Security.B32_37_touchard_exact",
+    "Fv.Security.B32_37_fors_exact",
+    "Fv.Security.B32_37_fors_cap",
+    "Fv.Security.B32_37_combined_cap",
+    "Fv.Security.B32_37_fors_2Q_cap",
+    "Fv.Security.B32_37_fors_4Q_cap",
+    "Fv.Security.B34_37C_suf_cma",
+    "Fv.Security.B34_37C_suf_cma_tight",
+    "Fv.Security.B32_37_suf_cma",
+    "Fv.Security.B32_37_suf_cma_tight",
+    "Fv.Security.sufCmaGame_eq_full",
+    "Fv.Security.tmpHashModel_detReal_eq_mkHashModel",
+    "Fv.Security.sufCmaGame_faithful_complete",
+    "Fv.Security.replayAdv_verifies_in_game",
+    "Fv.Security.replayAdv_loses",
+    "Fv.Security.B34_37C_validPubTable_nonempty",
+    "Fv.Security.B32_37_validPubTable_nonempty",
+    "Fv.Security.sampleOracle_split",
+    "Fv.Security.sampleOracle_extract",
+    "Fv.Security.eager_eq_lazy_oracle",
+    "Fv.Security.prob_eager_eq_lazy_oracle",
+    "Fv.Security.expect_unifDigestVec_split_z",
+    "Fv.Security.sampleCtrTrace_eq_rej_valid",
+    "Fv.Security.verifyT_accept_wotsDigest_ok",
+    "Fv.Security.rom_suf_cma_security_real_msg_ctr_with_rej",
+    "Fv.Security.rom_suf_cma_security_real_msg_ctr",
+    "Fv.Security.rom_suf_cma_security_uniform_pub",
+    "Fv.Security.rom_suf_cma_security_uniform_pub_touchard",
+    "Fv.Security.B34_37C_suf_cma_uniform_pub_tight",
+    "Fv.Security.B34_37C_suf_cma_uniform_pub",
+    "Fv.Security.B32_37_suf_cma_uniform_pub_tight",
+    "Fv.Security.B32_37_suf_cma_uniform_pub",
+    "Fv.Security.pinned_enc_def",
+    "Fv.Security.pinned_boundSeed_def",
+    "Fv.Security.pinned_ValidPubTable_def",
+    "Fv.Security.pinned_epsBin_def",
+    "Fv.Security.pinned_epsTouchard_def",
+    "Fv.Security.pinned_finishVerify_def",
+    "Fv.Security.pinned_realInner_def",
+    "Fv.Security.pinned_sufCmaGame_def",
+    "Fv.Security.pinned_sufCmaGameRandBind_def",
+    "Fv.Security.pinned_sufCmaGameRealMsgCtr_def",
+    "Fv.Security.pinned_sufCmaGameUniformPub_def",
+    "Fv.Security.pinned_suf_cma_extraction",
+    "Fv.Security.pinned_euf_cma_extraction",
+    "Fv.Security.pinned_fors_avg_binomial",
+    "Fv.Security.pinned_fors_binomial_le_touchard",
+    "Fv.Security.pinned_rom_suf_cma_security",
+    "Fv.Security.pinned_rom_suf_cma_security_touchard",
+    "Fv.Security.pinned_rom_suf_cma_security_rand_bind",
+    "Fv.Security.pinned_B34_37C_suf_cma",
+    "Fv.Security.pinned_B32_37_suf_cma",
+    "Fv.Security.pinned_boundSeed_sep",
+    "Fv.Security.pinned_cross_set_forgery",
+    "Fv.Security.pinned_sufCmaGame_faithful_complete",
+    "Fv.Security.pinned_replayAdv_verifies_in_game",
+    "Fv.Security.pinned_replayAdv_loses",
+    "Fv.Security.pinned_eager_eq_lazy_oracle",
+    "Fv.Security.pinned_rom_suf_cma_security_real_msg_ctr",
+    "Fv.Security.pinned_rom_suf_cma_security_uniform_pub",
+    "Fv.Security.pinned_B34_37C_suf_cma_uniform_pub",
+    "Fv.Security.pinned_B32_37_suf_cma_uniform_pub",
+]
+
+
 def listed_theorems():
-    """The names in the first column of the "Proved" and "Security" tables of LEAN.md."""
-    text = (REPO / "LEAN.md").read_text()
-    if "\n## Proved" not in text:
-        sys.exit("LEAN.md has no Proved section")
-    if "\n## Security" not in text:
-        sys.exit("LEAN.md has no Security section")
-    sections = [
-        text.split("\n## Proved", 1)[1].split("\n## ", 1)[0],
-        text.split("\n## Security", 1)[1].split("\n## ", 1)[0].split("\n### ", 1)[0],
-    ]
-    names = []
-    for section in sections:
-        for line in section.splitlines():
-            if line.startswith("|"):
-                names += re.findall(r"`([A-Za-z_][\w.']*)`", line.split("|")[1])
-    if not names:
-        sys.exit("LEAN.md lists no theorems")
-    return names
+    """The audited theorems of the v0.3 proof suite."""
+    return PROVED_THEOREMS + REFINE_THEOREMS + LOOP_THEOREMS + SECURITY_THEOREMS
 
 
 def main():
@@ -195,8 +373,9 @@ def main():
     if '"-DwarningAsError=true"' not in lakefile:
         sys.exit("lakefile.toml does not make warnings errors")
     modules = [".".join(p.with_suffix("").parts) for p in sources if p.suffix == ".lean"]
-    if "Fv.Security.Statements" not in modules:
-        sys.exit("Fv/Security/Statements.lean is missing")
+    for req in REQUIRED_MODULES:
+        if req not in modules:
+            sys.exit(f"{req} is missing")
     print(f"Source scan passed: {len(sources)} files.", flush=True)
 
     check_extracted()

@@ -2,10 +2,11 @@ import Fv.Theorems.Shape
 
 /-! # Addresses (theorem group a)
 
-On the domain allowed by the parameter limits, the 12-byte address encoding is injective; the eight
-roles never share an encoding; the nodes of a tree, addressed by level and `p >> s(t)`, are in the domain,
-so two different nodes of one tree, at quaternary or binary levels, never share an address; and the HMAC
-key blocks of the signer never carry an address where a scheme hash input carries it. -/
+On the domain allowed by the parameter limits, the 12-byte address encoding is injective; the nine
+roles (type 4 not used, type 9 for parameter binding) never share an encoding; the nodes of a tree,
+addressed by level and `p >> s(t)`, are in the domain, so two different nodes of one tree, at quaternary
+or binary levels, never share an address; and the HMAC key blocks of the signer never carry an address
+where a scheme hash input carries it. -/
 
 namespace Fv
 namespace Adrs
@@ -18,8 +19,16 @@ theorem encode_eq (a : Adrs) : a.encode =
 theorem encode_length (a : Adrs) : a.encode.length = 12 := by
   simp [encode_eq, be_length]
 
-theorem type_le (a : Adrs) : a.type ≤ 8 := by
+theorem type_le (a : Adrs) : a.type ≤ 9 := by
   cases a <;> simp [type, fields]
+
+theorem type_eq_nine_iff (a : Adrs) : a.type = 9 ↔ a = .params := by
+  cases a <;> simp [type, fields]
+
+/-- `ADRS(9)` in hexadecimal: `09 00 00 00 00 00 01 00 00 00 00 00` (SPEC "Parameter binding"). -/
+theorem encode_params :
+    Adrs.params.encode = [0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00] := by
+  decide
 
 theorem fields_inj {a b : Adrs} (h : a.fields = b.fields) : a = b := by
   cases a <;> cases b <;> simp_all [fields]
@@ -108,6 +117,7 @@ theorem InDomain.fits {p : Params} (hv : p.Valid) {a : Adrs} (ha : a.InDomain p)
   | forsPrf g m =>
     obtain ⟨h1, h2⟩ := ha
     exact ⟨by decide, Nat.lt_of_lt_of_le h1 (pow_le_40 hv 0), by decide, Nat.lt_of_lt_of_le h2 hv.ka_le⟩
+  | params => exact ⟨by decide, by decide, by decide, by decide⟩
 
 /-- For valid parameters, the address encoding is injective on the addresses the parameters can use. -/
 theorem encode_injective_on_domain {p : Params} (hv : p.valid = true) {a b : Adrs}
@@ -180,7 +190,7 @@ theorem hmacBlock_not_adrs (pad : UInt8) (hpad : pad = 0x36 ∨ pad = 0x5c) (key
   unfold Adrs.type at ht
   simp only [be, List.nil_append, List.cons_append, List.head?_cons,
     List.replicate_succ, Option.some.injEq] at h0
-  have key : ∀ t, t ≤ 8 → (0x36 : UInt8) ≠ UInt8.ofNat (t % 256) ∧ (0x5c : UInt8) ≠ UInt8.ofNat (t % 256) := by
+  have key : ∀ t, t ≤ 9 → (0x36 : UInt8) ≠ UInt8.ofNat (t % 256) ∧ (0x5c : UInt8) ≠ UInt8.ofNat (t % 256) := by
     decide
   rcases hpad with rfl | rfl
   · exact (key _ ht).1 h0
