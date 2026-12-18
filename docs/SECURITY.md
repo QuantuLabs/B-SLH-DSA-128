@@ -19,9 +19,11 @@ with parameters nobody else has reviewed.
 After q signatures, the chance that one hash query of the adversary yields a
 forgery through reused FORS keys is
 
-    eps(q) = Σ_g Pois(g; q/2^h) · (1 − (1 − 2^−a)^g)^k · 2^−z
+    eps(q) = Σ_g Bin(g; q, 2^−h) · (1 − (1 − 2^−a)^g)^k · 2^−z
 
-`tools/params.py` evaluates it; `tools/security_checks.py` compares it with a
+(`epsBin` in [LEAN.md](../LEAN.md)). `tools/params.py` evaluates its Poisson
+form, Pois(g; q/2^h) in place of Bin(g; q, 2^−h), which agrees with it to
+0.001 bit at the sets below; `tools/security_checks.py` compares it with a
 simulation on small parameters (agreement within 0.1 bit) and reproduces the
 133.7 bits of SLH-DSA-128s at 2^64 signatures.
 
@@ -83,8 +85,12 @@ times more. To be replaced by measured signing times.
 
 ## Not yet done
 
-- A written reduction for the assembled scheme (the components have published
-  proofs; SPHINCS+C adds one term for its target-collision notion).
+- A reduction for the scheme itself. [LEAN.md](../LEAN.md) proves in Lean a
+  SUF-CMA bound for an idealised game: one user, a classical adversary, SHA-256
+  as a random oracle whose outputs at the honest public inputs are a fixed
+  table, deterministic signing with an ideal `R` and no counter searches. It
+  does not prove that this game bounds the scheme, nor multi-user or quantum
+  security.
 - Review of the compact ADRS for injectivity across all hash uses.
 - Independent review of the parameter formula with wide-arity trees (arity
   changes cost and size, not the security formula, but this deserves a check).
