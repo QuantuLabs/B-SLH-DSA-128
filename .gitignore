@@ -1,0 +1,21 @@
+# Build output
+target/
+*.so
+__pycache__/
+*.pyc
+
+# Internal working notes, never published
+HANDOFF.md
+audit.md
+*_PROGRESS.md
+.work/
+.claude/
+
+# Keys and local secrets
+*.pem
+*.key
+*-keypair.json
+.env
+
+# OS
+.DS_Store
