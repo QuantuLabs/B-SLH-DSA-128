@@ -56,6 +56,18 @@ leaf `p` is node `p >> s(t)`. "Never panics" covers every input; values are the 
 | `Fv.Loop.chainFn_eq` | two 60-byte buffers alternating by parity, one hash per step: same value and hash inputs as `Fv.chain` |
 | `Fv.Loop.climbFn_eq` | two 108-byte buffers, children at fixed slots, digest into the other buffer: same node and hash inputs as `Fv.climb` (arities 2, 4) |
 
+## Security
+
+Theorems in `Fv/Security/` (pure Lean 4 core, no Mathlib).
+
+| Theorem | Statement | Model | Hypotheses |
+| --- | --- | --- | --- |
+| `Fv.Security.suf_cma_extraction` | an accepting forgery `(ctx*, msg*, sig*)` not produced by the signer triggers one of `TargetCollision` (same-address `Trunc16` collision against a key-determined input, types 0, 1, 2, 3, 5), `WotsPreimage`, `ForsPreimage`, or `ForsSubsetHit` (fresh Type-6 input + zero bits + all FORS leaves opened at `idx*`) | deterministic, any `HashModel` | valid `Params` (`d = 1` or `2`), 16-byte `PK.seed`, deterministic `wctr`, valid signing transcript `qs` |
+| `Fv.Security.euf_cma_extraction` | EUF-CMA corollary of `suf_cma_extraction` when `(ctx*, msg*)` was never signed | deterministic, any `HashModel` | same as `suf_cma_extraction` |
+| `Fv.Security.wots_layer_extract` | single-layer WOTS+C extraction: `TargetCollision` (types 0, 1, 5), `WotsPreimage` (signed or unused key), or exact equality of `(P, ctr, chains)` with the honest signer | deterministic, any `HashModel` | valid `Params`, `(j, g)` in domain, 4-byte `ctr`, `16·l`-byte `chains`, valid `wctr` if signed |
+| `Fv.Security.rawDigits_eq_implies_take16_eq` | two 32-byte WOTS+C digests with equal digits agree on their first 16 bytes (`Trunc16`) | deterministic, pure bits | valid `Params` (`128 ≤ l·lgw ≤ 256`), 32-byte digests |
+| `Fv.Security.verifyT_log_inDomain` | every hash input logged by `verifyT` is `tweakInput (pk.take 16) a payload` with `a.InDomain p` | deterministic, any `HashModel` | none |
+
 ## Assumed
 
 - Lean's kernel and the axioms `propext`, `Classical.choice`, `Quot.sound`.

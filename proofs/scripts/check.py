@@ -154,15 +154,21 @@ def aeneas_env():
 
 
 def listed_theorems():
-    """The names in the first column of the "Proved" table of LEAN.md."""
+    """The names in the first column of the "Proved" and "Security" tables of LEAN.md."""
     text = (REPO / "LEAN.md").read_text()
     if "\n## Proved" not in text:
         sys.exit("LEAN.md has no Proved section")
-    section = text.split("\n## Proved", 1)[1].split("\n## ", 1)[0]
+    if "\n## Security" not in text:
+        sys.exit("LEAN.md has no Security section")
+    sections = [
+        text.split("\n## Proved", 1)[1].split("\n## ", 1)[0],
+        text.split("\n## Security", 1)[1].split("\n## ", 1)[0].split("\n### ", 1)[0],
+    ]
     names = []
-    for line in section.splitlines():
-        if line.startswith("|"):
-            names += re.findall(r"`([A-Za-z_][\w.']*)`", line.split("|")[1])
+    for section in sections:
+        for line in section.splitlines():
+            if line.startswith("|"):
+                names += re.findall(r"`([A-Za-z_][\w.']*)`", line.split("|")[1])
     if not names:
         sys.exit("LEAN.md lists no theorems")
     return names
