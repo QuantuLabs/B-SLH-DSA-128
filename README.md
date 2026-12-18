@@ -3,7 +3,7 @@
 B-SLH-DSA-128 is a stateless hash-based signature scheme derived from SLH-DSA-SHA2-128s (FIPS 205)
 for verification onchain on Solana. It keeps SHA-256 as its only primitive, 16-byte hash values, a
 32-byte public key and the NIST category 1 target, and caps the number of signatures per key, so that
-a 3,692-byte signature verifies in one transaction for about 55,500 compute units. This repository is
+a 3,692-byte signature verifies in one transaction for about 55,600 compute units. This repository is
 the scheme as a building block (specification, verifier crate, Solana program, signer, test vectors,
 proofs), not a wallet.
 
@@ -15,14 +15,17 @@ proofs), not a wallet.
 | Public key, signature | 32 B, 3,692 B | 32 B, 3,692 B |
 | Transaction: key, 32-byte message, signature | 3,940 B of 4,096 | 3,940 B of 4,096 |
 | SHA-256 calls per verification | 430 | 426 |
-| Compute units, median (range) | 55,519 (55,405 to 55,555) | 55,047 (55,003 to 55,138) |
+| Compute units, median (range) | 55,644 (55,527 to 55,681) | 55,071 (55,025 to 55,161) |
 | Signing, 12 / 8 / 4 threads, median (p95) | 29.5 (36.6) / 37.2 (46.6) / 65.9 (80.0) ms | 21.5 (31.8) / 26.9 (36.8) / 46.4 (61.6) ms |
 | Key generation, 12 / 8 / 4 threads | 4.4 / 5.5 / 9.9 s | 2.2 / 2.7 / 5.0 s |
 | Security | category 1 target; best known attack about 2^127.8 SHA-256 evaluations up to the budget | the same |
 
-- Compute units, measured here with `bash scripts/bench.sh`: LiteSVM 0.18, program built with the
-  Solana platform tools v1.57, 16 signatures per set, each in one version-1 transaction. A local Agave
-  4.5 validator reports the same compute units for the same transactions (`bash scripts/localnet.sh`).
+- Compute units and transaction bytes, measured here with `bash scripts/bench.sh`: LiteSVM 0.18, a
+  26,280-byte program built with the Solana platform tools v1.57, 16 signatures per set, each in one
+  version-1 transaction (the median is the higher of the two middle values). A signature read from an
+  account under a 255-byte context takes 55,767 (`B34_37C`) and 55,219 (`B32_37`) units. A local Agave
+  4.5.0-rc.1 validator reports the same compute units for the same transactions
+  (`bash scripts/localnet.sh`).
 - Signing and key generation, measured on an idle Apple M3 Pro (12 cores: 6 performance,
   6 efficiency), hedged signing with every signer check, 100 signatures:
   `cargo run --release -p slh-dsa-fv-sign --example keytime -- B34_37C 12,8,4 100`. The checks take
@@ -39,14 +42,14 @@ Phones (estimate, from per-core SHA-256 rates measured on an Android arm64 virtu
 published chip data): key generation takes 6 to 11 s for `B34_37C` and 3 to 5 s for `B32_37` on a
 recent flagship Android phone, 12 to 17 s and 6 to 9 s on an iPhone with the A17 Pro chip. A
 `B34_37C` signature takes about 40 to 80 ms on the flagship and 75 to 130 ms on the iPhone, all cores
-used; these signing estimates predate the signer checks and are scaled by 1.9 for them. Phones without
+used, counting the signer checks as 1.9 times the work of an unchecked signature. Phones without
 SHA-256 instructions need minutes for key generation.
 
 ## Compared with other post-quantum signatures verified on Solana
 
 | Scheme, verifier | Compute units | Signature + public key | Transactions | `B34_37C` uses | Rests on |
 | --- | --- | --- | --- | --- | --- |
-| B-SLH-DSA-128 `B34_37C`, this repository | 55,519, measured here | 3,692 + 32 B | 1 | | SHA-256 |
+| B-SLH-DSA-128 `B34_37C`, this repository | 55,644, measured here | 3,692 + 32 B | 1 | | SHA-256 |
 | SLH-DSA-SHA2-128s, four open-source verifiers (1) | 334K to 544K | 7,856 + 32 B | 3 (v1) to 12 (legacy) | 83% to 90% fewer units | SHA-256 |
 | ML-DSA-44, Vector by Blueshift (2) | 260K | 2,420 + 1,312 B | 1, computed from sizes | 79% fewer units | module lattices and SHAKE |
 | Falcon-512, Vector by Blueshift (2) | 165K to 175K | 666 + 897 B | 1, computed from sizes | 66% to 68% fewer units | NTRU lattices and SHAKE |
@@ -124,8 +127,8 @@ tokens on one `B34_37C` signature in one version-1 transaction:
 | SPL Token `Transfer` | 4,015 | 57,321 | 60,206 | 830 | 4,150 / 3,825 | 1,660 | 8,300 / 7,650 |
 | SPL Token `TransferChecked` | 4,049 | 57,466 | 60,351 | 828 | 4,140 / 3,816 | 1,656 | 8,280 / 7,631 |
 
-- Bytes, compute units (median of eight transfers) and cost units: measured locally on an Agave 4.5
-  test validator, which reports the same compute units as LiteSVM (`bash scripts/sample.sh`).
+- Bytes, compute units (median of eight transfers) and cost units: measured locally on an Agave
+  4.5.0-rc.1 test validator, which reports the same compute units as LiteSVM (`bash scripts/sample.sh`).
 - Per block: computed, 50 million cost units (the mainnet block limit) or 100 million (twice that)
   divided by the cost units of one transfer. Measured locally by filling the blocks of a local
   validator (`bash scripts/tps.sh`): full blocks held 853 SOL or 830 `Transfer` transfers under
@@ -134,13 +137,15 @@ tokens on one `B34_37C` signature in one version-1 transaction:
 - Per second: computed, transfers per block divided by the slot time, 200 ms (nominal) / 217 ms (the
   mainnet average on 18 December 2026, from `getRecentPerformanceSamples`).
 
-If validators checked the scheme themselves, as typed transaction signers (SIMD-0759) would allow,
-bytes would limit throughput instead. A transfer would take 3,882 bytes, against 3,890 for ML-DSA-44,
-so about 21,000 transfers per second in Anza's post-quantum prototype cluster (computed:
-21,000 × 3,890 / 3,882, from Anza's ML-DSA-44 figure). Anza reports 21,000 per second with ML-DSA-44
-and 11,000 with SLH-DSA-SHA2-128s on that cluster (post on X, 16 December 2026), and about 18,400
-where Falcon-512 signs transactions and block data
-([Anza blog, 3 December 2026](https://www.anza.xyz/blog/solanas-post-quantum-path-in-the-ai-era)).
+If validators checked the scheme themselves, as typed transaction signers would allow
+([SIMD-0759](docs/REFERENCES.md#simd-0759-typed-transaction-signers)), bytes would limit throughput
+instead. A transfer would take 3,882 bytes, against 3,890 for ML-DSA-44, so about 21,000 transfers per
+second in Anza's post-quantum prototype cluster (computed: 21,000 × 3,890 / 3,882, from Anza's
+ML-DSA-44 figure). Anza reports 21,000 per second with ML-DSA-44 and 11,000 with SLH-DSA-SHA2-128s on
+that cluster (post on X, 16 December 2026), and about 18,400 where Falcon-512 signs transactions and
+block data ([Anza blog, 3 December 2026](https://www.anza.xyz/blog/solanas-post-quantum-path-in-the-ai-era));
+these figures are Anza's, not reproduced here
+([REFERENCES](docs/REFERENCES.md#anzas-post-quantum-prototype-cluster)).
 
 ## Use
 
@@ -182,6 +187,10 @@ python3 tools/params.py --named                      # sizes, hash calls, securi
 The reference verifier uses the Python standard library only. It accepts the six vectors with the
 stated number of hash calls and rejects 1,063 changed inputs.
 
+The program's ELF hash (`elf_sha256` in the measurement files) depends on the build path, since the
+build embeds the absolute paths of the checkout and of the cargo home, so a published hash reproduces
+only from the same paths with the same toolchain; its size and compute units do not depend on them.
+
 ## Lean proofs
 
 `proofs/` holds a Lean 4 development: an executable specification of verification; theorems about it
@@ -196,11 +205,11 @@ what is not covered.
 
 ## Status
 
-Specification v0.3, with its implementation, test vectors and measurements. Reviews so far are
+Specification v0.3, with its implementation, test vectors and measurements. All reviews have been
 internal: no third party has reviewed the scheme or the code, and it is not a NIST parameter set. Do not
 protect funds with it before an external review.
 
-## Documents and layout
+## Documents
 
 | Path | Content |
 | --- | --- |
@@ -208,10 +217,19 @@ protect funds with it before an external review.
 | [docs/SECURITY.md](docs/SECURITY.md) | Claim, analysis, signer security, assurance, what is not claimed |
 | [docs/REFERENCES.md](docs/REFERENCES.md) | Annotated sources and the figures taken from them |
 | [LEAN.md](LEAN.md) | Lean proofs: proved, assumed, not covered |
-| `verify/` | `no_std` verifier |
-| `sign/` | Signer, its tests, the `vectors` and `keytime` examples |
-| `program/` | Solana program (Pinocchio) |
-| `bench/`, `localnet/` | LiteSVM benchmark, local-validator run, their measurements |
-| `vectors/` | Test vectors |
-| `tools/` | Reference verifier, parameter and security calculations |
-| `proofs/` | Lean development |
+| [examples/token-transfer/README.md](examples/token-transfer/README.md) | Token-transfer example and its measurements |
+
+## Repository layout
+
+- `verify/`: the `no_std` verifier (package `slh-dsa-fv`).
+- `sign/`: the signer, its tests, and the `vectors` and `keytime` examples.
+- `program/`: the Solana program (Pinocchio), one signature per instruction.
+- `bench/`: the LiteSVM benchmark and its measurements.
+- `localnet/`: the same transactions on a local validator, and their measurements.
+- `examples/token-transfer/`: a program that moves SOL and SPL tokens on one signature, its client,
+  and a native verification-speed comparison.
+- `scripts/`: the SBF build, the benchmark, the local-validator run, the example and the throughput runs.
+- `tools/`: the reference verifier, the parameter and security calculations.
+- `vectors/`: the test vectors.
+- `proofs/`: the Lean development.
+- `docs/`: the specification, the security analysis and the references.

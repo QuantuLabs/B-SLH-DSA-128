@@ -45,7 +45,8 @@ platform tools, the Agave command-line tools and macOS. Cargo runs offline: fetc
 
 `B34_37C`, measured with `bash scripts/sample.sh`: program built with the platform tools v1.57, run in LiteSVM 0.18
 and on a local Agave 4.5.0-rc.1 test validator, which reported the same compute units as LiteSVM for every
-transaction. Eight transfers of each kind, each with a fresh hedged signature.
+transaction. Eight transfers of each kind, each with a fresh hedged signature; the median is the higher of
+the two middle values.
 
 | Transfer | Transaction bytes (of 4,096) | Compute units, median (range) | Of which verification | Cost units |
 | --- | --- | --- | --- | --- |
@@ -64,7 +65,7 @@ transaction. Eight transfers of each kind, each with a fresh hedged signature.
   56,961).
 - A refused request fails with custom error 1. Another amount, destination or wallet, or a replay, changes the
   message; the verifier then rejects the signature at the 19 zero bits of the message digest, which a changed
-  message passes with probability 2^-19 (about one in 524,000): 740 to 788 compute units for the whole
+  message passes with probability 2^−19 (about one in 524,000): 740 to 788 compute units for the whole
   transaction. A signature with its last byte changed costs a full verification: 55,988 to 56,054 units.
 - Creating the recipient's token account in the same transaction does not fit: 4,154 bytes with `Transfer`,
   4,156 with `TransferChecked`. The account is created first, in its own transaction.
