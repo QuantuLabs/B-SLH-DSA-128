@@ -115,4 +115,53 @@ theorem Params.Valid.w_le {p : Params} (hv : p.Valid) : p.w ≤ 256 := by
 
 theorem Params.Valid.w_pos {p : Params} (_ : p.Valid) : 1 ≤ p.w := Nat.one_le_two_pow
 
+/-! ## Bits -/
+
+theorem testBit_toNat (d : Bytes) : ∀ i, i < 8 * d.length →
+    (toNat d).testBit (8 * d.length - 1 - i) = (d.getD (i / 8) 0).toNat.testBit (7 - i % 8) := by
+  induction d with
+  | nil => intro i h; simp at h
+  | cons b bs ih =>
+    intro i hi
+    have hpow : (256 : Nat) ^ bs.length = 2 ^ (8 * bs.length) := by rw [Nat.pow_mul]
+    have hlt : toNat bs < 2 ^ (8 * bs.length) := hpow ▸ toNat_lt bs
+    simp only [List.length_cons] at hi ⊢
+    rw [toNat, hpow, Nat.mul_comm b.toNat, Nat.testBit_two_pow_mul_add _ hlt]
+    by_cases h8 : i < 8
+    · rw [ite_eq_right (by omega)]
+      have : i / 8 = 0 := by omega
+      rw [this, List.getD_cons_zero]
+      congr 1
+      omega
+    · rw [ite_eq_left (by omega)]
+      obtain ⟨i', rfl⟩ : ∃ i', i = i' + 8 := ⟨i - 8, by omega⟩
+      have e1 : (i' + 8) / 8 = i' / 8 + 1 := by omega
+      have e2 : (i' + 8) % 8 = i' % 8 := by omega
+      rw [e1, e2, List.getD_cons_succ, ← ih i' (by omega)]
+      congr 1
+      omega
+
+/-- Bit `i` of `d`, read byte by byte, is bit `i` of its big-endian value. -/
+theorem bit_eq (d : Bytes) (i : Nat) (h : i < 8 * d.length) :
+    bit d i = toNat d / 2 ^ (8 * d.length - 1 - i) % 2 := by
+  rw [bit, ← Nat.toNat_testBit, ← Nat.toNat_testBit, testBit_toNat d i h]
+
+/-- A bit field is the number its bits spell, most significant bit first. -/
+theorem bitsAt_eq_ofBits (d : Bytes) : ∀ (n off : Nat), off + n ≤ 8 * d.length →
+    bitsAt d off n = ofBits ((List.range' off n).map (bit d))
+  | 0, off, _ => by simp [bitsAt, ofBits, Nat.mod_one]
+  | n + 1, off, h => by
+    rw [List.range'_succ, List.map_cons, ofBits, ← bitsAt_eq_ofBits d n (off + 1) (by omega), List.length_map,
+      List.length_range', bit_eq d off (by omega)]
+    unfold bitsAt
+    rw [Nat.mod_pow_succ, Nat.div_div_eq_div_mul, ← Nat.pow_add]
+    have e1 : 8 * d.length - off - (n + 1) + n = 8 * d.length - 1 - off := by omega
+    have e2 : 8 * d.length - (off + 1) - n = 8 * d.length - off - (n + 1) := by omega
+    rw [e1, e2, Nat.mul_comm (2 ^ n)]
+    exact Nat.add_comm _ _
+
+theorem ofBits_eq_zero_iff : ∀ bs : List Nat, ofBits bs = 0 ↔ ∀ b ∈ bs, b = 0
+  | [] => by simp [ofBits]
+  | b :: bs => by simp [ofBits, ofBits_eq_zero_iff bs, Nat.mul_eq_zero]
+
 end Fv

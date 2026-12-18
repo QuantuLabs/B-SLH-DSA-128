@@ -79,6 +79,19 @@ theorem withNode_inj {s1 s2 n1 n2 : Bytes} {slot : Nat} (h1 : 16 * slot ≤ s1.l
   obtain ⟨h', -⟩ := List.append_inj h (by simp only [List.length_append, l1, l2, hn])
   exact (List.append_inj h' (by rw [l1, l2])).2
 
+/-- The children of a parent determine both the node at the slot and its sibling block, when the blocks
+have the same length. -/
+theorem withNode_inj' {s1 s2 n1 n2 : Bytes} {slot : Nat} (hs : s1.length = s2.length)
+    (h1 : 16 * slot ≤ s1.length) (hn : n1.length = n2.length) (h : withNode s1 n1 slot = withNode s2 n2 slot) :
+    s1 = s2 ∧ n1 = n2 := by
+  unfold withNode at h
+  have l1 : (s1.take (16 * slot)).length = 16 * slot := by simp only [List.length_take]; omega
+  have l2 : (s2.take (16 * slot)).length = 16 * slot := by simp only [List.length_take]; omega
+  obtain ⟨h', hd⟩ := List.append_inj h (by simp only [List.length_append, l1, l2, hn])
+  obtain ⟨ht, hn'⟩ := List.append_inj h' (by rw [l1, l2])
+  refine ⟨?_, hn'⟩
+  rw [← List.take_append_drop (16 * slot) s1, ← List.take_append_drop (16 * slot) s2, ht, hd]
+
 theorem tweakInput_inj {seed : Bytes} {a : Adrs} {x y : Bytes} (h : tweakInput seed a x = tweakInput seed a y) :
     x = y :=
   List.append_cancel_left h
@@ -96,6 +109,31 @@ theorem trunc_length (x : Bytes) : (trunc x).length = 16 := by
 
 theorem th_length (seed : Bytes) (a : Adrs) (payload : Bytes) : (th seed a payload).val.length = 16 :=
   trunc_length _
+
+theorem CollidesIn.head {x y : Bytes} {xs ys : List Bytes} (h : Collision x y) : CollidesIn (x :: xs) (y :: ys) :=
+  ⟨x, y, by simp, h⟩
+
+theorem CollidesIn.cons {x y : Bytes} {xs ys : List Bytes} (h : CollidesIn xs ys) : CollidesIn (x :: xs) (y :: ys) :=
+  let ⟨u, v, hm, hc⟩ := h
+  ⟨u, v, List.mem_cons_of_mem _ hm, hc⟩
+
+theorem CollidesIn.append_left {xs ys us vs : List Bytes} (hl : xs.length = ys.length) (h : CollidesIn us vs) :
+    CollidesIn (xs ++ us) (ys ++ vs) :=
+  let ⟨u, v, hm, hc⟩ := h
+  ⟨u, v, by rw [List.zip_append hl]; exact List.mem_append_right _ hm, hc⟩
+
+theorem CollidesIn.append_right {xs ys us vs : List Bytes} (hl : xs.length = ys.length) (h : CollidesIn xs ys) :
+    CollidesIn (xs ++ us) (ys ++ vs) :=
+  let ⟨u, v, hm, hc⟩ := h
+  ⟨u, v, by rw [List.zip_append hl]; exact List.mem_append_left _ hm, hc⟩
+
+theorem climb_val_length (seed : Bytes) (adrs : Nat → Nat → Adrs) :
+    ∀ (bs : List Nat) (t pos : Nat) (node path : Bytes), node.length = 16 →
+      (climb seed adrs bs t pos node path).val.length = 16
+  | [], _, _, _, _, h => h
+  | b :: bs, t, pos, node, path, _ => by
+    rw [climb, Traced.val_bind]
+    exact climb_val_length seed adrs bs _ _ _ _ (th_length ..)
 
 /-- A climb evaluates the hash once per level. -/
 theorem climb_log_length (seed : Bytes) (adrs : Nat → Nat → Adrs) :
@@ -199,6 +237,54 @@ theorem climb_binding (seed : Bytes) (adrs : Nat → Nat → Adrs) :
         (trunc_length _) (by simp only [List.length_drop, pathLen] at p1 ⊢; omega)
         (by simp only [List.length_drop, pathLen] at p2 ⊢; omega) ht h
       exact ⟨u, v, List.mem_cons_of_mem _ hm, hc⟩
+
+/-- Binding of a node with its path: two different (node, path) pairs, of the lengths the verifier reads,
+that climb from the same position to the same node give two distinct inputs with the same truncated hash
+at the same step of the two transcripts. -/
+theorem climb_binding_pair (seed : Bytes) (adrs : Nat → Nat → Adrs) :
+    ∀ (bs : List Nat) (t pos : Nat) (n1 n2 path1 path2 : Bytes),
+      n1.length = 16 → n2.length = 16 → path1.length = pathLen bs → path2.length = pathLen bs →
+      (n1, path1) ≠ (n2, path2) →
+      (climb seed adrs bs t pos n1 path1).val = (climb seed adrs bs t pos n2 path2).val →
+      CollidesIn (climb seed adrs bs t pos n1 path1).log (climb seed adrs bs t pos n2 path2).log
+  | [], _, _, n1, n2, path1, path2, _, _, p1, p2, hne, h => by
+    simp only [pathLen, List.map_nil, List.sum_nil, List.length_eq_zero_iff] at p1 p2
+    subst p1 p2
+    exact absurd (by simpa [climb] using h) (fun e => hne (by rw [e]))
+  | b :: bs, t, pos, n1, n2, path1, path2, l1, l2, p1, p2, hne, h => by
+    simp only [climb, Traced.val_bind, Traced.log_bind, th_val, th_log, List.cons_append,
+      List.nil_append] at h ⊢
+    simp only [pathLen, List.map_cons, List.sum_cons] at p1 p2
+    have hslot : pos % 2 ^ b < 2 ^ b := Nat.mod_lt _ (Nat.two_pow_pos b)
+    have q1 : (path1.take (16 * (2 ^ b - 1))).length = 16 * (2 ^ b - 1) := by
+      simp only [List.length_take]; omega
+    have q2 : (path2.take (16 * (2 ^ b - 1))).length = 16 * (2 ^ b - 1) := by
+      simp only [List.length_take]; omega
+    have r1 : (path1.drop (16 * (2 ^ b - 1))).length = pathLen bs := by
+      simp only [List.length_drop, pathLen]; omega
+    have r2 : (path2.drop (16 * (2 ^ b - 1))).length = pathLen bs := by
+      simp only [List.length_drop, pathLen]; omega
+    by_cases ht : trunc (tweakInput seed (adrs (t + 1) (pos / 2 ^ b))
+        (withNode (path1.take (16 * (2 ^ b - 1))) n1 (pos % 2 ^ b))) =
+        trunc (tweakInput seed (adrs (t + 1) (pos / 2 ^ b))
+          (withNode (path2.take (16 * (2 ^ b - 1))) n2 (pos % 2 ^ b)))
+    · by_cases hx : tweakInput seed (adrs (t + 1) (pos / 2 ^ b))
+          (withNode (path1.take (16 * (2 ^ b - 1))) n1 (pos % 2 ^ b)) =
+          tweakInput seed (adrs (t + 1) (pos / 2 ^ b))
+            (withNode (path2.take (16 * (2 ^ b - 1))) n2 (pos % 2 ^ b))
+      · obtain ⟨hs, hn⟩ := withNode_inj' (q1.trans q2.symm) (by rw [q1]; omega) (by rw [l1, l2])
+          (tweakInput_inj hx)
+        have hd : path1.drop (16 * (2 ^ b - 1)) ≠ path2.drop (16 * (2 ^ b - 1)) := by
+          intro hd
+          apply hne
+          rw [hn, ← List.take_append_drop (16 * (2 ^ b - 1)) path1,
+            ← List.take_append_drop (16 * (2 ^ b - 1)) path2, hs, hd]
+        rw [ht] at h ⊢
+        exact CollidesIn.cons (climb_binding_pair seed adrs bs (t + 1) (pos / 2 ^ b) _ _ _ _ (trunc_length _)
+          (trunc_length _) r1 r2 (fun e => hd (Prod.mk.inj e).2) h)
+      · exact CollidesIn.head ⟨hx, ht⟩
+    · exact CollidesIn.cons (climb_binding_pair seed adrs bs (t + 1) (pos / 2 ^ b) _ _ _ _ (trunc_length _)
+        (trunc_length _) r1 r2 (fun e => ht (Prod.mk.inj e).1) h)
 
 /-- Binding against the signer's tree: a 16-byte node other than leaf `pos` that climbs from `pos` to the
 signer's root, with a path of the length the verifier reads, collides with the signer's own climb. -/
