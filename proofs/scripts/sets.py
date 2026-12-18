@@ -63,7 +63,7 @@ def render(text):
         size, calls = asserted.get(s["name"], closed_forms(s))
         rows.append(f"    ({s['name']}.valid ∧ {s['name']}.sigLen = {size} ∧ {s['name']}.hashCalls = {calls})")
     out.append(" ∧\n".join(rows) + " := by")
-    out += ["  decide", "", "end Fv.Sets", ""]
+    out += [f"  refine ⟨{', '.join(['?_'] * len(sets))}⟩ <;> decide", "", "end Fv.Sets", ""]
     return "\n".join(out)
 
 
