@@ -7,9 +7,6 @@ verification onchain, where a SHA-256 call is cheap and the number and size of
 the calls decide the cost. It is not a NIST parameter set: its keys and
 signatures are not those of FIPS 205.
 
-This version replaces draft v0.2. It binds the parameter set to the key,
-requires checks of the signer's work, and keeps two parameter sets.
-
 ## Overview
 
 The scheme keeps the structure of SLH-DSA. A hypertree of one-time WOTS keys

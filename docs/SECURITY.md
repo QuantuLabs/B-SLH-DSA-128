@@ -11,14 +11,17 @@ The goal is existential unforgeability under chosen-message attack (EUF-CMA) for
 key's signing operations stay within the budget of its parameter set. The claim is that of
 [SPEC](SPEC.md#overview):
 
-> Up to its budget of signing operations per key (2^34, about 17 billion, for B34_37C; 2^32, about 4.3
+> Up to its budget of signing operations per key (2^34, about 17.2 billion, for B34_37C; 2^32, about 4.3
 > billion, for B32_37), counted as in "Signature budget", B-SLH-DSA-128 targets NIST security category 1,
-> like SLH-DSA-SHA2-128s. The best known attack costs about 2^127.8 SHA-256 evaluations, against about
-> 2^127.97 for SLH-DSA-SHA2-128s at 2^64 signatures (about 18 billion billion) under the same accounting.
-> This is a heuristic estimate, not a proved bound.
+> like SLH-DSA-SHA2-128s. The best known attack needs about 2^127.8 hash-oracle queries, against about
+> 2^127.97 for SLH-DSA-SHA2-128s at 2^64 signatures (about 18 billion billion). Both figures count one
+> query per evaluation of a hash function of the scheme, as the SPHINCS+ analysis does: here a query is
+> one SHA-256 call; for SLH-DSA it is one evaluation of the message hash H_msg (two SHA-256 calls) or of a
+> tweakable hash (one). This is a heuristic estimate, not a proved bound.
 
-**Accounting.** The unit is one SHA-256 evaluation by the adversary. Two routes to a forgery are counted,
-each as a probability of success per evaluation:
+**Accounting.** The unit is one query of the adversary: one evaluation of a hash function of the scheme,
+which for B-SLH-DSA-128 is one SHA-256 call. Two routes to a forgery are counted, each as a probability of
+success per query:
 
 - a generic preimage or second preimage of one 16-byte hash output: 2^−128;
 - the FORS+C route of section 3: ε(Q) after Q signing operations.
@@ -34,8 +37,8 @@ The figure is −log2(2^−128 + ε(Q)), computed with `python3 tools/params.py 
 
 **2^127.8 next to 2^127.97.** Both figures are below 128 because the generic route alone gives 128 and
 any other route adds to it. The difference, 0.17 bit, means that the best known attack on B-SLH-DSA-128
-at its budget needs about 11% fewer SHA-256 evaluations than the best known attack on SLH-DSA-SHA2-128s
-at 2^64 signatures (about 18 billion billion). Counted in SHA-256 compressions instead, SLH-DSA-SHA2-128s
+at its budget needs about 11% fewer queries than the best known attack on SLH-DSA-SHA2-128s at 2^64
+signatures (about 18 billion billion). Counted in SHA-256 compressions instead, SLH-DSA-SHA2-128s
 reaches 127.99, since an attempt at its message digest takes three compressions or more (estimate), while
 B-SLH-DSA-128 stays at 127.8: its message digest hashes the counter last, so an attempt can take one
 compression ([Signing](SPEC.md#signing)).
@@ -306,7 +309,7 @@ attacks it stops.
 | WOTS chains of two lengths in one key | No published analysis combines chains of several lengths with the WOTS+C target sum. |
 | Packed addresses: shorter for some types, with a set identifier | Each byte removed saves half a unit per call, but each type would need its own layout and its own injectivity argument, and set identifiers a registry. PK.seed′ binds the set with one call per verification. |
 | Stateful schemes (XMSS, LMS) | Two signatures from one one-time key enable forgeries of any message, and a key restored from a backup or copied to a second device can produce them (SP 800-208, [REFERENCES](REFERENCES.md#nist-sp-800-208-recommendation-for-stateful-hash-based-signature-schemes)). A stateless scheme past its budget loses security gradually instead. |
-| Sets with w = 32 or 64 (lgw 5 or 6) | Shorter WOTS signatures, but 544 to 838 verifier hash calls against 430 (computed with the hash-call formula of SPEC), and a larger loss in the WOTS reduction of Hülsing and Kudinov, which loses a factor w: 5 or 6 bits against 4 for w = 16 ([REFERENCES](REFERENCES.md#recovering-the-tight-security-proof-of-sphincs)). |
+| Sets with w = 32 or 64 (lgw 5 or 6) | WOTS signatures 192 or 320 bytes shorter, but more verifier hash calls: 604 or 908 against 430 for the same counter search of 2^17.9 attempts, 522 or 756 against 386 at the 2^24 attempts that SPEC allows (computed with the hash-call formula of SPEC, with the trees and FORS of B34_37C). A larger loss in the WOTS reduction of Hülsing and Kudinov, which loses a factor w: 5 or 6 bits against 4 for w = 16 ([REFERENCES](REFERENCES.md#recovering-the-tight-security-proof-of-sphincs)). |
 
 ## 6. Parameter binding
 
@@ -326,9 +329,9 @@ probability 2^−128.
   signature reveals, on each chain of a top-layer WOTS key, the value at digit c_i, with Σ c_i = 344. The
   T = 128 verifier asks for digits summing to 352. A forger walks chains forward for free, so it needs an
   input P′ and a counter whose digits are at least c_i on every chain: about 2^104.4 evaluations at the
-  median over keys, 2^102.1 at best. A WOTS signature on a P′ of its choice lets the forger graft its own
-  lower tree and FORS keys and sign any message: a universal forgery at about 2^104 instead of 2^127.8.
-  Against a set with T = 114 it costs 2^86.2 at the median.
+  median over keys, and more than 2^102 for every sampled key. A WOTS signature on a P′ of its choice
+  lets the forger graft its own lower tree and FORS keys and sign any message: a universal forgery at
+  about 2^104 instead of 2^127.8. Against a set with T = 114 it costs 2^86.2 at the median.
 - *Two keys from the same seeds under two sets.* Without binding, their hash inputs coincide wherever
   their addresses do. A signature under a set with w = 16 reveals the first positions of the chains of a
   key made from the same seeds under a set with w = 64 (l = 22, T = 333), and a forgery on that key costs
@@ -437,7 +440,8 @@ For every signature, the signer must:
   SIMD lanes, so that a fault that repeats at the same lane and step does not hit both.
 - A corrupted entry of the top-tree cache gives an authentication path that fails step 4.
 - Cost: about 90% more CPU per signature on B34_37C, of which +54% for the second lower tree, +23% for the
-  second FORS trees and +12% for the re-scans (measured). The signing times in the
+  second FORS trees and +12% for the re-scans (measured with the `keytime` example on builds that add
+  one check at a time). The signing times in the
   [README](../README.md#the-numbers) include the checks.
 - Tests: `faulty_signature_is_withheld` (a corrupted cache makes signing fail),
   `second_computations_agree` and `counter_check_accepts_only_the_first_counter`, in `sign/src/lib.rs`.
@@ -512,9 +516,10 @@ exercise one layer, quaternary FORS levels and other Winternitz bases. They are 
 A differential harness, not part of this repository, compared the verifier with an untuned verifier and
 with a model of the specification on 1,087,050 cases: the named sets, the small sets, random shapes and
 digit sums, random byte strings and invalid parameter sets. It compared the decision, every hash input in
-order and the number of hash calls: no disagreement. Seven planted errors, each applied alone, were all
-detected, with 7,624 to 150,843 disagreeing cases each. B32_37 entered that run with T = 128; T selects no
-code path in the verifier, and the vectors cover T = 136.
+order and the number of hash calls: no disagreement. Fifteen planted errors, each applied alone to a run
+of 164,987 cases, were all detected, with 12 to 150,843 disagreeing cases each. A second harness, written
+separately with its own model of the specification, ran 1,411,119 cases with no disagreement and no
+panic.
 
 ### 9.5 Memory safety and panics
 
@@ -589,7 +594,7 @@ Not machine-checked:
 - No 128-bit figure past the budget (section 4).
 - No resistance to faults beyond one transient fault per operation, and none to side channels beyond
   section 8.4.
-- Reviews so far are internal. No third party has reviewed the scheme, its parameters or its code.
+- All reviews have been internal. No third party has reviewed the scheme, its parameters or its code.
 
 ## 11. Reporting a vulnerability
 
