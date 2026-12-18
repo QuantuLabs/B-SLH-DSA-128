@@ -98,8 +98,8 @@ impl Params {
 
 /// Bytes of the shared buffer: `PK.seed ∥ ADRS ∥` up to 128 chain ends (or `P_j ∥ counter`), plus 16-byte tail for 32-byte hash outputs.
 const BUF: usize = PREFIX + N * 128 + N;
-/// Bytes of the single-node buffer shared by tree levels and WOTS chains: prefix, two slots (or one value + 16-byte hash tail).
-const NB: usize = PREFIX + 2 * N;
+/// Bytes of the single-node buffer shared by tree levels and WOTS chains: prefix, two binary slots + 16-byte hash tail.
+const NB: usize = PREFIX + 3 * N;
 
 /// Loads one big-endian `u64` from `d[o..o + 8]`.
 #[inline(always)]
@@ -253,23 +253,101 @@ fn message_digest(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> [u8; 32]
     }
 }
 
-/// Places the two children of a binary level into `x[PREFIX..PREFIX + 2 * N]`, with `x[PREFIX..PREFIX + N]`
-/// holding child `node` and `sig[s..s + N]` holding its sibling.
+/// Executes one inner binary tree level `t` in-place in `x` (`node` sits at `PREFIX + N * (node & 1)`),
+/// writing its parent directly to `PREFIX + N * (parent & 1)` for the next binary level.
 #[inline(always)]
-fn pack_bin(x: &mut [u8; NB], sig: &[u8], s: usize, node: u64) {
+fn bin_step(x: &mut [u8; NB], sibs: &[u8], s: usize, node: u64, t: u8) -> u64 {
+    let parent = node >> 1;
+    set_b7(x, t);
+    set_b8(x, parent as u32);
     if node & 1 == 0 {
-        put(x, PREFIX + N, sig, s);
+        put(x, PREFIX + N, sibs, s);
     } else {
-        let mut tmp = [0u8; N];
-        tmp.copy_from_slice(&x[PREFIX..PREFIX + N]);
-        x[PREFIX + N..PREFIX + 2 * N].copy_from_slice(&tmp);
-        put(x, PREFIX, sig, s);
+        put(x, PREFIX, sibs, s);
+    }
+    let out_off = if parent & 1 == 0 { PREFIX } else { PREFIX + N };
+    sha256_inplace(x, PREFIX + 2 * N, &[], 0, &[], out_off);
+    parent
+}
+
+/// Climbs 8 consecutive inner binary tree levels (`T .. T + 8`) with compile-time level bytes and zero loop overhead.
+#[inline(never)]
+fn climb_bin8<const T: u8>(x: &mut [u8; NB], sibs: &[u8], mut node: u64) -> u64 {
+    if sibs.len() < 8 * N {
+        return node;
+    }
+    node = bin_step(x, sibs, 0, node, T);
+    node = bin_step(x, sibs, N, node, T + 1);
+    node = bin_step(x, sibs, 2 * N, node, T + 2);
+    node = bin_step(x, sibs, 3 * N, node, T + 3);
+    node = bin_step(x, sibs, 4 * N, node, T + 4);
+    node = bin_step(x, sibs, 5 * N, node, T + 5);
+    node = bin_step(x, sibs, 6 * N, node, T + 6);
+    bin_step(x, sibs, 7 * N, node, T + 7)
+}
+
+/// Climbs 4 consecutive inner binary tree levels (`T .. T + 4`) with compile-time level bytes.
+#[inline(never)]
+fn climb_bin4<const T: u8>(x: &mut [u8; NB], sibs: &[u8], mut node: u64) -> u64 {
+    if sibs.len() < 4 * N {
+        return node;
+    }
+    node = bin_step(x, sibs, 0, node, T);
+    node = bin_step(x, sibs, N, node, T + 1);
+    node = bin_step(x, sibs, 2 * N, node, T + 2);
+    bin_step(x, sibs, 3 * N, node, T + 3)
+}
+
+/// Dispatches 8 binary levels starting at `t` to the compile-time-specialized [`climb_bin8`].
+#[inline(always)]
+fn dispatch_bin8(x: &mut [u8; NB], sibs: &[u8], node: u64, t: usize) -> u64 {
+    match t {
+        1 => climb_bin8::<1>(x, sibs, node),
+        2 => climb_bin8::<2>(x, sibs, node),
+        3 => climb_bin8::<3>(x, sibs, node),
+        4 => climb_bin8::<4>(x, sibs, node),
+        9 => climb_bin8::<9>(x, sibs, node),
+        10 => climb_bin8::<10>(x, sibs, node),
+        11 => climb_bin8::<11>(x, sibs, node),
+        12 => climb_bin8::<12>(x, sibs, node),
+        17 => climb_bin8::<17>(x, sibs, node),
+        _ => {
+            let mut n = node;
+            let mut k = 0;
+            while k < 8 {
+                n = bin_step(x, sibs, k * N, n, (t + k) as u8);
+                k += 1;
+            }
+            n
+        }
     }
 }
 
-/// Hashes levels `1 ..= n` of a tree with `q` quaternary levels above the leaf at position `pos`, which `x`
-/// holds at `x[PREFIX..PREFIX + N]`, with siblings at `sig[so..]`. Writes the 32-byte digest of level `n`
-/// directly to `out[o..o + 32]` (or copies `x[PREFIX..PREFIX + N]` to `out[o..o + N]` when `n == 0`).
+/// Dispatches 4 binary levels starting at `t` to the compile-time-specialized [`climb_bin4`].
+#[inline(always)]
+fn dispatch_bin4(x: &mut [u8; NB], sibs: &[u8], node: u64, t: usize) -> u64 {
+    match t {
+        9 => climb_bin4::<9>(x, sibs, node),
+        10 => climb_bin4::<10>(x, sibs, node),
+        11 => climb_bin4::<11>(x, sibs, node),
+        12 => climb_bin4::<12>(x, sibs, node),
+        17 => climb_bin4::<17>(x, sibs, node),
+        _ => {
+            let mut n = node;
+            let mut k = 0;
+            while k < 4 {
+                n = bin_step(x, sibs, k * N, n, (t + k) as u8);
+                k += 1;
+            }
+            n
+        }
+    }
+}
+
+/// Hashes levels `1 ..= n` of a tree with `q` quaternary levels above the leaf at position `pos`, with siblings
+/// at `sig[so..]`. When `q == 0 && n > 0`, `x` already holds the leaf at `PREFIX + N * (pos & 1)`; otherwise
+/// `x` holds the leaf at `PREFIX`. Writes the 32-byte digest of level `n` directly to `out[o..o + 32]` (or
+/// copies `x[PREFIX..PREFIX + N]` to `out[o..o + N]` when `n == 0`).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn climb(x: &mut [u8; NB], sig: &[u8], so: usize, pos: u64, q: usize, n: usize, out: &mut [u8], o: usize) {
@@ -292,16 +370,6 @@ fn climb(x: &mut [u8; NB], sig: &[u8], so: usize, pos: u64, q: usize, n: usize, 
         s += 3 * N;
         t += 1;
     }
-    while t < n {
-        let parent = node >> 1;
-        set_b7(x, t as u8);
-        set_b8(x, parent as u32);
-        pack_bin(x, sig, s, node);
-        sha256_inplace(x, PREFIX + 2 * N, &[], 0, &[], PREFIX);
-        node = parent;
-        s += N;
-        t += 1;
-    }
     if n <= q {
         let parent = node >> 2;
         let sibs = &sig[s..s + 3 * N];
@@ -316,10 +384,34 @@ fn climb(x: &mut [u8; NB], sig: &[u8], so: usize, pos: u64, q: usize, n: usize, 
             sha256_to(&[&x[..PREFIX], &sibs[..cut], &x[PREFIX..PREFIX + N], &sibs[cut..]], out, o);
         }
     } else {
+        if q > 0 && (node & 1) == 1 {
+            let mut tmp = [0u8; N];
+            tmp.copy_from_slice(&x[PREFIX..PREFIX + N]);
+            x[PREFIX + N..PREFIX + 2 * N].copy_from_slice(&tmp);
+        }
+        while t + 8 <= n {
+            node = dispatch_bin8(x, &sig[s..s + 8 * N], node, t);
+            s += 8 * N;
+            t += 8;
+        }
+        if t + 4 <= n {
+            node = dispatch_bin4(x, &sig[s..s + 4 * N], node, t);
+            s += 4 * N;
+            t += 4;
+        }
+        while t < n {
+            node = bin_step(x, sig, s, node, t as u8);
+            s += N;
+            t += 1;
+        }
         let parent = node >> 1;
         set_b7(x, n as u8);
         set_b8(x, parent as u32);
-        pack_bin(x, sig, s, node);
+        if node & 1 == 0 {
+            put(x, PREFIX + N, sig, s);
+        } else {
+            put(x, PREFIX, sig, s);
+        }
         sha256_to(&[&x[..PREFIX + 2 * N]], out, o);
     }
 }
@@ -456,14 +548,16 @@ fn layer(
     let leaf = g % (1u64 << h);
     set_adrs(x, TREE, j as u8, g >> h);
     buf[N] = WOTS_PK;
-    sha256_to(&[&buf[..PREFIX + N * l]], x, PREFIX);
+    let n = if j + 1 < p.layers as usize { h - q - 1 } else { h - q };
+    let leaf_off = if q == 0 && n > 0 { PREFIX + N * ((leaf & 1) as usize) } else { PREFIX };
+    sha256_to(&[&buf[..PREFIX + N * l]], x, leaf_off);
     let so = o + 4 + N * l;
     if j + 1 < p.layers as usize {
         let top = ((leaf >> (h - 1)) % 2) as usize;
-        climb(x, sig, so, leaf, q, h - q - 1, buf, PREFIX + N * top);
+        climb(x, sig, so, leaf, q, n, buf, PREFIX + N * top);
         put(buf, PREFIX + N * (1 - top), sig, so + N * (h + q - 1));
     } else {
-        climb(x, sig, so, leaf, q, h - q, root, 0);
+        climb(x, sig, so, leaf, q, n, root, 0);
     }
     true
 }
@@ -487,6 +581,7 @@ pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
     put(&mut x, 0, pk, 0);
 
     let fsz = N * (1 + a + fq);
+    let fn_levels = a - fq - 1;
     set_adrs(&mut x, FORS_TREE, 0, idx);
     let mut i = 0;
     let mut o = 20;
@@ -497,9 +592,10 @@ pub fn verify(p: &Params, pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
         set_b7(&mut x, 0);
         set_b8(&mut x, pos as u32);
         put(&mut x, PREFIX, sig, o);
-        sha256_inplace(&mut x, PREFIX + N, &[], 0, &[], PREFIX);
+        let leaf_off = if fq == 0 && fn_levels > 0 { PREFIX + N * ((pos & 1) as usize) } else { PREFIX };
+        sha256_inplace(&mut x, PREFIX + N, &[], 0, &[], leaf_off);
         let top = ((pos >> (a - 1)) % 2) as usize;
-        climb(&mut x, sig, o + N, pos, fq, a - fq - 1, &mut buf, bo + N * top);
+        climb(&mut x, sig, o + N, pos, fq, fn_levels, &mut buf, bo + N * top);
         put(&mut buf, bo + N * (1 - top), sig, o + N * (a + fq));
         i += 1;
         o += fsz;
