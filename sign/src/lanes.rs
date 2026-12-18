@@ -214,7 +214,7 @@ fn digest(s: [u32; 8]) -> [u8; 32] {
 /// One compression of each state with its block.
 #[inline]
 fn compress4(h: &mut [[u32; 8]; 4], b: &[[u8; 64]; 4]) {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     if std::arch::is_aarch64_feature_detected!("sha2") {
         // SAFETY: the CPU has the SHA-2 extension that `arm::compress4` is compiled for.
         unsafe { arm::compress4(h, b) };
@@ -225,7 +225,7 @@ fn compress4(h: &mut [[u32; 8]; 4], b: &[[u8; 64]; 4]) {
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 mod arm {
     use std::arch::aarch64::*;
 
