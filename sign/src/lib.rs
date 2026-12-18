@@ -4,7 +4,7 @@ use hmac::{Hmac, Mac};
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 use slh_dsa_fv::hash::*;
-use slh_dsa_fv::{bits, words, wots_sum, Params};
+use slh_dsa_fv::{bits, verify, words, wots_sum, Params};
 use zeroize::Zeroizing;
 
 type Node = [u8; N];
@@ -13,7 +13,7 @@ type Levels = Vec<Vec<Node>>;
 
 const BATCH: u64 = 1 << 14;
 /// Largest level of the top tree kept by a `Signer`.
-const CACHE: u64 = 1 << 16;
+const CACHE: u64 = 1 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignError {
@@ -21,6 +21,8 @@ pub enum SignError {
     ContextTooLong,
     /// A randomizer or WOTS+C counter search found no value in its range.
     SearchExhausted,
+    /// The signature failed its own verification and was withheld.
+    SelfCheckFailed,
 }
 
 impl core::fmt::Display for SignError {
@@ -28,6 +30,7 @@ impl core::fmt::Display for SignError {
         f.write_str(match self {
             SignError::ContextTooLong => "context longer than 255 bytes",
             SignError::SearchExhausted => "counter search exhausted",
+            SignError::SelfCheckFailed => "signature failed its own verification",
         })
     }
 }
@@ -108,14 +111,21 @@ impl Signer {
         pk
     }
 
-    /// `rand = None` signs deterministically (rand = PK.seed).
+    /// `rand = None` signs deterministically (rand = PK.seed). The signature is verified before it is returned.
     pub fn sign(&self, ctx: &[u8], msg: &[u8], rand: Option<[u8; 16]>) -> Result<Vec<u8>, SignError> {
         if ctx.len() > 255 {
             return Err(SignError::ContextTooLong);
         }
+        let sig = rayon::scope(|_| self.sign_unchecked(ctx, msg, rand.unwrap_or(self.pk_seed)))?;
+        if !verify(&self.p, &self.public_key(), ctx, msg, &sig) {
+            return Err(SignError::SelfCheckFailed);
+        }
+        Ok(sig)
+    }
+
+    fn sign_unchecked(&self, ctx: &[u8], msg: &[u8], rand: [u8; 16]) -> Result<Vec<u8>, SignError> {
         let p = &self.p;
         let pk = self.public_key();
-        let rand = rand.unwrap_or(self.pk_seed);
         let (k, a, fq, z) = (p.fors_trees as usize, p.fors_height as usize, p.fors_quat as usize, p.zero_bits as usize);
         let h = p.height() as usize;
 
@@ -147,21 +157,20 @@ impl Signer {
         sig.extend_from_slice(&ctr.to_be_bytes());
         let fsh = Shape { h: a, q: fq };
         let fl = fsh.levels();
-        let mut pj = Vec::with_capacity(2 * N * k);
+        let lv = part(
+            fsh,
+            0,
+            (k as u64) << a,
+            fl - 1,
+            |x| self.h(FORS_TREE, 0, idx, 0, x as u32, &self.fors_sk(idx, x)),
+            |t, m, c| self.h(FORS_TREE, 0, idx, t as u8, m as u32, c),
+        );
         for i in 0..k {
-            let lv = part(
-                fsh,
-                (i as u64) << a,
-                1 << a,
-                fl - 1,
-                |x| self.h(FORS_TREE, 0, idx, 0, x as u32, &self.fors_sk(idx, x)),
-                |t, m, c| self.h(FORS_TREE, 0, idx, t as u8, m as u32, c),
-            );
-            let x = bits(&md, i * a, a);
-            sig.extend_from_slice(&self.fors_sk(idx, ((i as u64) << a) | x));
+            let x = ((i as u64) << a) | bits(&md, i * a, a);
+            sig.extend_from_slice(&self.fors_sk(idx, x));
             auth(fsh, x, |t, m| lv[t][m as usize], &mut sig);
-            pj.extend_from_slice(lv[fl - 1].as_flattened());
         }
+        let mut pj = lv[fl - 1].as_flattened().to_vec();
 
         let (lgw, l) = (p.wots_bits as usize, p.wots_chains as usize);
         let d = p.layers as usize;
@@ -326,5 +335,19 @@ fn auth(sh: Shape, pos: u64, get: impl Fn(usize, u64) -> Node, out: &mut Vec<u8>
                 out.extend_from_slice(&get(t - 1, m));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn faulty_signature_is_withheld() {
+        let mut s = Signer::new(&slh_dsa_fv::sets::TOY_A, [1; 16], [2; 16], [3; 16]);
+        assert!(s.sign(b"", b"m", None).is_ok());
+        let below_root = s.top.len() - 1;
+        s.top[..below_root].iter_mut().flatten().for_each(|n| n[0] ^= 1);
+        assert_eq!(s.sign(b"", b"m", None), Err(SignError::SelfCheckFailed));
     }
 }
