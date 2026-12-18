@@ -416,17 +416,16 @@ fn climb(x: &mut [u8; NB], sig: &[u8], so: usize, pos: u64, q: usize, n: usize, 
     }
 }
 
-/// Walks chain `i` from `sig[so..]` through positions `c ..= w1 − 1` and writes its end to `buf[PREFIX + N·i ..]`.
+/// Walks chain `i` from `src[so..]` through positions `c ..= w1 − 1` and writes its end to `dst[do_off..]`.
 /// `u` carries `PK.seed ∥ ADRS(WOTS_HASH, j, g)` with bytes `N + 8 .. N + 11` zero (`w1 ≤ 255`).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn chain(u: &mut [u8; NB], sig: &[u8], so: usize, i: usize, c: u64, w1: u64, buf: &mut [u8; BUF]) {
-    let dst = PREFIX + N * i;
+fn chain_into(u: &mut [u8; NB], src: &[u8], so: usize, i: usize, c: u64, w1: u64, dst: &mut [u8], do_off: usize) {
     if c == w1 {
-        put(buf, dst, sig, so);
+        put(dst, do_off, src, so);
     } else {
         set_b7(u, i as u8);
-        put(u, PREFIX, sig, so);
+        put(u, PREFIX, src, so);
         let last = w1 - 1;
         if w1 == 3 {
             if c == 0 {
@@ -439,14 +438,46 @@ fn chain(u: &mut [u8; NB], sig: &[u8], so: usize, i: usize, c: u64, w1: u64, buf
             }
         } else {
             let mut p = c;
-            while p < last {
+            while p + 2 <= last {
+                u[PREFIX - 1] = p as u8;
+                sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+                p += 1;
                 u[PREFIX - 1] = p as u8;
                 sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
                 p += 1;
             }
+            if p < last {
+                u[PREFIX - 1] = p as u8;
+                sha256_inplace(u, PREFIX + N, &[], 0, &[], PREFIX);
+            }
         }
         u[PREFIX - 1] = last as u8;
-        sha256_to(&[&u[..PREFIX + N]], buf, dst);
+        sha256_to(&[&u[..PREFIX + N]], dst, do_off);
+    }
+}
+
+/// Walks `COUNT` consecutive WOTS chains starting at index `start`, reading `LGW`-bit digits from the top of `w`.
+#[inline(never)]
+fn wots_word<const LGW: usize, const COUNT: usize>(
+    u: &mut [u8; NB],
+    src: &[u8],
+    dst: &mut [u8],
+    mut w: u64,
+    start: usize,
+) {
+    if src.len() < COUNT * N || dst.len() < COUNT * N + N {
+        return;
+    }
+    let w1 = (1u64 << LGW) - 1;
+    let end = start + COUNT;
+    let mut i = start;
+    let mut off = 0;
+    while i < end {
+        let d = w >> (64 - LGW);
+        w <<= LGW;
+        chain_into(u, src, off, i, d, w1, dst, off);
+        i += 1;
+        off += N;
     }
 }
 
@@ -478,17 +509,14 @@ fn layer(
             return false;
         }
         set_adrs(x, WOTS_HASH, j as u8, g);
-        let mut w = c0;
-        let mut i = 0;
-        while i < 64 {
-            if i == 32 {
-                w = c1;
-            }
-            let d = w >> 62;
-            w <<= 2;
-            chain(x, sig, o + 4 + N * i, i, d, 3, buf);
-            i += 1;
-        }
+        wots_word::<2, 32>(x, &sig[o + 4..o + 4 + 32 * N], &mut buf[PREFIX..PREFIX + 33 * N], c0, 0);
+        wots_word::<2, 32>(
+            x,
+            &sig[o + 4 + 32 * N..o + 4 + 64 * N],
+            &mut buf[PREFIX + 32 * N..PREFIX + 65 * N],
+            c1,
+            32,
+        );
     } else if lgw == 4 && l == 32 {
         let c0 = be64(&cd, 0);
         let c1 = be64(&cd, 8);
@@ -496,17 +524,14 @@ fn layer(
             return false;
         }
         set_adrs(x, WOTS_HASH, j as u8, g);
-        let mut w = c0;
-        let mut i = 0;
-        while i < 32 {
-            if i == 16 {
-                w = c1;
-            }
-            let d = w >> 60;
-            w <<= 4;
-            chain(x, sig, o + 4 + N * i, i, d, 15, buf);
-            i += 1;
-        }
+        wots_word::<4, 16>(x, &sig[o + 4..o + 4 + 16 * N], &mut buf[PREFIX..PREFIX + 17 * N], c0, 0);
+        wots_word::<4, 16>(
+            x,
+            &sig[o + 4 + 16 * N..o + 4 + 32 * N],
+            &mut buf[PREFIX + 16 * N..PREFIX + 33 * N],
+            c1,
+            16,
+        );
     } else if lgw == 3 && l == 43 {
         let c0 = be64(&cd, 0);
         let c1 = be64(&cd, 8);
@@ -517,22 +542,16 @@ fn layer(
             return false;
         }
         set_adrs(x, WOTS_HASH, j as u8, g);
-        let mut w = c0;
-        let mut i = 0;
-        while i < 43 {
-            let d = if i == 21 {
-                w = c1 << 2;
-                d21
-            } else if i == 42 {
-                d42
-            } else {
-                let d = w >> 61;
-                w <<= 3;
-                d
-            };
-            chain(x, sig, o + 4 + N * i, i, d, 7, buf);
-            i += 1;
-        }
+        wots_word::<3, 21>(x, &sig[o + 4..o + 4 + 21 * N], &mut buf[PREFIX..PREFIX + 22 * N], c0, 0);
+        chain_into(x, sig, o + 4 + 21 * N, 21, d21, 7, buf, PREFIX + 21 * N);
+        wots_word::<3, 20>(
+            x,
+            &sig[o + 4 + 22 * N..o + 4 + 42 * N],
+            &mut buf[PREFIX + 22 * N..PREFIX + 43 * N],
+            c1 << 2,
+            22,
+        );
+        chain_into(x, sig, o + 4 + 42 * N, 42, d42, 7, buf, PREFIX + 42 * N);
     } else {
         let cw = words(&cd);
         if wots_sum(&cw, l, lgw) != p.wots_steps as u32 {
@@ -541,7 +560,7 @@ fn layer(
         set_adrs(x, WOTS_HASH, j as u8, g);
         let mut i = 0;
         while i < l {
-            chain(x, sig, o + 4 + N * i, i, bits(&cw, i * lgw, lgw), w1, buf);
+            chain_into(x, sig, o + 4 + N * i, i, bits(&cw, i * lgw, lgw), w1, buf, PREFIX + N * i);
             i += 1;
         }
     }
