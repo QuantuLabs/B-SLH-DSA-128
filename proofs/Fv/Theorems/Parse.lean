@@ -51,34 +51,35 @@ theorem parseFors_flatten (pl : Nat) : ∀ (fs : List ForsPart) (rest : Bytes),
     rw [e1, e2, e3, List.take_left' h2,
       parseFors_flatten pl fs rest (fun g hg => h g (List.mem_cons_of_mem _ hg))]
 
-theorem parseLayers_length (p : Params) : ∀ (hs : List Nat) (x : Bytes), (parseLayers p hs x).length = hs.length
+theorem parseLayers_length (p : Params) : ∀ (ts : List (Nat × Nat)) (x : Bytes),
+    (parseLayers p ts x).length = ts.length
   | [], _ => rfl
-  | _ :: hs, x => by simp [parseLayers, parseLayers_length p hs]
+  | _ :: ts, x => by simp [parseLayers, parseLayers_length p ts]
 
-theorem parseLayers_bytes (p : Params) : ∀ (hs : List Nat) (x : Bytes),
-    ((parseLayers p hs x).map fun L => L.ctr ++ L.chains ++ L.path).flatten = x.take (hs.map p.layerPartLen).sum
+theorem parseLayers_bytes (p : Params) : ∀ (ts : List (Nat × Nat)) (x : Bytes),
+    ((parseLayers p ts x).map fun L => L.ctr ++ L.chains ++ L.path).flatten = x.take (ts.map p.layerPartLen).sum
   | [], _ => by simp [parseLayers]
-  | hj :: hs, x => by
-    simp only [parseLayers, List.map_cons, List.flatten_cons, parseLayers_bytes p hs, slice, List.sum_cons,
+  | t :: ts, x => by
+    simp only [parseLayers, List.map_cons, List.flatten_cons, parseLayers_bytes p ts, slice, List.sum_cons,
       Params.layerPartLen]
     rw [← List.take_add, ← List.take_add, ← List.take_add]
 
-theorem parseLayers_wf (p : Params) : ∀ (hs : List Nat) (x : Bytes), (hs.map p.layerPartLen).sum ≤ x.length →
-    ∀ L ∈ (parseLayers p hs x).zip hs, L.1.ctr.length = 4 ∧ L.1.chains.length = 16 * p.l ∧
-      L.1.path.length = pathLen (p.treeSchedule L.2)
+theorem parseLayers_wf (p : Params) : ∀ (ts : List (Nat × Nat)) (x : Bytes), (ts.map p.layerPartLen).sum ≤ x.length →
+    ∀ L ∈ (parseLayers p ts x).zip ts, L.1.ctr.length = 4 ∧ L.1.chains.length = 16 * p.l ∧
+      L.1.path.length = pathLen (sched L.2.1 L.2.2)
   | [], _, _ => by simp [parseLayers]
-  | hj :: hs, x, h => by
+  | t :: ts, x, h => by
     simp only [List.map_cons, List.sum_cons, Params.layerPartLen] at h
     simp only [parseLayers, List.zip_cons_cons, List.mem_cons, forall_eq_or_imp, slice, List.length_take,
       List.length_drop]
-    refine ⟨⟨by omega, by omega, by omega⟩, parseLayers_wf p hs _ ?_⟩
+    refine ⟨⟨by omega, by omega, by omega⟩, parseLayers_wf p ts _ ?_⟩
     simp only [List.length_drop, Params.layerPartLen]
     omega
 
-theorem parseLayers_cons_append (p : Params) (hj : Nat) (hs : List Nat) (L : LayerPart) (Y : Bytes)
-    (h1 : L.ctr.length = 4) (h2 : L.chains.length = 16 * p.l) (h3 : L.path.length = pathLen (p.treeSchedule hj)) :
-    parseLayers p (hj :: hs) ((L.ctr ++ L.chains ++ L.path) ++ Y) = L :: parseLayers p hs Y := by
-  have hL : (L.ctr ++ L.chains ++ L.path).length = p.layerPartLen hj := by
+theorem parseLayers_cons_append (p : Params) (t : Nat × Nat) (ts : List (Nat × Nat)) (L : LayerPart) (Y : Bytes)
+    (h1 : L.ctr.length = 4) (h2 : L.chains.length = 16 * p.l) (h3 : L.path.length = pathLen (sched t.1 t.2)) :
+    parseLayers p (t :: ts) ((L.ctr ++ L.chains ++ L.path) ++ Y) = L :: parseLayers p ts Y := by
+  have hL : (L.ctr ++ L.chains ++ L.path).length = p.layerPartLen t := by
     simp only [List.length_append, h1, h2, h3, Params.layerPartLen]
   rw [parseLayers, List.drop_left' hL]
   congr 1
@@ -95,24 +96,24 @@ theorem parseLayers_cons_append (p : Params) (hj : Nat) (hs : List Nat) (L : Lay
     · rw [List.append_assoc (ctr ++ chains) path Y,
         List.drop_left' (by simp only [List.length_append, h1, h2]), List.take_left' h3]
 
-theorem parseLayers_flatten (p : Params) : ∀ (hs : List Nat) (Ls : List LayerPart) (rest : Bytes),
-    Ls.length = hs.length →
-    (∀ L ∈ Ls.zip hs, L.1.ctr.length = 4 ∧ L.1.chains.length = 16 * p.l ∧
-      L.1.path.length = pathLen (p.treeSchedule L.2)) →
-    parseLayers p hs ((Ls.map fun L => L.ctr ++ L.chains ++ L.path).flatten ++ rest) = Ls
+theorem parseLayers_flatten (p : Params) : ∀ (ts : List (Nat × Nat)) (Ls : List LayerPart) (rest : Bytes),
+    Ls.length = ts.length →
+    (∀ L ∈ Ls.zip ts, L.1.ctr.length = 4 ∧ L.1.chains.length = 16 * p.l ∧
+      L.1.path.length = pathLen (sched L.2.1 L.2.2)) →
+    parseLayers p ts ((Ls.map fun L => L.ctr ++ L.chains ++ L.path).flatten ++ rest) = Ls
   | [], [], _, _, _ => rfl
   | [], _ :: _, _, hl, _ => absurd hl (by simp)
   | _ :: _, [], _, hl, _ => absurd hl (by simp)
-  | hj :: hs, L :: Ls, rest, hl, h => by
-    have ⟨h1, h2, h3⟩ := h (L, hj) (by simp)
+  | t :: ts, L :: Ls, rest, hl, h => by
+    have ⟨h1, h2, h3⟩ := h (L, t) (by simp)
     simp only [List.map_cons, List.flatten_cons]
-    rw [List.append_assoc, parseLayers_cons_append p hj hs L _ h1 h2 h3,
-      parseLayers_flatten p hs Ls rest (by simpa using hl) (fun M hM => h M (List.mem_cons_of_mem _ hM))]
+    rw [List.append_assoc, parseLayers_cons_append p t ts L _ h1 h2 h3,
+      parseLayers_flatten p ts Ls rest (by simpa using hl) (fun M hM => h M (List.mem_cons_of_mem _ hM))]
 
 /-- The parsed fields, in order, are the signature. -/
 theorem parse_bytes (p : Params) (sig : Bytes) (h : sig.length = p.sigLen) : (parse p sig).bytes = sig := by
-  simp only [parse, SigParts.bytes, parseFors_bytes, parseLayers_bytes]
-  rw [← List.take_add, Params.forsPartLen, ← List.take_add, List.take_of_length_le]
+  simp only [parse, SigParts.bytes, parseFors_bytes, parseLayers_bytes, slice]
+  rw [← List.take_add, ← List.take_add, Params.forsPartLen, ← List.take_add, List.take_of_length_le]
   rw [h, Params.sigLen, Params.forsPartLen]
   omega
 
@@ -120,52 +121,81 @@ theorem parse_bytes (p : Params) (sig : Bytes) (h : sig.length = p.sigLen) : (pa
 theorem parse_wellFormed (p : Params) (sig : Bytes) (h : sig.length = p.sigLen) :
     (parse p sig).WellFormed p := by
   simp only [Params.sigLen, Params.forsPartLen] at h
-  refine ⟨?_, parseFors_length _ _ _, parseFors_wf _ _ _ ?_, parseLayers_length _ _ _, parseLayers_wf _ _ _ ?_⟩
+  refine ⟨?_, ?_, parseFors_length _ _ _, parseFors_wf _ _ _ ?_, parseLayers_length _ _ _, parseLayers_wf _ _ _ ?_⟩
   · simp only [parse, List.length_take]; omega
+  · simp only [parse, slice, List.length_take, List.length_drop]; omega
   · simp only [List.length_drop]; omega
   · simp only [List.length_drop, Params.forsPartLen]; omega
 
 /-- A list of fields with the SPEC lengths has `size` bytes. -/
 theorem SigParts.bytes_length {p : Params} {s : SigParts} (h : s.WellFormed p) : s.bytes.length = p.sigLen := by
-  obtain ⟨hr, hk, hf, hd, hL⟩ := h
-  simp only [SigParts.bytes, List.length_append, hr, Params.sigLen, Params.forsPartLen]
-  rw [length_flatten_map _ (16 + pathLen p.forsSchedule) _ (fun f hf' => by
+  obtain ⟨hr, hc, hk, hf, hd, hL⟩ := h
+  simp only [SigParts.bytes, List.length_append, hr, hc, Params.sigLen, Params.forsPartLen]
+  rw [length_flatten_map _ (16 + pathLen (sched p.a p.fq)) _ (fun f hf' => by
     rw [List.length_append, (hf f hf').1, (hf f hf').2]), hk, Nat.mul_comm]
   congr 1
-  have key : ∀ (Ls : List LayerPart) (hs : List Nat), Ls.length = hs.length →
-      (∀ L ∈ Ls.zip hs, L.1.ctr.length = 4 ∧ L.1.chains.length = 16 * p.l ∧
-        L.1.path.length = pathLen (p.treeSchedule L.2)) →
-      ((Ls.map fun L => L.ctr ++ L.chains ++ L.path).flatten).length = (hs.map p.layerPartLen).sum := by
+  have key : ∀ (Ls : List LayerPart) (ts : List (Nat × Nat)), Ls.length = ts.length →
+      (∀ L ∈ Ls.zip ts, L.1.ctr.length = 4 ∧ L.1.chains.length = 16 * p.l ∧
+        L.1.path.length = pathLen (sched L.2.1 L.2.2)) →
+      ((Ls.map fun L => L.ctr ++ L.chains ++ L.path).flatten).length = (ts.map p.layerPartLen).sum := by
     intro Ls
     induction Ls with
-    | nil => intro hs hl _; cases hs <;> simp_all
+    | nil => intro ts hl _; cases ts <;> simp_all
     | cons L Ls ih =>
-      intro hs hl hz
-      cases hs with
+      intro ts hl hz
+      cases ts with
       | nil => simp at hl
-      | cons hj hs =>
-        have ⟨h1, h2, h3⟩ := hz (L, hj) (by simp)
+      | cons t ts =>
+        have ⟨h1, h2, h3⟩ := hz (L, t) (by simp)
         simp only [List.map_cons, List.flatten_cons, List.length_append, List.sum_cons, h1, h2, h3,
-          Params.layerPartLen, ih hs (by simpa using hl) (fun M hM => hz M (List.mem_cons_of_mem _ hM))]
-  exact key s.layers p.heights hd hL
+          Params.layerPartLen, ih ts (by simpa using hl) (fun M hM => hz M (List.mem_cons_of_mem _ hM))]
+  exact key s.layers p.trees hd hL
 
 /-- A list of fields with the SPEC lengths is parsed back from its bytes. -/
 theorem parse_of_wellFormed {p : Params} {s : SigParts} (h : s.WellFormed p) : parse p s.bytes = s := by
-  obtain ⟨hr, hk, hf, hd, hL⟩ := h
+  obtain ⟨hr, hc, hk, hf, hd, hL⟩ := h
   have hF : ((s.fors.map fun f => f.sk ++ f.path).flatten).length = p.k * p.forsPartLen := by
-    rw [length_flatten_map _ (16 + pathLen p.forsSchedule) _ (fun f hf' => by
+    rw [length_flatten_map _ (16 + pathLen (sched p.a p.fq)) _ (fun f hf' => by
       rw [List.length_append, (hf f hf').1, (hf f hf').2]), hk, Nat.mul_comm, Params.forsPartLen]
   cases s with
-  | mk r fors lys =>
-    simp only [SigParts.bytes, parse] at hr hk hf hd hL hF ⊢
-    rw [List.append_assoc, List.take_left' hr, List.drop_left' hr]
-    have e : (16 + p.k * p.forsPartLen) = r.length + ((fors.map fun f => f.sk ++ f.path).flatten).length := by
-      rw [hr, hF]
-    rw [e, ← List.drop_drop, List.drop_left' rfl, List.drop_left' rfl, ← hk,
-      parseFors_flatten _ fors _ hf, ← List.append_nil ((lys.map fun L => L.ctr ++ L.chains ++ L.path).flatten),
-      parseLayers_flatten p p.heights lys [] hd hL]
+  | mk r ctr fors lys =>
+    simp only [SigParts.bytes, parse] at hr hc hk hf hd hL hF ⊢
+    generalize hFd : (fors.map fun f => f.sk ++ f.path).flatten = F at hF ⊢
+    generalize hLd : (lys.map fun L => L.ctr ++ L.chains ++ L.path).flatten = Lf
+    have hX : r ++ ctr ++ F ++ Lf = r ++ (ctr ++ (F ++ Lf)) := by simp only [List.append_assoc]
+    have d20 : (r ++ (ctr ++ (F ++ Lf))).drop 20 = F ++ Lf := by
+      rw [show (20 : Nat) = r.length + ctr.length by rw [hr, hc], ← List.drop_drop, List.drop_left' rfl,
+        List.drop_left' rfl]
+    have dL : (r ++ (ctr ++ (F ++ Lf))).drop (20 + p.k * p.forsPartLen) = Lf := by
+      rw [show 20 + p.k * p.forsPartLen = r.length + ctr.length + F.length by rw [hr, hc, hF], ← List.drop_drop,
+        ← List.drop_drop, List.drop_left' rfl, List.drop_left' rfl, List.drop_left' rfl]
+    rw [hX, List.take_left' hr, slice, List.drop_left' hr, List.take_left' hc, d20, dL, ← hk, ← hFd,
+      parseFors_flatten _ fors _ hf, ← hLd, ← List.append_nil ((lys.map fun L => L.ctr ++ L.chains ++ L.path).flatten),
+      parseLayers_flatten p p.trees lys [] hd hL]
 
 /-! ## Hash count -/
+
+/-- Hash calls of the layers `ts` of an accepting verification: below the top layer, the top level of a
+tree is not hashed. -/
+def layersCalls (p : Params) : List (Nat × Nat) → Nat
+  | [] => 0
+  | [(h, q)] => p.T + 2 + (sched h q).length
+  | (h, q) :: u :: us => p.T + 2 + (sched (h - 1) q).length + layersCalls p (u :: us)
+
+theorem layersCalls_eq (p : Params) : ∀ (ts : List (Nat × Nat)), ts ≠ [] → treesOK ts = true →
+    layersCalls p ts + (ts.length - 1) = (ts.map fun t => p.T + 2 + t.1 - t.2).sum
+  | [], h, _ => absurd rfl h
+  | [(h, q)], _, hok => by
+    simp only [treesOK, Bool.and_eq_true, decide_eq_true_eq] at hok
+    simp only [layersCalls, sched_length h q hok.2, List.length_cons, List.length_nil, List.map_cons, List.map_nil,
+      List.sum_cons, List.sum_nil]
+    omega
+  | (h, q) :: u :: us, _, hok => by
+    obtain ⟨hq, hrest⟩ := treesOK_cons hok
+    have ih := layersCalls_eq p (u :: us) (by simp) hrest
+    simp only [layersCalls, List.length_cons, List.map_cons, List.sum_cons] at ih ⊢
+    rw [sched_length _ _ (by omega)]
+    omega
 
 variable [HashModel]
 
@@ -197,22 +227,27 @@ theorem wotsPkFromSig_log_length {p : Params} {seed : Bytes} {j g : Nat} {node c
     omega
 
 theorem layers_log_length (p : Params) (seed : Bytes) (idx : Nat) :
-    ∀ (j s : Nat) (hs : List Nat) (Ls : List LayerPart) (node top : Bytes),
-      (layers p seed idx j s hs Ls node).val = some top →
-      (layers p seed idx j s hs Ls node).log.length = (hs.map fun hj => p.T + 2 + hj / p.bx).sum
-  | _, _, [], _, _, _, _ => by simp [layers]
+    ∀ (j s : Nat) (ts : List (Nat × Nat)) (Ls : List LayerPart) (P top : Bytes),
+      (layers p seed idx j s ts Ls P).val = some top →
+      (layers p seed idx j s ts Ls P).log.length = layersCalls p ts
+  | _, _, [], _, _, _, h => by simp [layers] at h
   | _, _, _ :: _, [], _, _, h => by simp [layers] at h
-  | j, s, hj :: hs, L :: Ls, node, top, h => by
+  | j, s, (hj, qj) :: ts, L :: Ls, P, top, h => by
     unfold layers at h ⊢
     simp only [Traced.val_bind, Traced.log_bind] at h ⊢
     split at h
     · simp at h
     · rename_i pk hpk
-      simp only [Traced.val_bind, Traced.log_bind] at h ⊢
-      rw [List.length_append, List.length_append, wotsPkFromSig_log_length hpk, climb_log_length,
-        layers_log_length p seed idx _ _ hs Ls _ top h, Params.treeSchedule, List.length_replicate,
-        List.map_cons, List.sum_cons]
-      omega
+      cases ts with
+      | nil =>
+        simp only [Traced.log_bind, Traced.log_pure, List.length_append, wotsPkFromSig_log_length hpk,
+          climb_log_length, List.length_nil, layersCalls]
+        omega
+      | cons u us =>
+        simp only [Traced.val_bind, Traced.log_bind] at h ⊢
+        rw [List.length_append, List.length_append, wotsPkFromSig_log_length hpk, climbTop_log, climb_log_length,
+          layers_log_length p seed idx _ _ (u :: us) Ls _ top h, layersCalls]
+        omega
 
 /-- An accepting verification evaluates the hash exactly `hash_calls` times. -/
 theorem verify_hashCalls {p : Params} {pk ctx msg sig : Bytes} (h : verify p pk ctx msg sig = true) :
@@ -221,6 +256,7 @@ theorem verify_hashCalls {p : Params} {pk ctx msg sig : Bytes} (h : verify p pk 
   unfold verifyT
   split at h
   · rename_i hc
+    have hv := (Params.valid_iff p).mp hc.1
     rw [ite_eq_left hc]
     simp only [Traced.val_bind, Traced.log_bind] at h ⊢
     split at h
@@ -228,10 +264,16 @@ theorem verify_hashCalls {p : Params} {pk ctx msg sig : Bytes} (h : verify p pk 
       rw [ite_eq_left hz]
       simp only [Traced.val_bind, Traced.log_bind, Traced.val_pure, Traced.log_pure, decide_eq_true_eq] at h ⊢
       have hL := layers_log_length p _ _ _ _ _ _ _ _ h
-      simp only [List.length_append, hL]
-      simp only [forsPkFromSig, Traced.log_bind, th_log, List.length_append, List.length_cons, List.length_nil,
-        hash, forsRoots_log_length, parse, parseFors_length, Params.forsSchedule, List.length_replicate,
-        Params.hashCalls]
+      have hne : p.trees ≠ [] := fun e => by have := hv.d_pos; rw [← hv.trees_length, e] at this; simp at this
+      have hE := layersCalls_eq p p.trees hne hv.trees_ok
+      rw [hv.trees_length] at hE
+      have hfq := hv.fq_lt
+      simp only [List.length_append, hash_log, List.length_cons, List.length_nil]
+      rw [hL, forsTops_log_length]
+      simp only [parse, parseFors_length, sched_length _ _ (by omega : 2 * p.fq ≤ p.a - 1), Params.hashCalls]
+      have := hv.d_pos
+      rw [← hE]
+      have : p.k * (1 + (p.a - 1 - p.fq)) = p.k * (p.a - p.fq) := by congr 1; omega
       omega
     · simp at h
   · simp at h

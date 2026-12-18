@@ -5,9 +5,10 @@ import Lean.Data.Json
 /-! # Vector replay
 
 `fv_vectors FILE` reads one JSON object per line (parameters, public key, context, message, signature, in
-hexadecimal) and checks, with SHA-256 as the hash: the signature is accepted with exactly `hashCalls`
-hash evaluations; every signature with one bit flipped in one byte is rejected, for every byte; and the
-message, context, public key and length mutations below are rejected. -/
+hexadecimal, and the hash calls of the Rust verifier) and checks, with SHA-256 as the hash: the signature
+is accepted with exactly `hashCalls` hash evaluations, the number in the file; every signature with one
+bit flipped in one byte is rejected, for every byte; and the message, context, public key and length
+mutations below are rejected. -/
 
 open Fv Lean
 
@@ -35,10 +36,12 @@ private def natField (j : Json) (key : String) : Except String Nat := do
 private def hexField (j : Json) (key : String) : Except String Bytes := do
   unhex (← (← field j key).getStr?).toList
 
+private def natList (j : Json) (key : String) : Except String (List Nat) := do
+  (← (← field j key).getArr?).toList.mapM fun x => x.getNat?
+
 private def paramsOf (j : Json) : Except String Params := do
-  let hs ← (← field j "tree_heights").getArr?
-  return { heights := (← hs.toList.mapM fun x => x.getNat?), bx := ← natField j "tree_bits",
-           k := ← natField j "fors_trees", a := ← natField j "fors_height", bf := ← natField j "fors_bits",
+  return { heights := ← natList j "tree_heights", quats := ← natList j "tree_quat",
+           k := ← natField j "fors_trees", a := ← natField j "fors_height", fq := ← natField j "fors_quat",
            z := ← natField j "zero_bits", lgw := ← natField j "wots_bits", l := ← natField j "wots_chains",
            T := ← natField j "wots_steps" }
 
@@ -58,12 +61,13 @@ def checkLine (line : String) : IO Nat := do
   let ctx ← ok (hexField j "ctx")
   let msg ← ok (hexField j "msg")
   let sig ← ok (hexField j "sig")
+  let calls ← ok (natField j "hash_calls")
   unless p.valid do throw (IO.userError s!"{name}: invalid parameters")
   unless sig.length == p.sigLen do throw (IO.userError s!"{name}: signature length {sig.length} ≠ {p.sigLen}")
   let run := verifyT p pk ctx msg sig
   unless run.val do throw (IO.userError s!"{name}: valid signature rejected")
-  unless run.log.length == p.hashCalls do
-    throw (IO.userError s!"{name}: {run.log.length} hash evaluations, hashCalls = {p.hashCalls}")
+  unless run.log.length == p.hashCalls && calls == p.hashCalls do
+    throw (IO.userError s!"{name}: {run.log.length} hash evaluations, hashCalls = {p.hashCalls}, file {calls}")
   let mut rejected := 0
   for pos in [0:sig.length] do
     if verify p pk ctx msg (flipBit sig pos (UInt8.ofNat (1 <<< (pos % 8)))) then

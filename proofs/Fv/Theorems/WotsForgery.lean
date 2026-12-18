@@ -74,7 +74,7 @@ theorem chainEnds_length16 (p : Params) (seed : Bytes) (j g : Nat) :
 
 /-- The WOTS+C forgery step, against published positions `pub` (one per chain). -/
 theorem wots_forgery (p : Params) (seed skSeed : Bytes) (j g : Nat) (pub : List Nat) (hpub : pub.length = p.l)
-    {node ctr vals : Bytes} {cs : List Nat} (hcs : digits p (hash (wotsDigestInput seed j g ctr node)).val = some cs)
+    {node ctr vals : Bytes} {cs : List Nat} (hcs : digits p (hash (wotsDigestInput seed j g node ctr)).val = some cs)
     (hvals : vals.length = 16 * p.l)
     (h : (wotsPkFromSig p seed j g node ctr vals).val = some (wotsPublic p seed skSeed j g).val) :
     Dominated pub cs ∨
@@ -88,7 +88,7 @@ theorem wots_forgery (p : Params) (seed skSeed : Bytes) (j g : Nat) (pub : List 
       some (trunc (tweakInput seed (.wotsPk j g) (chainEnds p seed j g cs vals 0).val.flatten)) := by
     simp only [wotsPkFromSig, Traced.val_bind, hcs, Traced.val_pure, th_val]
   have hlog : (wotsPkFromSig p seed j g node ctr vals).log =
-      [wotsDigestInput seed j g ctr node] ++ ((chainEnds p seed j g cs vals 0).log ++
+      [wotsDigestInput seed j g node ctr] ++ ((chainEnds p seed j g cs vals 0).log ++
         [tweakInput seed (.wotsPk j g) (chainEnds p seed j g cs vals 0).val.flatten]) := by
     simp only [wotsPkFromSig, Traced.log_bind, hcs, Traced.log_pure, th_log, hash_log, List.append_nil]
   have hpv : (wotsPublic p seed skSeed j g).val = trunc (tweakInput seed (.wotsPk j g) E.flatten) := by
@@ -145,8 +145,8 @@ theorem wots_forgery (p : Params) (seed skSeed : Bytes) (j g : Nat) (pub : List 
 either it has the same digits, or it contains an honest chain value below the position the signer
 published on that chain, or the two computations contain a collision. -/
 theorem wots_forgery_signed (p : Params) (seed skSeed : Bytes) (j g : Nat) {node₀ ctr₀ node ctr vals : Bytes}
-    {cs₀ cs : List Nat} (hcs₀ : digits p (hash (wotsDigestInput seed j g ctr₀ node₀)).val = some cs₀)
-    (hcs : digits p (hash (wotsDigestInput seed j g ctr node)).val = some cs) (hvals : vals.length = 16 * p.l)
+    {cs₀ cs : List Nat} (hcs₀ : digits p (hash (wotsDigestInput seed j g node₀ ctr₀)).val = some cs₀)
+    (hcs : digits p (hash (wotsDigestInput seed j g node ctr)).val = some cs) (hvals : vals.length = 16 * p.l)
     (h : (wotsPkFromSig p seed j g node ctr vals).val = some (wotsPublic p seed skSeed j g).val) :
     cs = cs₀ ∨
     (∃ t c q : Nat, cs[t]? = some c ∧ cs₀[t]? = some q ∧ c < q ∧
@@ -161,7 +161,7 @@ theorem wots_forgery_signed (p : Params) (seed skSeed : Bytes) (j g : Nat) {node
 ends are public): it contains an honest chain value below the chain end, or the two computations contain
 a collision. -/
 theorem wots_forgery_unused {p : Params} (hv : p.Valid) (seed skSeed : Bytes) (j g : Nat) {node ctr vals : Bytes}
-    {cs : List Nat} (hcs : digits p (hash (wotsDigestInput seed j g ctr node)).val = some cs)
+    {cs : List Nat} (hcs : digits p (hash (wotsDigestInput seed j g node ctr)).val = some cs)
     (hvals : vals.length = 16 * p.l)
     (h : (wotsPkFromSig p seed j g node ctr vals).val = some (wotsPublic p seed skSeed j g).val) :
     (∃ t c : Nat, cs[t]? = some c ∧ c < p.w - 1 ∧

@@ -4,8 +4,9 @@ import Fv.Spec.Layout
 
 `th` is the hash of SPEC "Hashing" truncated to 16 bytes. Trees are generic in an arity schedule: a list
 of log2 arities, one per level, lowest level first, so that binary and wider levels can be mixed.
-`climb` is the verifier's walk from a node to the root; `treeNode` and `authPath` are the signer's full
-tree and authentication path. -/
+`climb` is the verifier's walk from a node to the root; `climbTop` is the walk of a folded tree, which
+stops below a binary top level and returns the two children of the top node instead of their hash;
+`treeNode` and `authPath` are the signer's full tree and authentication path. -/
 
 namespace Fv
 
@@ -27,6 +28,15 @@ def climb (seed : Bytes) (adrs : Nat → Nat → Adrs) : List Nat → Nat → Na
   | b :: bs, t, pos, node, path => do
     let parent ← th seed (adrs (t + 1) (pos / 2 ^ b)) (withNode (path.take (16 * (2 ^ b - 1))) node (pos % 2 ^ b))
     climb seed adrs bs (t + 1) (pos / 2 ^ b) parent (path.drop (16 * (2 ^ b - 1)))
+
+/-- The children of the top node of a tree whose top level is binary (a folded tree top, SPEC
+"Verification" steps 2 and 3): climbs from `node` at position `pos` through the levels `bs` below the top
+level, then places the node reached and the last 16 bytes of the path, the sibling at the top level, in
+their order. -/
+def climbTop (seed : Bytes) (adrs : Nat → Nat → Adrs) (bs : List Nat) (pos : Nat) (node path : Bytes) :
+    Traced Bytes := do
+  let top ← climb seed adrs bs 0 pos node path
+  pure (withNode (slice path (pathLen bs) 16) top (pos / 2 ^ bs.sum % 2))
 
 /-- Node `m` at the top of a subtree whose levels have log2 arities `rs`, highest level first, over the
 leaves `leaf`. Its level is the length of `rs`. -/

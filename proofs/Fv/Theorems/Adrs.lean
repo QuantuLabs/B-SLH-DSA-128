@@ -1,10 +1,11 @@
-import Fv.Theorems.Basic
+import Fv.Theorems.Shape
 
 /-! # Addresses (theorem group a)
 
-On the domain allowed by the parameter limits, the 12-byte address encoding is injective; the nine
-roles never share an encoding; and the HMAC key blocks of the signer never carry an address where a
-scheme hash input carries it. -/
+On the domain allowed by the parameter limits, the 12-byte address encoding is injective; the eight
+roles never share an encoding; the nodes of a tree, addressed by level and `p >> s(t)`, are in the domain,
+so two different nodes of one tree, at quaternary or binary levels, never share an address; and the HMAC
+key blocks of the signer never carry an address where a scheme hash input carries it. -/
 
 namespace Fv
 namespace Adrs
@@ -64,11 +65,11 @@ theorem encode_ne_of_type_ne {a b : Adrs} (h : a.type ≠ b.type) : a.encode ≠
   unfold type at ta tb ⊢
   exact be_inj (by rw [pow8]; omega) (by rw [pow8]; omega) he
 
-private theorem heights_get_le {p : Params} (hv : p.Valid) {j : Nat} (hj : j < p.d) :
-    p.heights[j]! ≤ 32 := by
+private theorem heights_getD_le {p : Params} (hv : p.Valid) {j : Nat} (hj : j < p.d) :
+    p.heights.getD j 0 ≤ 32 := by
   unfold Params.d at hj
-  rw [getElem!_pos p.heights j hj]
-  exact hv.heights_le _ (List.getElem_mem hj)
+  rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hj, Option.getD_some]
+  exact (hv.heights_le _ (List.getElem_mem hj)).2
 
 private theorem pow_le_40 {p : Params} (hv : p.Valid) (x : Nat) : 2 ^ (p.h - x) ≤ 2 ^ 40 :=
   Nat.pow_le_pow_right (by decide) (by have := hv.h_le; omega)
@@ -88,18 +89,15 @@ theorem InDomain.fits {p : Params} (hv : p.Valid) {a : Adrs} (ha : a.InDomain p)
     exact ⟨by omega, Nat.lt_of_lt_of_le h2 (pow_le_40 hv _), by decide, by decide⟩
   | tree j t lv m =>
     obtain ⟨h1, h2, h3, h4, h5⟩ := ha
-    have hj := heights_get_le hv h1
-    have : p.heights[j]! / p.bx ≤ p.heights[j]! := Nat.div_le_self _ _
+    have hj := heights_getD_le hv h1
     refine ⟨by omega, Nat.lt_of_lt_of_le h2 (pow_le_40 hv _), by omega, ?_⟩
     exact Nat.lt_of_lt_of_le h5 (Nat.pow_le_pow_right (by decide) (by omega))
   | forsTree g lv m =>
     obtain ⟨h1, h2, h3⟩ := ha
-    have : p.a / p.bf ≤ p.a := Nat.div_le_self _ _
     refine ⟨by decide, Nat.lt_of_lt_of_le h1 (pow_le_40 hv 0), by omega, ?_⟩
-    have : p.k * 2 ^ (p.a - p.bf * lv) ≤ p.k * 2 ^ p.a :=
+    have : p.k * 2 ^ (p.a - shift p.fq lv) ≤ p.k * 2 ^ p.a :=
       Nat.mul_le_mul_left _ (Nat.pow_le_pow_right (by decide) (Nat.sub_le _ _))
     exact Nat.lt_of_lt_of_le h3 (Nat.le_trans this hv.ka_le)
-  | forsPk g => exact ⟨by decide, Nat.lt_of_lt_of_le ha (pow_le_40 hv 0), by decide, by decide⟩
   | wotsDigest j g =>
     obtain ⟨h1, h2⟩ := ha
     exact ⟨by omega, Nat.lt_of_lt_of_le h2 (pow_le_40 hv _), by decide, by decide⟩
@@ -116,6 +114,52 @@ theorem encode_injective_on_domain {p : Params} (hv : p.valid = true) {a b : Adr
     (ha : a.InDomain p) (hb : b.InDomain p) (h : a.encode = b.encode) : a = b :=
   have hv := (Params.valid_iff p).mp hv
   encode_injective (ha.fits hv) (hb.fits hv) h
+
+/-- The node at level `t` above leaf `pos` of tree `tr` of layer `j` (index `pos >> s(t)`) is in the
+domain. -/
+theorem tree_node_inDomain {p : Params} {j tr t pos : Nat} (hj : j < p.d)
+    (htr : tr < 2 ^ (p.h - (p.heights.take (j + 1)).sum)) (ht1 : 1 ≤ t)
+    (ht : t ≤ p.heights.getD j 0 - p.quats.getD j 0) (hq : 2 * p.quats.getD j 0 ≤ p.heights.getD j 0)
+    (hpos : pos < 2 ^ p.heights.getD j 0) :
+    (Adrs.tree j tr t (pos / 2 ^ shift (p.quats.getD j 0) t)).InDomain p :=
+  ⟨hj, htr, ht1, ht, ancestor_lt _ _ _ _ hq ht hpos⟩
+
+/-- The node at level `t` above leaf `x` of FORS tree `i` of instance `g` (index `(i·2^a + x) >> s(t)`)
+is in the domain. -/
+theorem fors_node_inDomain {p : Params} (hv : p.Valid) {g t i x : Nat} (hg : g < 2 ^ p.h)
+    (ht : t ≤ p.a - p.fq) (hi : i < p.k) (hx : x < 2 ^ p.a) :
+    (Adrs.forsTree g t ((i * 2 ^ p.a + x) / 2 ^ shift p.fq t)).InDomain p :=
+  ⟨hg, ht, fors_ancestor_lt _ _ _ _ _ _ (by have := hv.fq_lt; omega) ht hi hx⟩
+
+/-- Two nodes of one hypertree tree, at levels `t1`, `t2` above leaves `pos1`, `pos2` (quaternary or
+binary levels alike), have the same address only if they are the same node: same level and same index
+`pos >> s(t)`. -/
+theorem tree_nodes_distinct {p : Params} (hv : p.valid = true) {j tr t1 t2 pos1 pos2 : Nat} (hj : j < p.d)
+    (htr : tr < 2 ^ (p.h - (p.heights.take (j + 1)).sum)) (h1 : 1 ≤ t1) (h2 : 1 ≤ t2)
+    (ht1 : t1 ≤ p.heights.getD j 0 - p.quats.getD j 0) (ht2 : t2 ≤ p.heights.getD j 0 - p.quats.getD j 0)
+    (hq : 2 * p.quats.getD j 0 ≤ p.heights.getD j 0)
+    (hp1 : pos1 < 2 ^ p.heights.getD j 0) (hp2 : pos2 < 2 ^ p.heights.getD j 0)
+    (h : (Adrs.tree j tr t1 (pos1 / 2 ^ shift (p.quats.getD j 0) t1)).encode =
+      (Adrs.tree j tr t2 (pos2 / 2 ^ shift (p.quats.getD j 0) t2)).encode) :
+    t1 = t2 ∧ pos1 / 2 ^ shift (p.quats.getD j 0) t1 = pos2 / 2 ^ shift (p.quats.getD j 0) t2 := by
+  have e := encode_injective_on_domain hv (tree_node_inDomain hj htr h1 ht1 hq hp1)
+    (tree_node_inDomain hj htr h2 ht2 hq hp2) h
+  simp only [Adrs.tree.injEq] at e
+  exact ⟨e.2.2.1, e.2.2.2⟩
+
+/-- Two nodes of the FORS trees of one instance, at levels `t1`, `t2` above leaf `x1` of tree `i1` and
+leaf `x2` of tree `i2`, have the same address only if they are the same node. -/
+theorem fors_nodes_distinct {p : Params} (hv : p.valid = true) {g t1 t2 i1 i2 x1 x2 : Nat}
+    (hg : g < 2 ^ p.h) (ht1 : t1 ≤ p.a - p.fq) (ht2 : t2 ≤ p.a - p.fq) (hi1 : i1 < p.k) (hi2 : i2 < p.k)
+    (hx1 : x1 < 2 ^ p.a) (hx2 : x2 < 2 ^ p.a)
+    (h : (Adrs.forsTree g t1 ((i1 * 2 ^ p.a + x1) / 2 ^ shift p.fq t1)).encode =
+      (Adrs.forsTree g t2 ((i2 * 2 ^ p.a + x2) / 2 ^ shift p.fq t2)).encode) :
+    t1 = t2 ∧ (i1 * 2 ^ p.a + x1) / 2 ^ shift p.fq t1 = (i2 * 2 ^ p.a + x2) / 2 ^ shift p.fq t2 := by
+  have hv' := (Params.valid_iff p).mp hv
+  have e := encode_injective_on_domain hv (fors_node_inDomain hv' hg ht1 hi1 hx1)
+    (fors_node_inDomain hv' hg ht2 hi2 hx2) h
+  simp only [Adrs.forsTree.injEq] at e
+  exact ⟨e.2.1, e.2.2⟩
 
 end Adrs
 

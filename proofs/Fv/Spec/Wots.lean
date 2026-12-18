@@ -23,9 +23,9 @@ def chainEnds (p : Params) (seed : Bytes) (j g : Nat) : List Nat → Bytes → N
     pure (e :: es)
 
 /-- The WOTS+C public key of key `(j, g)` recomputed from the counter and chain values of a signature of
-`node`, or nothing when the digest is rejected. -/
-def wotsPkFromSig (p : Params) (seed : Bytes) (j g : Nat) (node ctr vals : Bytes) : Traced (Option Bytes) := do
-  let c ← hash (wotsDigestInput seed j g ctr node)
+`P`, or nothing when the digest is rejected. -/
+def wotsPkFromSig (p : Params) (seed : Bytes) (j g : Nat) (P ctr vals : Bytes) : Traced (Option Bytes) := do
+  let c ← hash (wotsDigestInput seed j g P ctr)
   match digits p c with
   | none => pure none
   | some cs => do

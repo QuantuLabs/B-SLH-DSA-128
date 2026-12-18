@@ -13,21 +13,27 @@ variable [HashModel]
 /-- Address of node `m` at level `t` of tree `tr` of layer `j`. -/
 def treeAdrs (j tr : Nat) (t m : Nat) : Adrs := .tree j tr t m
 
-/-- The hypertree layers `j, j+1, …` of heights `hs`, from `node`, the value signed at layer `j`; `idx` is
-the hypertree leaf index and `s = s_j`. Returns the root of the top tree, or nothing when a WOTS+C digest
-is rejected. -/
+/-- The hypertree layers `j, j+1, …` with trees `ts` (`(h_j, q_j)` each), from `P`, the value signed at
+layer `j`; `idx` is the hypertree leaf index and `s = s_j`. Below the top layer the tree top is folded and
+the two children of its root are the value signed at the next layer; at the top layer the climb reaches
+the root. Returns that root, or nothing when a WOTS+C digest is rejected. -/
 def layers (p : Params) (seed : Bytes) (idx : Nat) :
-    Nat → Nat → List Nat → List LayerPart → Bytes → Traced (Option Bytes)
-  | _, _, [], _, node => pure (some node)
+    Nat → Nat → List (Nat × Nat) → List LayerPart → Bytes → Traced (Option Bytes)
+  | _, _, [], _, _ => pure none
   | _, _, _ :: _, [], _ => pure none
-  | j, s, hj :: hs, L :: Ls, node => do
+  | j, s, (hj, qj) :: ts, L :: Ls, P => do
     let g := idx / 2 ^ s
-    let r ← wotsPkFromSig p seed j g node L.ctr L.chains
+    let r ← wotsPkFromSig p seed j g P L.ctr L.chains
     match r with
     | none => pure none
-    | some pk => do
-      let root ← climb seed (treeAdrs j (g / 2 ^ hj)) (p.treeSchedule hj) 0 (g % 2 ^ hj) pk L.path
-      layers p seed idx (j + 1) (s + hj) hs Ls root
+    | some pk =>
+      match ts with
+      | [] => do
+        let root ← climb seed (treeAdrs j (g / 2 ^ hj)) (sched hj qj) 0 (g % 2 ^ hj) pk L.path
+        pure (some root)
+      | _ :: _ => do
+        let next ← climbTop seed (treeAdrs j (g / 2 ^ hj)) (sched (hj - 1) qj) (g % 2 ^ hj) pk L.path
+        layers p seed idx (j + 1) (s + hj) ts Ls next
 
 /-- Verification of `sig` on `msg` under `ctx` and the public key `pk = PK.seed ∥ PK.root`, with the
 inputs of every hash evaluation it makes. -/
@@ -37,11 +43,11 @@ def verifyT (p : Params) (pk ctx msg sig : Bytes) : Traced Bool :=
     let root := pk.drop 16
     let s := parse p sig
     do
-      let dg ← hash (msgInput seed root s.r ctx msg)
+      let dg ← hash (msgInput seed root s.r ctx msg s.ctr)
       if zeroOK p dg then
         let idx := leafIndex p dg
-        let node ← forsPkFromSig p seed idx dg s.fors
-        let top ← layers p seed idx 0 0 p.heights s.layers node
+        let tops ← forsTops p seed idx dg 0 s.fors
+        let top ← layers p seed idx 0 0 p.trees s.layers tops.flatten
         pure (decide (top = some root))
       else pure false
   else pure false

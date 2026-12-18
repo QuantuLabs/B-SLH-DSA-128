@@ -4,7 +4,8 @@
 1. Scans every owned source (`proofs/**/*.lean` and the audit template) and refuses the words that can
    hide an unchecked step: sorry, admit, axiom, native_decide, unsafe, implemented_by, extern, and others.
 2. Rebuilds every owned module from scratch with warnings as errors.
-3. Replays vectors/fv-vectors.jsonl with the executable specification.
+3. Checks that Fv/Spec/Sets.lean is the one verify/src/sets.rs gives (scripts/sets.py --check), and replays
+   vectors/vectors.jsonl with the executable specification.
 4. Audits every owned declaration, and checks that each theorem named in the "Proved" table of LEAN.md
    exists in an owned module and depends on propext, Classical.choice and Quot.sound only.
 
@@ -124,7 +125,12 @@ def main():
     guarded(["lake", "--wfail", "build", "Fv", "fv_vectors"], log)
     print(f"Built {len(modules)} modules and fv_vectors.", flush=True)
 
-    vectors = REPO / "vectors" / "fv-vectors.jsonl"
+    sets = subprocess.run([sys.executable, "-I", ROOT / "scripts" / "sets.py", "--check"])
+    if sets.returncode != 0:
+        sys.exit("parameter sets out of date")
+    print("Fv/Spec/Sets.lean matches verify/src/sets.rs.", flush=True)
+
+    vectors = REPO / "vectors" / "vectors.jsonl"
     count = sum(1 for line in vectors.read_text().splitlines() if line.strip())
     out = guarded([ROOT / ".lake/build/bin/fv_vectors", vectors], log)
     if not re.search(rf"^PASS {count} vectors, \d+ mutations rejected$", out, re.MULTILINE):
