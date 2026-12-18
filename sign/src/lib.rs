@@ -138,12 +138,13 @@ impl Signer {
     /// otherwise; `Some(PK.seed)` signs deterministically. No signature is released unless `P_0` and `P_1` computed
     /// twice agree, each WOTS+C counter is the smallest that meets the sum, and the signature verifies.
     pub fn sign(&self, ctx: &[u8], msg: &[u8], rand: Option<[u8; 16]>) -> Result<Vec<u8>, SignError> {
+        let rand = Zeroizing::new(rand);
         if ctx.len() > 255 {
             return Err(SignError::ContextTooLong);
         }
         let mut r = Zeroizing::new([0u8; 16]);
-        match rand {
-            Some(x) => *r = x,
+        match &*rand {
+            Some(x) => r.copy_from_slice(x),
             None => getrandom::getrandom(&mut r[..]).map_err(|_| SignError::RandomUnavailable)?,
         }
         let mut sig = self.signature(ctx, msg, &r)?;

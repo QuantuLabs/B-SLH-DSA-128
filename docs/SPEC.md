@@ -372,7 +372,7 @@ address two coordinated faults, persistent faults that corrupt both
 computations alike, or side channels.
 
 A signer MUST overwrite, with writes that the compiler cannot remove, every
-buffer it uses that holds any of the following, before the signing operation
+buffer it owns that holds any of the following, before the signing operation
 returns, and its copies of `SK.seed` and `SK.prf` when it releases the key:
 
 - `SK.seed` or `SK.prf`;
@@ -381,10 +381,13 @@ returns, and its copies of `SK.seed` and `SK.prf` when it releases the key:
 - a WOTS chain value below position w − 1 that the signature does not release;
 - an HMAC key block or HMAC internal state.
 
-The signature, the public key and the top-tree cache are public. Copies that a
-compiler keeps in registers or in the stack frames of the hash function are
-outside this rule; a platform that needs them erased clears them after
-signing.
+The signature, the public key and the top-tree cache are public. The buffers
+a signer owns are those it declares or allocates; a secret it receives by
+value, such as `rand`, it keeps in one of them. Copies that the compiler makes
+in registers or in stack frames, such as the by-value arguments themselves,
+returned values and spilled temporaries, are outside this rule, since a
+language such as Rust cannot erase them; a platform that needs them erased
+clears them after signing.
 
 ### Rules that matter for security
 
