@@ -524,7 +524,7 @@ fn run(mut env: Env, elfs: Vec<Value>) {
     let payer = env.payer.pubkey();
     env.record(json!({"mode": if env.rpc.is_some() { "localnet" } else { "litesvm" }, "program": env.program.to_string(),
         "verifier": VERIFIER.to_string(), "elfs": elfs}));
-    let ws = [keygen(&env, "W_F", 0, 1), keygen(&env, "W_F2", 0, 2), keygen(&env, "W_C", 1, 3)];
+    let ws = [keygen(&env, "W_B", 0, 1), keygen(&env, "W_B2", 0, 2), keygen(&env, "W_C", 1, 3)];
 
     let mut create = [&3u32.to_le_bytes()[..], payer.as_ref(), &4u64.to_le_bytes(), b"mint"].concat();
     create.extend([&10_000_000u64.to_le_bytes()[..], &82u64.to_le_bytes(), TOKEN.as_ref()].concat());

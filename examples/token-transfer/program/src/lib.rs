@@ -28,7 +28,7 @@ use pinocchio::{
 };
 use pinocchio_system::instructions::{Allocate, Assign, Transfer as Pay};
 use pinocchio_token::instructions::{Transfer, TransferChecked};
-use slh_dsa_fv::{sets::B32_F, verify, Params};
+use slh_dsa_fv::{sets::B34_37C, verify, Params};
 use solana_sha256_hasher::hashv;
 
 #[cfg(target_os = "solana")]
@@ -57,13 +57,13 @@ pub const COMPACT: Params = Params {
     wots_chains: 32,
     wots_steps: 136,
 };
-const _: () = assert!(B32_F.signature_len() == 3692 && COMPACT.is_valid() && COMPACT.signature_len() == 3532);
+const _: () = assert!(B34_37C.signature_len() == 3692 && COMPACT.is_valid() && COMPACT.signature_len() == 3532);
 const _: () = assert!(COMPACT.hash_calls() == 424);
 
 /// Parameter sets by state set byte.
-pub const SETS: [(&str, &Params); 2] = [("B32_F", &B32_F), ("COMPACT", &COMPACT)];
+pub const SETS: [(&str, &Params); 2] = [("B34_37C", &B34_37C), ("COMPACT", &COMPACT)];
 /// Set byte of `VERIFIER` for each set; `VERIFIER` has no compact set.
-pub const VERIFIER_SET: [Option<u8>; 2] = [Some(4), None];
+pub const VERIFIER_SET: [Option<u8>; 2] = [Some(7), None];
 /// Largest `VERIFIER` instruction this program builds.
 const CALL: usize = 4096;
 
@@ -173,8 +173,8 @@ fn transfer(program_id: &Address, accounts: &[AccountView], tag: u8, data: &[u8]
 }
 
 #[inline(never)]
-fn verify_b32_f(pk: &[u8; 32], msg: &[u8; 32], sig: &[u8]) -> bool {
-    verify(&B32_F, pk, &[], msg, sig)
+fn verify_b34_37c(pk: &[u8; 32], msg: &[u8; 32], sig: &[u8]) -> bool {
+    verify(&B34_37C, pk, &[], msg, sig)
 }
 
 #[inline(never)]
@@ -189,7 +189,7 @@ fn verify_here(set: u8, pk: &[u8; 32], msg: &[u8; 32], sig: &[u8]) -> bool {
         pinocchio::syscalls::sol_log_compute_units_()
     };
     let ok = match set {
-        0 => verify_b32_f(pk, msg, sig),
+        0 => verify_b34_37c(pk, msg, sig),
         _ => verify_compact(pk, msg, sig),
     };
     #[cfg(all(feature = "measure", target_os = "solana"))]
