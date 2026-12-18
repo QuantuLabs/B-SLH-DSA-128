@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
-"""Parameter search for B-SLH-DSA-128 (docs/SPEC.md, draft v0.2).
+"""Parameters of B-SLH-DSA-128 (docs/SPEC.md).
 
-Enumerates hypertree shapes (1 or 2 layers), FORS+C and WOTS+C parameters and
-the number of quaternary tree levels, and reports, for a signature cap, a
-signature-size budget and a signer budget, the sets with the lowest estimated
+`--named` prints the figures of the named sets. The default mode enumerates
+hypertree shapes (1 or 2 layers), FORS+C and WOTS+C parameters and the number
+of quaternary tree levels, and reports, for a signature budget, a
+signature-size limit and a signer budget, the sets with the lowest estimated
 verification cost on Solana.
 
 Model
 -----
 * n = 16 bytes everywhere (NIST category 1, as SLH-DSA-128).
 * Security of the few-time layer, per hash query of the adversary, after q
-  signatures (SPHINCS+ submission, section 9.3.1, adapted to FORS+C):
+  signing operations (SPHINCS+ submission, section 9.3.1, adapted to FORS+C).
+  The reference is the binomial form
 
-      eps(q) = sum_g Pois(g; q / 2^h) * (1 - (1 - 2^-a)^g)^k * 2^-z
+      eps(q) = sum_{g >= 1} Bin(g; q, 2^-h) * (1 - (1 - 2^-a)^g)^k * 2^-z
 
-  Bits of security = min(128, -log2 eps).
+  (`log2_eps_binomial`). The search uses its Poisson approximation, with
+  Pois(g; q / 2^h) in place of Bin(g; q, 2^-h), which gives fewer bits and
+  agrees to 1e-6 bits on the named sets. Bits of security = -log2 eps; the
+  combined figure adds the 2^-128 chance of a generic preimage:
+  -log2(2^-128 + eps).
 * WOTS+C: l digits base w, fixed verifier step count T; the signer searches a
   counter (expected w^l / N(T) attempts, at most 2^24 by the specification).
 * One SHA-256 syscall over b bytes costs 85 + max(10, b // 2) compute units,
@@ -22,10 +28,11 @@ Model
 * Signer work is counted in SHA-256 compressions per signature. The top tree
   is built at key generation; the signer keeps its levels of at most
   2^CACHE_LEVELS nodes and rebuilds the rest. A lower tree, the FORS trees and
-  the two counter searches are paid at every signature. Message of 32 bytes,
-  empty context.
+  the two counter searches are paid at every signature, and the checks of
+  "Signer integrity" pay the FORS trees, the lower tree and the WOTS+C searches
+  a second time. Message of 32 bytes, empty context.
 
-Usage: params.py [--cap LOG2Q ...] [--budget BYTES ...] [--sign LOG2 ...]
+Usage: params.py [--named] [--cap LOG2Q ...] [--budget BYTES ...] [--sign LOG2 ...]
                  [--keygen LOG2] [--glue N] [--cache LOG2] [--show N]
 """
 import argparse
@@ -40,10 +47,17 @@ GLUE = 20  # sBPF instructions around one syscall, until measured
 CACHE_LEVELS = 20
 MAX_GRIND = 24  # log2 of the WOTS+C counter search allowed by the specification
 MAX_ZERO = 24
-RATE = 2.1e8  # SHA-256 compressions per second of the signer on 12 threads (B32_F, Apple M3 Pro)
+RATE = 4.3e8  # SHA-256 compressions per second of the signer on 12 threads (B34_37C with its checks, Apple M3 Pro)
 TX_OVERHEAD = 248  # bytes of a v1 transaction around the signature: payer signature, accounts, key, message
 
 _lgamma = np.vectorize(math.lgamma)
+
+# The named sets of docs/SPEC.md: tree heights and quaternary levels per layer, FORS k, a, fq, z, WOTS lgw, l, T, and
+# log2 of the budget Q.
+NAMED = {
+    "B34_37C": dict(heights=(13, 22), quat=(0, 2), k=8, a=15, fq=0, z=19, lgw=4, l=32, T=136, budget=34),
+    "B32_37": dict(heights=(12, 21), quat=(0, 4), k=8, a=15, fq=0, z=19, lgw=4, l=32, T=128, budget=32),
+}
 
 
 def cu(nbytes):
@@ -71,6 +85,25 @@ def _log2_cover(logq, h, a):
 
 def log2_eps(logq, h, a, k, z):
     return float(_log2_cover(logq, h, a)[k]) - z
+
+
+def log2_eps_binomial(logq, h, a, k, z):
+    """Reference value of log2 eps after q = 2^logq signing operations (integer logq)."""
+    q, p = 2 ** logq, 2.0 ** -h
+    lam = q * p
+    hi = min(q, int(lam + 40 * math.sqrt(lam) + 300))
+    terms, logc = [], 0.0
+    for g in range(1, hi + 1):
+        logc += math.log(q - g + 1) - math.log(g)
+        cover = math.log(-math.expm1(g * math.log1p(-(2.0 ** -a))))
+        terms.append(logc + g * math.log(p) + (q - g) * math.log1p(-p) + k * cover)
+    m = max(terms)
+    return (m + math.log(sum(math.exp(t - m) for t in terms))) / math.log(2) - z
+
+
+def combined(log2e):
+    """-log2(2^-128 + eps)."""
+    return -math.log2(2.0 ** -128 + 2.0 ** log2e)
 
 
 def bits(logq, h, a, k, z):
@@ -132,8 +165,9 @@ def evaluate(heights, quat, k, a, fq, z, wo):
     """Size, calls, compute units and signer work of one parameter set."""
     d, h, l, t = len(heights), sum(heights), wo["l"], wo["T"]
     size = 20 + N * k * (1 + a + fq) + sum(4 + N * l + N * (x + q) for x, q in zip(heights, quat))
-    calls = 1 + k * (a - fq) + sum(t + 2 + x - q for x, q in zip(heights, quat)) - (d - 1)
-    units = 85 + (PREFIX + 2 * N + 2) // 2 + 32 // 2 + 10 + GLUE  # three input slices
+    calls = 2 + k * (a - fq) + sum(t + 2 + x - q for x, q in zip(heights, quat)) - (d - 1)
+    units = cu(PREFIX + 13)  # parameter binding
+    units += 85 + (PREFIX + 2 * N + 2) // 2 + 32 // 2 + 10 + GLUE  # message digest, three input slices
     units += k * (cu(PREFIX + N) + (a - 2 * fq - 1) * cu(PREFIX + 2 * N) + fq * cu(PREFIX + 4 * N))
     for j, (x, q) in enumerate(zip(heights, quat)):
         fold = 1 if j < d - 1 else 0
@@ -144,13 +178,39 @@ def evaluate(heights, quat, k, a, fq, z, wo):
     keygen = tree_work(top, q, wo["leaf"])
     # signer work: FORS trees, message search, WOTS+C searches, lower tree, top-tree part below the cache
     cut = next(s for s in (2 * t if t <= q else q + t for t in range(top - q + 1)) if top - s <= CACHE_LEVELS)
-    parts = dict(fors=k * ((2 << a) + 2 * nodes(a, fq)), msg=1 << z,
-                 wots=2 ** wo["grind"] * (blocks((PREFIX + 2 * N * k) % 64 + 4) + (2 if d == 2 else 0)),
-                 lower=tree_work(heights[0], quat[0], wo["leaf"]) if d == 2 else 0,
+    parts = dict(fors=2 * k * ((2 << a) + 2 * nodes(a, fq)), msg=1 << z,
+                 wots=2 * 2 ** wo["grind"] * (blocks((PREFIX + 2 * N * k) % 64 + 4) + (2 if d == 2 else 0)),
+                 lower=2 * tree_work(heights[0], quat[0], wo["leaf"]) if d == 2 else 0,
                  top=tree_work(cut, min(q, cut // 2), wo["leaf"]) if cut else 0)
     return dict(heights=heights, quat=quat, h=h, k=k, a=a, fq=fq, z=z, wo=wo, size=size, calls=calls,
                 cu=units, floor=units - GLUE * calls, parts=parts, sign=math.log2(sum(parts.values())),
                 keygen=math.log2(keygen))
+
+
+def wots_of(lgw, l, t):
+    """The WOTS+C choice of base 2^lgw, l chains and target t, with its expected search cost."""
+    w = 1 << lgw
+    return dict(lgw=lgw, w=w, l=l, T=t, grind=l * lgw - math.log2(_counts(l, w)[t]), leaf=l * w + blocks(PREFIX + N * l))
+
+
+def named():
+    """Figures of the named sets and of SLH-DSA-SHA2-128s; eps from the binomial form."""
+    for name, s in NAMED.items():
+        wo = wots_of(s["lgw"], s["l"], s["T"])
+        r = evaluate(s["heights"], s["quat"], s["k"], s["a"], s["fq"], s["z"], wo)
+        q = s["budget"]
+        print(f"{name}: h={s['heights']} q={s['quat']} k={s['k']} a={s['a']} fq={s['fq']} z={s['z']} w={wo['w']} l={s['l']}"
+              f" T={s['T']} | {r['size']} B, {r['calls']} hash calls, model {r['cu']} CU")
+        print(f"  signer 2^{r['sign']:.2f} compressions with checks ({seconds(r['sign']) * 1e3:.1f} ms at {RATE:.3g}/s),"
+              f" WOTS+C search 2^{wo['grind']:.2f}, key generation 2^{r['keygen']:.2f} ({seconds(r['keygen']):.1f} s)")
+        for m, label in ((0, "Q"), (1, "2Q"), (2, "4Q")):
+            e = log2_eps_binomial(q + m, r["h"], s["a"], s["k"], s["z"])
+            print(f"  at {label} = 2^{q + m}: FORS+C {-e:.2f} bits, combined {combined(e):.2f}")
+        print(f"  Poisson at Q: {-log2_eps(q, r['h'], s['a'], s['k'], s['z']):.6f} bits,"
+              f" binomial {-log2_eps_binomial(q, r['h'], s['a'], s['k'], s['z']):.6f}")
+    for q in (64, 65):
+        e = log2_eps_binomial(q, 63, 12, 14, 0)
+        print(f"SLH-DSA-SHA2-128s at 2^{q}: FORS {-e:.2f} bits, combined {combined(e):.2f}")
 
 
 def fill(heights, k, a, spare):
@@ -267,7 +327,8 @@ def fmt(r, logqs=(24, 28, 32, 36, 40, 48)):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--cap", type=int, nargs="*", default=[32, 36, 40])
+    ap.add_argument("--named", action="store_true", help="figures of the named sets")
+    ap.add_argument("--cap", type=int, nargs="*", default=[32, 34])
     ap.add_argument("--budget", type=int, nargs="*", default=[3700])
     ap.add_argument("--sign", type=float, nargs="*", default=[22, 24, 26, 28])
     ap.add_argument("--keygen", type=float, default=34)
@@ -281,6 +342,9 @@ if __name__ == "__main__":
     ap.add_argument("--rate", type=float, default=RATE, help="signer SHA-256 compressions per second")
     args = ap.parse_args()
     GLUE, CACHE_LEVELS, RATE = args.glue, args.cache, args.rate
+    if args.named:
+        named()
+        raise SystemExit
     if args.frontier:
         for logq in args.cap:
             rows = frontier(logq, args.budget, 4 * max(args.sign_ms), max(args.keygen_s))
