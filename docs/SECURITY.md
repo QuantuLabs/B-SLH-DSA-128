@@ -57,8 +57,10 @@ With WOTS+C, two same-sum codewords never dominate one another, which is why
 the checksum can go (checked exhaustively on a toy instance in
 `tools/security_checks.py`). The converse is the pitfall: if one WOTS key signs
 under two different counters, the adversary learns the lower position on every
-chain, and a forgery on that key costs about 2^57 to 2^62 hash queries instead
-of 2^128 (measured on random pairs for w = 16, l = 32). Forging one WOTS key is
+chain, and a forgery on that key costs far less than 2^128 hash queries. Over
+1,000 uniformly sampled pairs of codewords (`tools/security_checks.py`), the
+median cost is 2^55.5 for w = 16, l = 32, T = 128 (10th percentile 2^51.2,
+minimum 2^45.2) and 2^63.8 for w = 4, l = 64, T = 56. Forging one WOTS key is
 enough to graft a tree and sign arbitrary messages. Standard SLH-DSA has the
 same class of problem under fault injection; WOTS+C adds the counter as one
 more thing that must be deterministic.

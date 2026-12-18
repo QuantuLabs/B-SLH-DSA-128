@@ -33,7 +33,7 @@ byte string is the top bit of its first byte.
 | Symbol | Meaning | Limits |
 | --- | --- | --- |
 | d | hypertree layers | 1 to 3 |
-| h_0 … h_{d−1} | height of the trees of each layer, layer 0 at the bottom | h_j ≤ 32, h = Σ h_j ≤ 40 |
+| h_0 … h_{d−1} | height of the trees of each layer, layer 0 at the bottom | 1 ≤ h_j ≤ 32, h = Σ h_j ≤ 40 |
 | bx | log2 of the arity of hypertree nodes | 1 to 4, divides every h_j |
 | k, a | FORS trees in the signature, height of each | 1 ≤ k ≤ 16, a ≥ 1, k·2^a ≤ 2^32 |
 | bf | log2 of the arity of FORS nodes | 1 to 4, divides a |
@@ -166,6 +166,11 @@ hash calls for every valid signature.
    tree `tree_j`. Find the **smallest** counter, from 0, whose WOTS+C digest of
    `node` meets the sum, output it with the chain values at positions `c_i`
    and the siblings of `leaf_j`. `node` becomes the root of that tree.
+
+The counter is 4 bytes. A signer that finds no counter in 0 … 2^32 − 1 fails; it
+never wraps. A parameter set must leave that failure negligible: the expected
+number of valid counters per key, 2^32 divided by the grinding cost, should be
+at least 2^8, which bounds the grinding of a set at about 2^24.
 
 Rules that matter for security:
 
