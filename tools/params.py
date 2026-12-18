@@ -56,7 +56,7 @@ _lgamma = np.vectorize(math.lgamma)
 # log2 of the budget Q.
 NAMED = {
     "B34_37C": dict(heights=(13, 22), quat=(0, 2), k=8, a=15, fq=0, z=19, lgw=4, l=32, T=136, budget=34),
-    "B32_37": dict(heights=(12, 21), quat=(0, 4), k=8, a=15, fq=0, z=19, lgw=4, l=32, T=128, budget=32),
+    "B32_37": dict(heights=(12, 21), quat=(0, 4), k=8, a=15, fq=0, z=19, lgw=4, l=32, T=136, budget=32),
 }
 
 

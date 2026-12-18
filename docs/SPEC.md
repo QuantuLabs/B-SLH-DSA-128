@@ -92,11 +92,11 @@ invalid parameter set.
 | q_j | 0, 2 | 0, 4 | 0 |
 | k, a, fq | 8, 15, 0 | 8, 15, 0 | 14, 12, 0 |
 | z | 19 | 19 | 0 |
-| w, l, T | 16, 32, 136 | 16, 32, 128 | 16, 35, about 267 on average |
+| w, l, T | 16, 32, 136 | 16, 32, 136 | 16, 35, about 267 on average |
 | Budget Q, signing operations per key | 2^34, about 17 billion | 2^32, about 4.3 billion | 2^64, about 18 billion billion |
 | Public key | 32 B | 32 B | 32 B |
 | Signature | 3,692 B | 3,692 B | 7,856 B |
-| Verifier hash calls | 430 | 410 | about 2,100 |
+| Verifier hash calls | 430 | 426 | about 2,100 |
 | FORS+C forgery bound at Q | 2^−130.79 | 2^−130.79 | 2^−133.75 |
 
 B34_37C is the base set. B32_37 has a budget four times smaller and a top tree
@@ -214,7 +214,7 @@ ENC is 13 bytes and encodes every parameter, one byte each, in this order:
 - An implementation MAY compute `PK.seed′` once per key and keep it.
 
 For B34_37C, ENC is `02 0d 16 00 02 08 0f 00 13 04 20 00 88`. For B32_37 it is
-`02 0c 15 00 04 08 0f 00 13 04 20 00 80`.
+`02 0c 15 00 04 08 0f 00 13 04 20 00 88`.
 
 ## Keys
 
@@ -322,7 +322,7 @@ finds no counter in 0 … 2^32 − 1 fails. A parameter set must make that failu
 negligible: the expected number of valid counters per key, 2^32 divided by the
 expected cost of the search, must be at least 2^8, which bounds the search of a
 set at 2^24 attempts. B34_37C expects about 2^17.9 attempts per counter and
-B32_37 about 2^19.9.
+B32_37 the same.
 
 ### Randomiser
 
