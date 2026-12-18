@@ -40,6 +40,33 @@ theorem toNat_lt (xs : Bytes) : toNat xs < 256 ^ xs.length := by
       rw [Nat.add_mul, Nat.one_mul]; omega
     exact Nat.lt_of_lt_of_le this (by rw [Nat.mul_comm]; exact Nat.mul_le_mul_left _ hb)
 
+namespace Traced
+
+theorem pure_bind {α β} (a : α) (f : α → Traced β) : (pure a >>= f) = f a :=
+  ext (by simp) (by simp)
+
+theorem bind_pure {α} (x : Traced α) : (x >>= fun a => pure a) = x :=
+  ext (by simp) (by simp)
+
+theorem bind_assoc {α β γ} (x : Traced α) (f : α → Traced β) (g : β → Traced γ) :
+    (x >>= f >>= g) = (x >>= fun a => f a >>= g) :=
+  ext (by simp) (by simp [List.append_assoc])
+
+end Traced
+
+/-- `(X mod 2^m) / 2^e mod 2^g = X / 2^e mod 2^g` when `e + g ≤ m`. -/
+theorem mod_div_mod_window (X m e g : Nat) (h : e + g ≤ m) : X % 2 ^ m / 2 ^ e % 2 ^ g = X / 2 ^ e % 2 ^ g := by
+  rw [← Nat.mod_mul_right_div_self, ← Nat.mod_mul_right_div_self X, ← Nat.pow_add,
+    Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2 h)]
+
+/-- A window of a bit field is the bit field of the window. -/
+theorem bitsAt_window (d : Bytes) (off n e g : Nat) (h : e + g ≤ n) (hd : off + n ≤ 8 * d.length) :
+    bitsAt d off n / 2 ^ e % 2 ^ g = bitsAt d (off + n - e - g) g := by
+  unfold bitsAt
+  rw [mod_div_mod_window _ _ _ _ h, Nat.div_div_eq_div_mul, ← Nat.pow_add]
+  congr 3
+  omega
+
 theorem bitsAt_lt (d : Bytes) (off n : Nat) : bitsAt d off n < 2 ^ n := Nat.mod_lt _ (Nat.two_pow_pos n)
 
 /-- The limits of SPEC "Parameters", by name. -/
