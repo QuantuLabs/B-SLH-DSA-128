@@ -1,7 +1,8 @@
 //! Hashing primitives and address layout shared by the verifier and the signer.
 //!
-//! Three thin primitives wrap one `sol_sha256` syscall each: [`sha256`], [`sha256_to`], and [`sha256_inplace`].
-//! They contain no loops and no scheme logic. All `unsafe` code in the crate is confined to these three functions.
+//! Two thin primitives wrap one `sol_sha256` syscall each: [`sha256`] and [`sha256_to`]. They contain no loops and
+//! no scheme logic, and their output never overlaps their input: [`sha256`] returns a fresh array and
+//! [`sha256_to`] writes through a unique borrow. All `unsafe` code in the crate is confined to these two functions.
 
 /// Bytes per hash value.
 pub const N: usize = 16;
@@ -21,14 +22,7 @@ pub const FORS_PRF: u8 = 8;
 #[cfg(feature = "count")]
 pub static CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
-#[cfg(target_os = "solana")]
-#[repr(C)]
-struct SolSlice {
-    ptr: *const u8,
-    len: usize,
-}
-
-/// Returns `SHA-256(parts[0] ∥ … ∥ parts[m − 1])` as a 32-byte digest (fresh output, no overlap with `parts`).
+/// Returns `SHA-256(parts[0] ∥ … ∥ parts[m − 1])` as a fresh 32-byte array; the output never overlaps `parts`.
 #[inline(always)]
 pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {
     #[cfg(feature = "count")]
@@ -49,7 +43,8 @@ pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {
     }
 }
 
-/// Writes `SHA-256(parts[0] ∥ … ∥ parts[m − 1])` to `out[o..o + 32]` (panics if out of bounds; `parts` never overlap `out`).
+/// Writes `SHA-256(parts[0] ∥ … ∥ parts[m − 1])` to `out[o..o + 32]`, panicking if out of bounds; `out` is a unique
+/// borrow, so it never overlaps `parts`.
 #[inline(always)]
 pub fn sha256_to(parts: &[&[u8]], out: &mut [u8], o: usize) {
     let dst = &mut out[o..o + 32];
@@ -63,59 +58,6 @@ pub fn sha256_to(parts: &[&[u8]], out: &mut [u8], o: usize) {
     #[cfg(not(target_os = "solana"))]
     {
         dst.copy_from_slice(&sha256_uncounted(parts));
-    }
-}
-
-/// Writes `SHA-256(buf[..pre] ∥ before ∥ buf[pre..pre + mid] ∥ after)` to `buf[out_off..out_off + 32]`.
-///
-/// Panics if `pre + mid > buf.len()` or `out_off + 32 > buf.len()`. Input and output regions inside `buf` may
-/// overlap: every input byte is read before any output byte is written. On Solana this relies on the runtime's
-/// `sol_sha256` hashing every input slice before it writes the result, as Agave's `SyscallHash` does; the host
-/// implementation computes the full 32-byte digest before copying it into `buf[out_off..out_off + 32]`.
-#[inline(always)]
-pub fn sha256_inplace(buf: &mut [u8], pre: usize, before: &[u8], mid: usize, after: &[u8], out_off: usize) {
-    assert!(pre <= buf.len() && mid <= buf.len() - pre);
-    assert!(out_off <= buf.len() && 32 <= buf.len() - out_off);
-    #[cfg(feature = "count")]
-    CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    #[cfg(target_os = "solana")]
-    {
-        let base = buf.as_mut_ptr();
-        // SAFETY: bounds checked above; all pointers into `buf` derive from the single mutable provenance `base`;
-        // `before` and `after` are disjoint from `buf`; `sol_sha256` reads all input slices before writing `out`.
-        unsafe {
-            let out = base.add(out_off);
-            if before.is_empty() && after.is_empty() {
-                let parts = [SolSlice { ptr: base as *const u8, len: pre + mid }];
-                solana_sha256_hasher::sol_sha256(parts.as_ptr() as *const u8, 1, out);
-            } else if before.is_empty() {
-                let parts = [
-                    SolSlice { ptr: base as *const u8, len: pre + mid },
-                    SolSlice { ptr: after.as_ptr(), len: after.len() },
-                ];
-                solana_sha256_hasher::sol_sha256(parts.as_ptr() as *const u8, 2, out);
-            } else if after.is_empty() {
-                let parts = [
-                    SolSlice { ptr: base as *const u8, len: pre },
-                    SolSlice { ptr: before.as_ptr(), len: before.len() },
-                    SolSlice { ptr: base.add(pre) as *const u8, len: mid },
-                ];
-                solana_sha256_hasher::sol_sha256(parts.as_ptr() as *const u8, 3, out);
-            } else {
-                let parts = [
-                    SolSlice { ptr: base as *const u8, len: pre },
-                    SolSlice { ptr: before.as_ptr(), len: before.len() },
-                    SolSlice { ptr: base.add(pre) as *const u8, len: mid },
-                    SolSlice { ptr: after.as_ptr(), len: after.len() },
-                ];
-                solana_sha256_hasher::sol_sha256(parts.as_ptr() as *const u8, 4, out);
-            }
-        }
-    }
-    #[cfg(not(target_os = "solana"))]
-    {
-        let digest = sha256_uncounted(&[&buf[..pre], before, &buf[pre..pre + mid], after]);
-        buf[out_off..out_off + 32].copy_from_slice(&digest);
     }
 }
 
