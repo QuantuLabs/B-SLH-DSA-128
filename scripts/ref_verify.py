@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reference verifier of B-SLH-DSA-128, written from docs/SPEC.md alone.
 
-Usage: python3 -I tools/ref_verify.py vectors/vectors.jsonl
+Usage: python3 -I scripts/ref_verify.py vectors/vectors.jsonl
 
 Verifies every vector of the file and checks that it makes the number of hash calls the specification
 states. Then checks that changed inputs are rejected: one bit flipped in each 16-byte block of the

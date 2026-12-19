@@ -10,6 +10,7 @@
 #   TPS_DEVNET    1 to send the devnet part, "local" to rehearse it on the local validator (default: skip); the devnet
 #                 part writes its landed transactions to examples/token-transfer/devnet.jsonl
 #   TPS_KEYS      throwaway keys: devnet-payer.json, devnet-program.json (default ~/.cache/slh-dsa-fv-tps/keys)
+#   CARGO_TARGET_DIR  cargo's target directory (default ~/.cache/slh-dsa-fv-tps/target)
 set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -30,7 +31,7 @@ log() { echo "$(date '+%H:%M:%S') $*" | tee -a "$out/tps.log" >&2; }
 mkdir -p "$out"
 
 ex="$repo/examples/token-transfer"
-export CARGO_TARGET_DIR="$cache/target"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$cache/target}"
 sbf() {
   cargo-build-sbf --manifest-path "$1" --tools-version v1.57 --skip-tools-install --offline --arch v3 --sbf-out-dir "$2" \
     -- --locked > "$2.log" 2>&1 || { cat "$2.log" >&2; return 1; }
@@ -79,7 +80,7 @@ start() {
   printf 'json_rpc_url: "%s"\nwebsocket_url: ""\nkeypair_path: %s\naddress_labels: {}\ncommitment: confirmed\n' \
     "$url" "$work/payer.json" > "$work/config.yml"
   cli=(--url "$url" --keypair "$work/payer.json" --config "$work/config.yml")
-  cc -O2 -Wall -dynamiclib -o "$work/loopback.dylib" "$repo/localnet/loopback.c"
+  cc -O2 -Wall -dynamiclib -o "$work/loopback.dylib" "$repo/scripts/loopback.c"
   env -u SOLANA_METRICS_CONFIG DYLD_INSERT_LIBRARIES="$work/loopback.dylib" "$bin/solana-test-validator" \
     --config "$work/config.yml" --ledger "$work/ledger" --mint "$("$bin/solana-keygen" pubkey "$work/payer.json")" \
     --bind-address 127.0.0.1 --rpc-port 38899 --faucet-port 39900 --gossip-port 38001 \
