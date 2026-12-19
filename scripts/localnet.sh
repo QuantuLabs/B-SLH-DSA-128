@@ -50,7 +50,7 @@ cc -O2 -Wall -dynamiclib -o "$work/loopback.dylib" "$repo/localnet/loopback.c"
 env -u SOLANA_METRICS_CONFIG DYLD_INSERT_LIBRARIES="$work/loopback.dylib" "$bin/solana-test-validator" \
   --config "$work/config.yml" --ledger "$work/ledger" --mint "$("$bin/solana-keygen" pubkey "$work/payer.json")" \
   --bind-address 127.0.0.1 --rpc-port 18899 --faucet-port 19900 --gossip-port 18001 \
-  --dynamic-port-range 18010-18100 --quiet > "$work/validator.out" 2>&1 &
+  --dynamic-port-range 18010-18100 --account-dir "$work/staged" --quiet > "$work/validator.out" 2>&1 &
 pid=$!
 for i in $(seq 120); do
   kill -0 "$pid"

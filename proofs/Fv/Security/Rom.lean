@@ -1,10 +1,15 @@
 import Fv.Security.HonestY
 
-/-! # Strong unforgeability (SUF-CMA) of B-SLH-DSA-128 in the Random Oracle Model
+/-! # Strong unforgeability (SUF-CMA) of B-SLH-DSA-128 in a fixed-table game
 
 Formalizes an adaptive SUF-CMA adversary `Adv Q q` making at most `Q` hash oracle queries and at most
-`q` deterministic signing queries against B-SLH-DSA-128 (`Fv.verify`, `Fv.sign`, `Fv.pkRoot`), with
-SHA-256 modelled as a lazily sampled random oracle (`sufCmaGame`).
+`q` deterministic signing queries against B-SLH-DSA-128 (`Fv.verify`, `Fv.sign`, `Fv.pkRoot`) in the game
+`sufCmaGame`. Its oracle is not a random oracle at the honest public inputs (`PK.seed′`, WOTS public keys,
+tree and FORS nodes, WOTS+C digests, hence `PK.root`): there its values are a table `Y_pub` fixed before
+the adversary, and the bounds hold for every `Y_pub` with `ValidPubTable`. Its values at the secret inputs
+are uniform, and every other input is sampled lazily. The signer programs pre-sampled digests with the
+zero bits at counter 0. The random-oracle statement, with uniform public values and the real counter
+searches, is `rom_suf_cma_security_uniform_pub` (`Fv.Security.UniformOracle`).
 
 Main results:
 - `rom_suf_cma_security`:
@@ -17,7 +22,7 @@ Main results:
 Each of the four events is bounded directly in pure Lean 4 core:
 1. `BadR` (a fresh signing randomizer `R_s` hits a prior adversary hash query on that `(ctx, msg)`):
    `≤ Q / 2^128` via a potential function over remaining unsigned hash queries (`Fv.msgInput_inj`);
-2. `BadSecret` (Identical-Until-Bad coupling between the real lazy-RO game and the decoupled ideal game,
+2. `BadSecret` (Identical-Until-Bad coupling between the real game and the decoupled ideal game,
    subsuming both `WotsPreimage` and `ForsPreimage`): `≤ (Q + p.hashCalls) / 2^128` via
    `sampleMap_split`, `expect_swap`, and `prob_hidden_hit_le`;
 3. `TargetCollision` (Event (a) of `Fv.Security.suf_cma_extraction`): `≤ (Q + p.hashCalls) / 2^128`
@@ -201,29 +206,31 @@ structure VerifyOutcome where
   tblPre : List (Bytes × Vector UInt8 32)
   logV : List Bytes
 
-/-- Complete verification phase: checks `verifyGuard`, lazily evaluates the Type-6 message digest
+/-- Complete verification phase: checks `verifyGuard`, reads the step-0 derived seed
+`PK.seed′ = Trunc16(H(PK.seed ∥ ADRS(9) ∥ ENC))`, lazily evaluates the Type-6 message digest
 input `u0` once (recording `tblPre`, which holds at most `Q + 1` fresh draws), and then runs
-`evalVerify` with fuel `p.hashCalls − 1`. -/
+`evalVerify` with fuel `p.hashCalls − 2`. -/
 def finishVerify (p : Params) (seed root : Bytes)
     (detLookup : Bytes → Option (Vector UInt8 32))
     (ctx msg sig : Bytes) (tbl : List (Bytes × Vector UInt8 32)) : Dist VerifyOutcome :=
   let pk := seed ++ root
   if verifyGuard p pk ctx sig then
     let s := parse p sig
-    let u0 := msgInput seed root s.r ctx msg s.ctr
+    let seed' := ((totalLookup detLookup tbl (bindInput p seed)).getD defaultVec32).toList.take 16
+    let u0 := msgInput seed' root s.r ctx msg s.ctr
     match totalLookup detLookup tbl u0 with
     | some _ =>
-      .bind (evalVerify p pk ctx msg sig detLookup (p.hashCalls - 1) tbl) fun r =>
+      .bind (evalVerify p pk ctx msg sig detLookup (p.hashCalls - 2) tbl) fun r =>
       .pure ⟨r.1, r.2.1, tbl, r.2.2⟩
     | none =>
       .bind unifDigestVec fun v0 =>
       let tbl1 := (u0, v0) :: tbl
-      .bind (evalVerify p pk ctx msg sig detLookup (p.hashCalls - 1) tbl1) fun r =>
+      .bind (evalVerify p pk ctx msg sig detLookup (p.hashCalls - 2) tbl1) fun r =>
       .pure ⟨r.1, r.2.1, tbl1, r.2.2⟩
   else
     .pure ⟨false, tbl, tbl, []⟩
 
-theorem hashCalls_pos {p : Params} (hv : p.Valid) : 1 ≤ p.hashCalls := by
+theorem hashCalls_ge_two {p : Params} (hv : p.Valid) : 2 ≤ p.hashCalls := by
   have hne : p.trees ≠ [] := fun e => by
     have := hv.d_pos; rw [← hv.trees_length, e] at this; simp at this
   have hE := layersCalls_eq p p.trees hne hv.trees_ok
@@ -232,21 +239,37 @@ theorem hashCalls_pos {p : Params} (hv : p.Valid) : 1 ≤ p.hashCalls := by
   have := hv.d_pos
   omega
 
-theorem verifyT_log_head {p : Params} {seed root ctx msg sig : Bytes}
+theorem hashCalls_pos {p : Params} (hv : p.Valid) : 1 ≤ p.hashCalls :=
+  Nat.le_trans (by decide) (hashCalls_ge_two hv)
+
+theorem verifyT_log_head0 {p : Params} {seed root ctx msg sig : Bytes}
     (hs : seed.length = 16)
     (hg : verifyGuard p (seed ++ root) ctx sig = true) (H : HashModel) :
-    (@verifyT H p (seed ++ root) ctx msg sig).log[0]? =
-      some (msgInput seed root (parse p sig).r ctx msg (parse p sig).ctr) := by
+    (@verifyT H p (seed ++ root) ctx msg sig).log[0]? = some (bindInput p seed) := by
   simp only [verifyGuard, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hg
   obtain ⟨⟨⟨hval, hpk⟩, hctx⟩, hsig⟩ := hg
   have hcond : p.valid = true ∧ (seed ++ root).length = 32 ∧ ctx.length ≤ 255 ∧ sig.length = p.sigLen :=
     ⟨hval, hpk, hctx, hsig⟩
   unfold verifyT
   rw [ite_eq_left hcond, List.take_left' hs, List.drop_left' hs]
-  simp only [Traced.log_bind, hash_log]
+  simp only [Traced.log_bind, boundSeedT_val, boundSeedT_log, hash_log]
   split <;> simp
 
-private theorem nnq_le_antisymm {a b : NNQ} (h1 : a ≤ b) (h2 : b ≤ a) : a = b := by
+theorem verifyT_log_head1 {p : Params} {seed root ctx msg sig : Bytes}
+    (hs : seed.length = 16)
+    (hg : verifyGuard p (seed ++ root) ctx sig = true) (H : HashModel) :
+    (@verifyT H p (seed ++ root) ctx msg sig).log[1]? =
+      some (msgInput (@boundSeed H p seed) root (parse p sig).r ctx msg (parse p sig).ctr) := by
+  simp only [verifyGuard, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hg
+  obtain ⟨⟨⟨hval, hpk⟩, hctx⟩, hsig⟩ := hg
+  have hcond : p.valid = true ∧ (seed ++ root).length = 32 ∧ ctx.length ≤ 255 ∧ sig.length = p.sigLen :=
+    ⟨hval, hpk, hctx, hsig⟩
+  unfold verifyT
+  rw [ite_eq_left hcond, List.take_left' hs, List.drop_left' hs]
+  simp only [Traced.log_bind, boundSeedT_val, boundSeedT_log, hash_log]
+  split <;> simp
+
+theorem nnq_le_antisymm {a b : NNQ} (h1 : a ≤ b) (h2 : b ≤ a) : a = b := by
   refine Quotient.inductionOn₂ a b (fun x y h1 h2 => ?_) h1 h2
   have h1' : x.num * y.den ≤ y.num * x.den := h1.val
   have h2' : y.num * x.den ≤ x.num * y.den := h2.val
@@ -254,11 +277,11 @@ private theorem nnq_le_antisymm {a b : NNQ} (h1 : a ≤ b) (h2 : b ≤ a) : a = 
   change x.num * y.den = y.num * x.den
   omega
 
-private theorem prob_eq_one_imp {α : Type} {d : Dist α} {P Q : α → Prop}
+theorem prob_eq_one_imp {α : Type} {d : Dist α} {P Q : α → Prop}
     (hP : prob d P = 1) (himp : ∀ a, P a → Q a) : prob d Q = 1 :=
   nnq_le_antisymm (prob_le_one d Q) (hP ▸ prob_mono d himp)
 
-private theorem prob_not_eq_zero {α : Type} {d : Dist α} {P : α → Prop}
+theorem prob_not_eq_zero {α : Type} {d : Dist α} {P : α → Prop}
     (hP : prob d P = 1) : prob d (fun a => ¬ P a) = 0 := by
   have hadd : prob d P + prob d (fun a => ¬ P a) = 1 := by
     calc prob d P + prob d (fun a => ¬ P a)
@@ -277,7 +300,7 @@ private theorem prob_not_eq_zero {α : Type} {d : Dist α} {P : α → Prop}
   rw [eq_iff]
   omega
 
-private theorem prob_and_of_prob_one {α : Type} {d : Dist α} {P Q : α → Prop}
+theorem prob_and_of_prob_one {α : Type} {d : Dist α} {P Q : α → Prop}
     (hP : prob d P = 1) : prob d Q = prob d (fun a => P a ∧ Q a) := by
   have h1 : prob d (fun a => P a ∧ Q a) ≤ prob d Q := prob_mono d fun _ h => h.2
   have h2 : prob d Q ≤ prob d (fun a => P a ∧ Q a) := by
@@ -294,7 +317,7 @@ private theorem prob_and_of_prob_one {α : Type} {d : Dist α} {P Q : α → Pro
   exact nnq_le_antisymm h2 h1
 
 /-- Soundness invariant of `evalVerify`. -/
-private theorem evalVerify_invariant (p : Params) (pk ctx msg sig : Bytes)
+theorem evalVerify_invariant (p : Params) (pk ctx msg sig : Bytes)
     (detLookup : Bytes → Option (Vector UInt8 32)) :
     ∀ (fuel n : Nat) (tbl : List (Bytes × Vector UInt8 32)),
       p.hashCalls ≤ n + fuel →
@@ -425,6 +448,25 @@ private theorem evalVerify_invariant (p : Params) (pk ctx msg sig : Bytes)
             · exact Or.inl hrest
           · exact Or.inr h2)
 
+/-- Public soundness theorem for `evalVerify`: with probability 1, lazy verification finishes
+with a table `tblF` extending `tbl` that answers every hash input in `logV`, and the returned
+boolean and trace `(ok, logV)` equal `@Fv.verifyT (tmpHashModel detLookup tblF) p pk ctx msg sig`
+(and therefore equal `Fv.verifyT` under every `HashModel` extending `totalLookup detLookup tblF`). -/
+theorem evalVerify_sound (p : Params) (pk ctx msg sig : Bytes)
+    (detLookup : Bytes → Option (Vector UInt8 32))
+    (fuel n : Nat) (tbl : List (Bytes × Vector UInt8 32))
+    (hle : p.hashCalls ≤ n + fuel)
+    (hpref : ∀ i < n, ∀ u,
+      (@verifyT (tmpHashModel detLookup tbl) p pk ctx msg sig).log[i]? = some u →
+      (totalLookup detLookup tbl u).isSome = true) :
+    prob (evalVerify p pk ctx msg sig detLookup fuel tbl)
+      (fun r =>
+        (∀ u ∈ r.2.2, (totalLookup detLookup r.2.1 u).isSome = true) ∧
+        (∀ u v, totalLookup detLookup tbl u = some v → totalLookup detLookup r.2.1 u = some v) ∧
+        @verifyT (tmpHashModel detLookup r.2.1) p pk ctx msg sig = ⟨r.1, r.2.2⟩) = 1 :=
+  evalVerify_invariant p pk ctx msg sig detLookup fuel n tbl hle hpref _
+    fun _ _ _ hall hext _ _ hvT => ⟨hall, hext, hvT⟩
+
 /-! ## Adaptive SUF-CMA adversary, real game, and decoupled ideal game -/
 
 /-- Adaptive SUF-CMA adversary making at most `Q` hash oracle queries and at most `q` signing
@@ -465,7 +507,7 @@ def lookupExposed (p : Params) (seed : Bytes) (Y_pub Y_exp : Adrs → Vector UIn
   | some a => some (combineY Y_pub Y_exp a)
   | none => none
 
-/-- Deterministic pre-table lookup for the real lazy-RO game (`lookupHonest` then `signed`). -/
+/-- Deterministic pre-table lookup for the real game (`lookupHonest` then `signed`). -/
 def detReal (p : Params) (seed skSeed : Bytes) (Y_pub Y_sec : Adrs → Vector UInt8 32)
     (wctr : Nat → Nat → Bytes → Bytes) (signed : List (Bytes × Vector UInt8 32)) (x : Bytes) :
     Option (Vector UInt8 32) :=
@@ -481,10 +523,10 @@ def detIdeal (p : Params) (seed : Bytes) (Y_pub Y_exp : Adrs → Vector UInt8 32
   | some v => some v
   | none => lookupAssoc signed x
 
-/-- Real lazy-RO execution of adversary `A`: answers hash queries with `lookupHonest`, `signed`,
-and lazily sampled `tbl`; answers deterministic signing queries with fresh uniform `R_s` and the
-next valid signing digest from `remDs` (remaining consistent with `tbl` if `R_s` collides with an
-earlier hash query). -/
+/-- Real execution of adversary `A` in the fixed-table game: answers hash queries with `lookupHonest`
+(the tables `Y_pub` and `Y_sec`), `signed`, and lazily sampled `tbl`; answers deterministic signing
+queries with fresh uniform `R_s` and the next valid signing digest from `remDs` (if `R_s` collides with
+an earlier hash query, it keeps the value in `tbl` and refuses when that value lacks the zero bits). -/
 def runAdvReal (p : Params) (seed skSeed : Bytes) (Y_pub Y_sec : Adrs → Vector UInt8 32)
     (wctr : Nat → Nat → Bytes → Bytes) :
     ∀ {Q q : Nat}, Adv Q q →
@@ -509,7 +551,7 @@ def runAdvReal (p : Params) (seed skSeed : Bytes) (Y_pub Y_sec : Adrs → Vector
         | d :: rest =>
           .bind unifSecret fun r =>
           let ctr := be 0 4
-          let u := msgInput seed (pkRootY p Y_pub) r ctx msg ctr
+          let u := msgInput (boundSeedY Y_pub) (pkRootY p Y_pub) r ctx msg ctr
           match lookupAssoc tbl u with
           | some v =>
             if zeroOK p v.toList then
@@ -553,7 +595,7 @@ def runAdvIdeal (p : Params) (seed : Bytes) (Y_pub Y_exp : Adrs → Vector UInt8
         | d :: rest =>
           .bind unifSecret fun r =>
           let ctr := be 0 4
-          let u := msgInput seed (pkRootY p Y_pub) r ctx msg ctr
+          let u := msgInput (boundSeedY Y_pub) (pkRootY p Y_pub) r ctx msg ctr
           match lookupAssoc tbl u with
           | some _ =>
             runAdvIdeal p seed Y_pub Y_exp wctr Ds (k none) entries signed rest tbl advQs true
@@ -579,10 +621,12 @@ def realInner (p : Params) (seed skSeed : Bytes) (Y_pub Y_sec : Adrs → Vector 
       (detReal p seed skSeed Y_pub Y_sec wctr st.signed) st.ctx st.msg st.sig st.tbl) fun vr =>
   .pure (vr.ok && isFreshForgery st.entries st.ctx st.msg st.sig)
 
-/-- Complete real SUF-CMA game in the Random Oracle Model: samples `q` valid signing digests `Ds`,
-the 16-byte secret seed `skSeed`, and independent random-oracle outputs `Y_sec` on all secret
-addresses, runs the adaptive adversary `A pk`, verifies its forgery under the same lazy random oracle,
-and returns `true` iff `Fv.verify` accepts and `(ctx*, msg*, sig*)` was never returned by the signer. -/
+/-- The fixed-table SUF-CMA game: the oracle's values at the honest public inputs are the table `Y_pub`,
+a parameter fixed before the adversary. The game samples `q` signing digests `Ds` with the zero bits
+(programmed at counter 0), the 16-byte secret seed `skSeed`, and uniform values `Y_sec` at all secret
+addresses, answers every other input lazily with uniform values, runs the adaptive adversary `A pk`,
+verifies its forgery with the same oracle, and returns `true` iff `Fv.verify` accepts and
+`(ctx*, msg*, sig*)` was never returned by the signer. -/
 def sufCmaGame (p : Params) (seed : Bytes) (Y_pub : Adrs → Vector UInt8 32)
     (wctr : Nat → Nat → Bytes → Bytes) (Q q : Nat) (A : Bytes → Adv Q q) : Dist Bool :=
   .bind (unifValidDigests p q) fun Ds =>
@@ -621,17 +665,18 @@ def EvBadSec (p : Params) (seed skSeed : Bytes) (Y_pub Y_sec : Adrs → Vector U
     (wctr : Nat → Nat → Bytes → Bytes) (Ds : List (Vector UInt8 32)) (o : IdealOutcome) : Prop :=
   ∃ u ∈ o.st.advQs ++ o.vr.logV, IsHiddenInput p seed skSeed Y_pub Y_sec wctr Ds u
 
-/-- Whether a fresh table entry `(u, v)` hits a `Trunc16` target collision against `combineY Y_pub Y_sec a`. -/
-def HitsTargetCol (p : Params) (seed : Bytes) (Y_pub Y_sec : Adrs → Vector UInt8 32)
+/-- Whether a fresh table entry `(u, v)` hits a `Trunc16` target collision against `combineY Y_pub Y_sec a`
+under the derived seed `PK.seed′ = boundSeedY Y_pub`. -/
+def HitsTargetCol (p : Params) (Y_pub Y_sec : Adrs → Vector UInt8 32)
     (u : Bytes) (v : Vector UInt8 32) : Prop :=
-  ∃ a payload, IsKeyDomain p a ∧ u = tweakInput seed a payload ∧
+  ∃ a payload, IsKeyDomain p a ∧ a ≠ .params ∧ u = tweakInput (boundSeedY Y_pub) a payload ∧
     v.toList.take 16 = (combineY Y_pub Y_sec a).toList.take 16
 
 /-- Event 3 (`TargetCollision`): some fresh entry in `tblFinal` hits a `Trunc16` collision against
 its unique key-determined target. -/
-def EvTargetCol (p : Params) (seed : Bytes) (Y_pub Y_sec : Adrs → Vector UInt8 32)
+def EvTargetCol (p : Params) (Y_pub Y_sec : Adrs → Vector UInt8 32)
     (o : IdealOutcome) : Prop :=
-  ∃ kv ∈ o.vr.tblFinal, HitsTargetCol p seed Y_pub Y_sec kv.1 kv.2
+  ∃ kv ∈ o.vr.tblFinal, HitsTargetCol p Y_pub Y_sec kv.1 kv.2
 
 /-- Event 4 (`ForsSubsetHit`): some fresh entry in `tblPre` (`≤ Q + 1` draws) satisfies `digestHit`. -/
 def EvForsHit (p : Params) (Ds : List (Vector UInt8 32)) (o : IdealOutcome) : Prop :=
@@ -639,7 +684,8 @@ def EvForsHit (p : Params) (Ds : List (Vector UInt8 32)) (o : IdealOutcome) : Pr
 
 /-! ## Agreement between `lookupHonest` and `lookupExposed` outside hidden inputs -/
 
-private theorem lookupExposed_eq_some_iff {p : Params} (hv : p.Valid) {seed : Bytes}
+theorem lookupExposed_eq_some_iff {p : Params} (hv : p.Valid) {seed : Bytes}
+    (hseed : seed.length = 16)
     {Y_pub Y_exp : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     {Ds : List (Vector UInt8 32)} {u : Bytes} {v : Vector UInt8 32} :
     lookupExposed p seed Y_pub Y_exp wctr Ds u = some v ↔
@@ -668,11 +714,12 @@ private theorem lookupExposed_eq_some_iff {p : Params} (hv : p.Valid) {seed : By
     · rintro ⟨a, hdom, -, hu, rfl⟩
       have heq : honestInputY p seed [] Y_pub Y_exp wctr a0 =
           honestInputY p seed [] Y_pub Y_exp wctr a := hpred0.symm.trans hu
-      have ha := (tweakInput_inDomain_inj hv hmem0.1.1 hdom.1 heq).1
+      have ha := honestInputY_inj hv hseed hmem0.1.1 hdom.1 heq
       subst ha
       rfl
 
 theorem lookupHonest_eq_lookupExposed {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+    (hseed : seed.length = 16)
     {Y_pub Y_exp Y_hid : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     (hpub : ValidPubTable p Y_pub wctr) {Ds : List (Vector UInt8 32)} {u : Bytes}
     (hnot : ¬ IsHiddenInput p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr Ds u) :
@@ -680,31 +727,61 @@ theorem lookupHonest_eq_lookupExposed {p : Params} (hv : p.Valid) {seed skSeed :
       lookupExposed p seed Y_pub Y_exp wctr Ds u := by
   cases hL : lookupHonest p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr u with
   | some v =>
-    obtain ⟨a, hdom, hu, rfl⟩ := (lookupHonest_eq_some_iff hv).mp hL
+    obtain ⟨a, hdom, hu, rfl⟩ := (lookupHonest_eq_some_iff hv hseed).mp hL
     cases hexp : isExposedAdrs p Y_pub Ds a with
     | false => exact absurd ⟨a, hdom, hexp, hu⟩ hnot
     | true =>
       obtain ⟨hin, hcomb⟩ := exposed_depends_on_exp hv hpub hdom hexp
       symm
-      rw [lookupExposed_eq_some_iff hv]
+      rw [lookupExposed_eq_some_iff hv hseed]
       exact ⟨a, hdom, hexp, by rw [hu, hin], hcomb⟩
   | none =>
     cases hR : lookupExposed p seed Y_pub Y_exp wctr Ds u with
     | none => rfl
     | some v =>
-      obtain ⟨a, hdom, hexp, hu, rfl⟩ := (lookupExposed_eq_some_iff hv).mp hR
+      obtain ⟨a, hdom, hexp, hu, rfl⟩ := (lookupExposed_eq_some_iff hv hseed).mp hR
       obtain ⟨hin, -⟩ := exposed_depends_on_exp (seed := seed) (skSeed := skSeed) (Y_hid := Y_hid) hv hpub hdom hexp
       have hnone := lookupHonest_eq_none_iff.mp hL a hdom
       exact absurd (hu.trans hin.symm) hnone
 
-private theorem detReal_eq_detIdeal {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+theorem detReal_eq_detIdeal {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+    (hseed : seed.length = 16)
     {Y_pub Y_exp Y_hid : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     (hpub : ValidPubTable p Y_pub wctr) {Ds : List (Vector UInt8 32)}
     (signed : List (Bytes × Vector UInt8 32)) {u : Bytes}
     (hnot : ¬ IsHiddenInput p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr Ds u) :
     detReal p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr signed u =
       detIdeal p seed Y_pub Y_exp wctr Ds signed u := by
-  simp only [detReal, detIdeal, lookupHonest_eq_lookupExposed hv hpub hnot]
+  simp only [detReal, detIdeal, lookupHonest_eq_lookupExposed hv hseed hpub hnot]
+
+theorem detIdeal_bindInput {p : Params} (hv : p.Valid) {seed : Bytes}
+    (hseed : seed.length = 16) {Y_pub Y_exp : Adrs → Vector UInt8 32}
+    {wctr : Nat → Nat → Bytes → Bytes} {Ds : List (Vector UInt8 32)}
+    (signed : List (Bytes × Vector UInt8 32)) :
+    detIdeal p seed Y_pub Y_exp wctr Ds signed (bindInput p seed) = some (Y_pub .params) := by
+  have hle : lookupExposed p seed Y_pub Y_exp wctr Ds (bindInput p seed) = some (Y_pub .params) := by
+    rw [lookupExposed_eq_some_iff hv hseed]
+    exact ⟨.params, ⟨trivial, fun h => by cases h⟩, rfl, rfl, rfl⟩
+  simp [detIdeal, hle]
+
+theorem detReal_bindInput {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+    (hseed : seed.length = 16) {Y_pub Y_sec : Adrs → Vector UInt8 32}
+    {wctr : Nat → Nat → Bytes → Bytes} (signed : List (Bytes × Vector UInt8 32)) :
+    detReal p seed skSeed Y_pub Y_sec wctr signed (bindInput p seed) = some (Y_pub .params) := by
+  have hdom : IsKeyDomain p .params := ⟨trivial, fun h => by cases h⟩
+  have hlh : lookupHonest p seed skSeed Y_pub Y_sec wctr (bindInput p seed) = some (Y_pub .params) :=
+    lookupHonest_honestInputY hv hseed hdom
+  simp [detReal, hlh]
+
+theorem boundSeed_tmpHashModel_detIdeal {p : Params} (hv : p.Valid) {seed : Bytes}
+    (hseed : seed.length = 16) {Y_pub Y_exp : Adrs → Vector UInt8 32}
+    {wctr : Nat → Nat → Bytes → Bytes} {Ds : List (Vector UInt8 32)}
+    (signed tbl : List (Bytes × Vector UInt8 32)) :
+    @boundSeed (tmpHashModel (detIdeal p seed Y_pub Y_exp wctr Ds signed) tbl) p seed =
+      boundSeedY Y_pub := by
+  simp only [boundSeed, boundSeedT, th, hash, Traced.val_bind, Traced.val_pure]
+  change ((totalLookup (detIdeal p seed Y_pub Y_exp wctr Ds signed) tbl (bindInput p seed)).getD defaultVec32).toList.take 16 = _
+  simp [totalLookup, detIdeal_bindInput hv hseed signed, boundSeedY, truncY]
 
 /-! ## Monotonicity invariants of `runAdvIdeal` -/
 
@@ -771,7 +848,7 @@ private theorem runAdvIdeal_advQs_mono (p : Params) (seed : Bytes)
     · exact runAdvIdeal_advQs_mono p seed Y_pub Y_exp wctr Ds u0 (k none) _ _ _ _ _ _ hmem
 
 /-- Structural invariant of `runAdvIdeal` (holding with probability 1). -/
-def IdealStateInv (p : Params) (seed : Bytes) (Y_pub Y_exp : Adrs → Vector UInt8 32)
+def IdealStateInv (p : Params) (_seed : Bytes) (Y_pub Y_exp : Adrs → Vector UInt8 32)
     (wctr : Nat → Nat → Bytes → Bytes) (Ds : List (Vector UInt8 32)) (Q : Nat)
     (st : GameState) : Prop :=
   st.advQs.length ≤ Q ∧
@@ -779,7 +856,7 @@ def IdealStateInv (p : Params) (seed : Bytes) (Y_pub Y_exp : Adrs → Vector UIn
     (st.entries.map (·.digest)).reverse ++ st.remDs = Ds ∧
     (st.entries.map fun e => (e.record.ctx, e.record.msg)).Nodup ∧
     st.signed = st.entries.map (fun e =>
-      (msgInput seed (pkRootY p Y_pub) e.record.r e.record.ctx e.record.msg e.record.ctr, e.digest)) ∧
+      (msgInput (boundSeedY Y_pub) (pkRootY p Y_pub) e.record.r e.record.ctx e.record.msg e.record.ctr, e.digest)) ∧
     ∀ e ∈ st.entries,
       e.record.ctx.length ≤ 255 ∧ e.record.r.length = 16 ∧ e.record.ctr.length = 4 ∧
       e.parts = signY p Y_pub Y_exp wctr e.record.r e.record.ctr e.digest.toList)
@@ -794,7 +871,7 @@ private theorem runAdvIdeal_inv (p : Params) (seed : Bytes)
         (entries.map (·.digest)).reverse ++ remDs = Ds ∧
         (entries.map fun e => (e.record.ctx, e.record.msg)).Nodup ∧
         signed = entries.map (fun e =>
-          (msgInput seed (pkRootY p Y_pub) e.record.r e.record.ctx e.record.msg e.record.ctr, e.digest)) ∧
+          (msgInput (boundSeedY Y_pub) (pkRootY p Y_pub) e.record.r e.record.ctx e.record.msg e.record.ctr, e.digest)) ∧
         ∀ e ∈ entries,
           e.record.ctx.length ≤ 255 ∧ e.record.r.length = 16 ∧ e.record.ctr.length = 4 ∧
           e.parts = signY p Y_pub Y_exp wctr e.record.r e.record.ctr e.digest.toList) →
@@ -857,7 +934,8 @@ private theorem runAdvIdeal_inv (p : Params) (seed : Bytes)
 
 /-! ## Step 1: Coupling `realInner` to `idealInner` until `EvBadR ∨ EvBadSec` -/
 
-private theorem evalVerify_coupled {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+theorem evalVerify_coupled {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+    (hseed : seed.length = 16)
     {Y_pub Y_exp Y_hid : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     (hpub : ValidPubTable p Y_pub wctr) {Ds : List (Vector UInt8 32)}
     (signed : List (Bytes × Vector UInt8 32)) (ctx msg sig : Bytes)
@@ -893,7 +971,7 @@ private theorem evalVerify_coupled {p : Params} (hv : p.Valid) {seed skSeed : By
         intro u hu
         have hnh : ¬ IsHiddenInput p seed skSeed Y_pub Y_sec wctr Ds u := fun h => hhid ⟨u, hu, h⟩
         change (totalLookup detI tbl u).getD defaultVec32 = (totalLookup detR tbl u).getD defaultVec32
-        unfold totalLookup; dsimp only [detR, detI, Y_sec]; rw [detReal_eq_detIdeal hv hpub signed hnh]
+        unfold totalLookup; dsimp only [detR, detI, Y_sec]; rw [detReal_eq_detIdeal hv hseed hpub signed hnh]
       have heq := (verifyT_deterministicTrace p pk ctx msg sig).eq_of_agree hagree
       rw [heq]
       by_cases hL : (@verifyT (tmpHashModel detR tbl) p pk ctx msg sig).val = true ∧
@@ -907,7 +985,7 @@ private theorem evalVerify_coupled {p : Params} (hv : p.Valid) {seed skSeed : By
     let detI := detIdeal p seed Y_pub Y_exp wctr Ds signed
     have hdet_eq : ∀ u, ¬ IsHiddenInput p seed skSeed Y_pub Y_sec wctr Ds u →
         totalLookup detI tbl u = totalLookup detR tbl u := fun u hnh => by
-      unfold totalLookup; dsimp only [detR, detI, Y_sec]; rw [detReal_eq_detIdeal hv hpub signed hnh]
+      unfold totalLookup; dsimp only [detR, detI, Y_sec]; rw [detReal_eq_detIdeal hv hseed hpub signed hnh]
     cases hfI : (@verifyT (tmpHashModel detI tbl) p pk ctx msg sig).log.find?
         (fun u => (totalLookup detI tbl u).isNone) with
     | none =>
@@ -993,10 +1071,10 @@ private theorem evalVerify_coupled {p : Params} (hv : p.Valid) {seed skSeed : By
             | some x =>
               cases hle' : lookupExposed p seed Y_pub Y_exp wctr Ds w with
               | some y =>
-                obtain ⟨a, hdom, hexp, hw_eq, -⟩ := (lookupExposed_eq_some_iff hv).mp hle'
+                obtain ⟨a, hdom, hexp, hw_eq, -⟩ := (lookupExposed_eq_some_iff hv hseed).mp hle'
                 obtain ⟨a', hdom', hnotexp', hw_eq'⟩ := hhidw
                 obtain ⟨hin, -⟩ := exposed_depends_on_exp (seed := seed) (skSeed := skSeed) (Y_hid := Y_hid) hv hpub hdom hexp
-                have ha := (tweakInput_inDomain_inj hv hdom.1 hdom'.1 (hin.trans (hw_eq.symm.trans hw_eq'))).1
+                have ha := honestInputY_inj hv hseed hdom.1 hdom'.1 (hin.trans (hw_eq.symm.trans hw_eq'))
                 subst ha
                 rw [hexp] at hnotexp'; cases hnotexp'
               | none =>
@@ -1074,10 +1152,10 @@ private theorem evalVerify_coupled {p : Params} (hv : p.Valid) {seed skSeed : By
           rcases List.mem_cons.mp hkv with rfl | hrest
           · exact hhid0
           · exact htbl_nh kv hrest
-        exact evalVerify_coupled hv hpub signed ctx msg sig entries hsigned_nh fuel (idx0 + 1)
+        exact evalVerify_coupled hv hseed hpub signed ctx msg sig entries hsigned_nh fuel (idx0 + 1)
           ((u0, v) :: tbl) (by omega) hpref' htbl_nh'
 
-private theorem finishVerify_coupled {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+theorem finishVerify_coupled {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
     (hseed : seed.length = 16)
     {Y_pub Y_exp Y_hid : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     (hpub : ValidPubTable p Y_pub wctr) {Ds : List (Vector UInt8 32)}
@@ -1104,25 +1182,40 @@ private theorem finishVerify_coupled {p : Params} (hv : p.Valid) {seed skSeed : 
     rw [ite_eq_right hf]; exact zero_le _
   | true =>
     simp only [↓reduceIte]
-    let u0 := msgInput seed (pkRootY p Y_pub) (parse p sig).r ctx msg (parse p sig).ctr
+    have hbindR : totalLookup detR tbl (bindInput p seed) = some (Y_pub .params) := by
+      simp [totalLookup, detR, detReal_bindInput hv hseed signed]
+    have hbindI : totalLookup detI tbl (bindInput p seed) = some (Y_pub .params) := by
+      simp [totalLookup, detI, detIdeal_bindInput hv hseed signed]
+    have hseed'R : ((totalLookup detR tbl (bindInput p seed)).getD defaultVec32).toList.take 16 =
+        boundSeedY Y_pub := by
+      rw [hbindR]; rfl
+    have hseed'I : ((totalLookup detI tbl (bindInput p seed)).getD defaultVec32).toList.take 16 =
+        boundSeedY Y_pub := by
+      rw [hbindI]; rfl
+    dsimp only [detR, detI, Y_sec] at hseed'R hseed'I
+    rw [hseed'R, hseed'I]
+    let u0 := msgInput (boundSeedY Y_pub) (pkRootY p Y_pub) (parse p sig).r ctx msg (parse p sig).ctr
     have hu0_nh : ¬ IsHiddenInput p seed skSeed Y_pub Y_sec wctr Ds u0 := by
       rintro ⟨a, hdom, -, hu⟩
-      exact msgInput_ne_honestInputY hdom hu
+      exact msgInput_ne_honestInputY hseed hdom hu
     have hdet0 : totalLookup detR tbl u0 = totalLookup detI tbl u0 := by
-      unfold totalLookup; dsimp only [detR, detI, Y_sec]; rw [detReal_eq_detIdeal hv hpub signed hu0_nh]
-    have hhc := hashCalls_pos hv
+      unfold totalLookup; dsimp only [detR, detI, Y_sec]; rw [detReal_eq_detIdeal hv hseed hpub signed hu0_nh]
+    have hhc := hashCalls_ge_two hv
     rw [hdet0]
     cases hl0 : totalLookup detI tbl u0 with
     | some v0 =>
       simp only [prob_bind_pure]
-      refine evalVerify_coupled hv hpub signed ctx msg sig entries hsigned_nh (p.hashCalls - 1) 1 tbl (by omega) ?_ htbl_nh
+      refine evalVerify_coupled hv hseed hpub signed ctx msg sig entries hsigned_nh (p.hashCalls - 2) 2 tbl (by omega) ?_ htbl_nh
       intro i hi u hget
-      have hi0 : i = 0 := by omega
-      subst hi0
-      rw [verifyT_log_head hseed hg] at hget
-      simp only [Option.some.injEq] at hget
-      subst hget
-      rw [hl0]; rfl
+      match i with
+      | 0 =>
+        rw [verifyT_log_head0 hseed hg] at hget
+        simp only [Option.some.injEq] at hget; subst hget
+        rw [hbindI]; rfl
+      | 1 =>
+        rw [verifyT_log_head1 hseed hg, boundSeed_tmpHashModel_detIdeal hv hseed] at hget
+        simp only [Option.some.injEq] at hget; subst hget
+        rw [hl0]; rfl
     | none =>
       rw [prob_bind, prob_bind]
       refine expect_le unifDigestVec fun v0 => ?_
@@ -1131,19 +1224,22 @@ private theorem finishVerify_coupled {p : Params} (hv : p.Valid) {seed skSeed : 
         unfold totalLookup at hl0
         cases hd : detI u0 with
         | none => rfl | some _ => rw [hd] at hl0; cases hl0
-      refine evalVerify_coupled hv hpub signed ctx msg sig entries hsigned_nh (p.hashCalls - 1) 1
+      refine evalVerify_coupled hv hseed hpub signed ctx msg sig entries hsigned_nh (p.hashCalls - 2) 2
         ((u0, v0) :: tbl) (by omega) ?_ (fun kv hkv => by
           rcases List.mem_cons.mp hkv with rfl | hrest
           · exact hu0_nh
           · exact htbl_nh kv hrest)
       intro i hi u hget
-      have hi0 : i = 0 := by omega
-      subst hi0
-      rw [verifyT_log_head hseed hg] at hget
-      simp only [Option.some.injEq] at hget
-      subst hget
-      change (totalLookup detI ((u0, v0) :: tbl) u0).isSome = true
-      simp [totalLookup, hdetI0, lookupAssoc_cons_eq]
+      match i with
+      | 0 =>
+        rw [verifyT_log_head0 hseed hg] at hget
+        simp only [Option.some.injEq] at hget; subst hget
+        simp [totalLookup, detIdeal_bindInput hv hseed signed]
+      | 1 =>
+        rw [verifyT_log_head1 hseed hg, boundSeed_tmpHashModel_detIdeal hv hseed] at hget
+        simp only [Option.some.injEq] at hget; subst hget
+        change (totalLookup detI ((u0, v0) :: tbl) u0).isSome = true
+        simp [totalLookup, hdetI0, lookupAssoc_cons_eq]
 
 private theorem runAdv_coupled {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
     (hseed : seed.length = 16)
@@ -1248,7 +1344,7 @@ private theorem runAdv_coupled {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
       rw [hR1]; exact prob_le_one _ _
     · have hdet_eq : totalLookup (detReal p seed skSeed Y_pub Y_sec wctr signed) tbl u =
           totalLookup (detIdeal p seed Y_pub Y_exp wctr Ds signed) tbl u := by
-        unfold totalLookup; dsimp only [Y_sec]; rw [detReal_eq_detIdeal hv hpub signed hhid]
+        unfold totalLookup; dsimp only [Y_sec]; rw [detReal_eq_detIdeal hv hseed hpub signed hhid]
       simp only [runAdvReal, runAdvIdeal]
       rw [hdet_eq]
       cases totalLookup (detIdeal p seed Y_pub Y_exp wctr Ds signed) tbl u with
@@ -1278,7 +1374,7 @@ private theorem runAdv_coupled {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
           rw [prob_bind, expect_bind, prob_bind, expect_bind]
           refine expect_le unifSecret fun r => ?_
           rw [← prob_bind, ← prob_bind]
-          cases lookupAssoc tbl (msgInput seed (pkRootY p Y_pub) r ctx msg (be 0 4)) with
+          cases lookupAssoc tbl (msgInput (boundSeedY Y_pub) (pkRootY p Y_pub) r ctx msg (be 0 4)) with
           | some v =>
             have hR1 : prob (.bind (runAdvIdeal p seed Y_pub Y_exp wctr Ds (k none)
                   entries signed rest tbl advQs true) fun st =>
@@ -1327,12 +1423,12 @@ private theorem runAdv_coupled {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
             rw [hsign_eq]
             exact runAdv_coupled hv hseed hpub (k (some (signY p Y_pub Y_exp wctr r (be 0 4) d.toList)))
               (⟨⟨ctx, msg, r, be 0 4⟩, signY p Y_pub Y_exp wctr r (be 0 4) d.toList, d⟩ :: entries)
-              ((msgInput seed (pkRootY p Y_pub) r ctx msg (be 0 4), d) :: signed)
+              ((msgInput (boundSeedY Y_pub) (pkRootY p Y_pub) r ctx msg (be 0 4), d) :: signed)
               rest tbl advQs
               (fun d' hd' => hrem d' (List.mem_cons_of_mem _ hd'))
               (fun kv hkv => by
                 rcases List.mem_cons.mp hkv with rfl | hrest
-                · rintro ⟨a, hdom, -, hu⟩; exact msgInput_ne_honestInputY hdom hu
+                · rintro ⟨a, hdom, -, hu⟩; exact msgInput_ne_honestInputY hseed hdom hu
                 · exact hsigned_nh kv hrest)
               htbl_nh
     · simp only [hctx, ↓reduceIte]
@@ -1350,7 +1446,7 @@ def IdealOutcomeInv (p : Params) (seed : Bytes) (Y_pub Y_exp : Adrs → Vector U
   (∀ u ∈ o.vr.logV, (totalLookup detI o.vr.tblFinal u).isSome = true) ∧
   (o.vr.ok = true →
     verifyGuard p (seed ++ pkRootY p Y_pub) o.st.ctx o.st.sig = true ∧
-    let u0 := msgInput seed (pkRootY p Y_pub) (parse p o.st.sig).r o.st.ctx o.st.msg (parse p o.st.sig).ctr
+    let u0 := msgInput (boundSeedY Y_pub) (pkRootY p Y_pub) (parse p o.st.sig).r o.st.ctx o.st.msg (parse p o.st.sig).ctr
     (totalLookup detI o.vr.tblPre u0).isSome = true ∧
     totalLookup detI o.vr.tblPre u0 = totalLookup detI o.vr.tblFinal u0 ∧
     @verifyT (tmpHashModel detI o.vr.tblFinal) p (seed ++ pkRootY p Y_pub) o.st.ctx o.st.msg o.st.sig =
@@ -1387,16 +1483,26 @@ private theorem idealInner_inv {p : Params} (hv : p.Valid) {seed : Bytes} (hseed
           exact ite_eq_left ⟨hsi, Nat.zero_le _, by simp, fun h => by cases h⟩
         | true =>
           simp only [↓reduceIte]
-          have hhc := hashCalls_pos hv
-          let u0 := msgInput seed (pkRootY p Y_pub) (parse p st.sig).r st.ctx st.msg (parse p st.sig).ctr
+          have hhc := hashCalls_ge_two hv
+          have hbindI : totalLookup detI st.tbl (bindInput p seed) = some (Y_pub .params) := by
+            simp [totalLookup, detI, detIdeal_bindInput hv hseed st.signed]
+          have hseed'I : ((totalLookup detI st.tbl (bindInput p seed)).getD defaultVec32).toList.take 16 =
+              boundSeedY Y_pub := by
+            rw [hbindI]; rfl
+          rw [hseed'I]
+          let u0 := msgInput (boundSeedY Y_pub) (pkRootY p Y_pub) (parse p st.sig).r st.ctx st.msg (parse p st.sig).ctr
           cases hl0 : totalLookup detI st.tbl u0 with
           | some v0 =>
             rw [prob_bind_pure]
             refine evalVerify_invariant p (seed ++ pkRootY p Y_pub) st.ctx st.msg st.sig detI
-              (p.hashCalls - 1) 1 st.tbl (by omega) (fun i hi u hget => by
-                have hi0 : i = 0 := by omega
-                subst hi0; rw [verifyT_log_head hseed hg] at hget
-                simp only [Option.some.injEq] at hget; subst hget; rw [hl0]; rfl)
+              (p.hashCalls - 2) 2 st.tbl (by omega) (fun i hi u hget => by
+                match i with
+                | 0 =>
+                  rw [verifyT_log_head0 hseed hg] at hget
+                  simp only [Option.some.injEq] at hget; subst hget; rw [hbindI]; rfl
+                | 1 =>
+                  rw [verifyT_log_head1 hseed hg, boundSeed_tmpHashModel_detIdeal hv hseed] at hget
+                  simp only [Option.some.injEq] at hget; subst hget; rw [hl0]; rfl)
               _ (fun ok tblF logV hall hext _ _ hvT => by
                 have hlenV : logV.length ≤ p.hashCalls := by
                   have := @verifyT_log_length_le (tmpHashModel detI tblF) p (seed ++ pkRootY p Y_pub) st.ctx st.msg st.sig
@@ -1414,10 +1520,15 @@ private theorem idealInner_inv {p : Params} (hv : p.Valid) {seed : Bytes} (hseed
             have hl1 : totalLookup detI ((u0, v0) :: st.tbl) u0 = some v0 := by
               simp [totalLookup, hdetI0, lookupAssoc_cons_eq]
             refine evalVerify_invariant p (seed ++ pkRootY p Y_pub) st.ctx st.msg st.sig detI
-              (p.hashCalls - 1) 1 ((u0, v0) :: st.tbl) (by omega) (fun i hi u hget => by
-                have hi0 : i = 0 := by omega
-                subst hi0; rw [verifyT_log_head hseed hg] at hget
-                simp only [Option.some.injEq] at hget; subst hget; rw [hl1]; rfl)
+              (p.hashCalls - 2) 2 ((u0, v0) :: st.tbl) (by omega) (fun i hi u hget => by
+                match i with
+                | 0 =>
+                  rw [verifyT_log_head0 hseed hg] at hget
+                  simp only [Option.some.injEq] at hget; subst hget
+                  simp [totalLookup, detI, detIdeal_bindInput hv hseed st.signed]
+                | 1 =>
+                  rw [verifyT_log_head1 hseed hg, boundSeed_tmpHashModel_detIdeal hv hseed] at hget
+                  simp only [Option.some.injEq] at hget; subst hget; rw [hl1]; rfl)
               _ (fun ok tblF logV hall hext _ _ hvT => by
                 have hlenV : logV.length ≤ p.hashCalls := by
                   have := @verifyT_log_length_le (tmpHashModel detI tblF) p (seed ++ pkRootY p Y_pub) st.ctx st.msg st.sig
@@ -1462,11 +1573,13 @@ private theorem ideal_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed 
     (hfresh : isFreshForgery o.st.entries o.st.ctx o.st.msg o.st.sig = true)
     (hnR : ¬ EvBadR o)
     (hnSec : ¬ EvBadSec p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr Ds o) :
-    EvTargetCol p seed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) o ∨ EvForsHit p Ds o := by
+    EvTargetCol p Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) o ∨ EvForsHit p Ds o := by
   let Y_sec := mergeSec p Y_pub Ds Y_exp Y_hid
+  let seed' := boundSeedY Y_pub
   let root := pkRootY p Y_pub
   let pk := seed ++ root
   let detI := detIdeal p seed Y_pub Y_exp wctr Ds o.st.signed
+  have hseed'_len : seed'.length = 16 := boundSeedY_length Y_pub
   have hroot_len : root.length = 16 := pkRootY_length p Y_pub
   have hbadF : o.st.badR = false := by
     cases hb : o.st.badR
@@ -1478,7 +1591,7 @@ private theorem ideal_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed 
   -- Pad `o.st.entries` with dummy records using `o.st.remDs` so `qs_full` matches `Ds` 1-to-1
   let M := 1 + maxBytesLen (o.st.msg :: o.vr.logV ++ o.vr.tblFinal.map Prod.fst ++ o.st.signed.map Prod.fst)
   let dummyRec (s : Nat) : SignRecord := ⟨[], List.replicate (M + s) 0, be 0 16, be 0 4⟩
-  let dummyInp (s : Nat) : Bytes := msgInput seed root (be 0 16) [] (List.replicate (M + s) 0) (be 0 4)
+  let dummyInp (s : Nat) : Bytes := msgInput seed' root (be 0 16) [] (List.replicate (M + s) 0) (be 0 4)
   let dummySigned : List (Bytes × Vector UInt8 32) :=
     (List.range o.st.remDs.length).map fun s => (dummyInp s, o.st.remDs.getD s defaultVec32)
   let signedFull := o.st.signed ++ dummySigned
@@ -1486,7 +1599,7 @@ private theorem ideal_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed 
     (o.st.entries.map (·.record)).reverse ++ (List.range o.st.remDs.length).map dummyRec
   let Hfull : HashModel := mkHashModel p seed skSeed Y_pub Y_sec wctr signedFull o.vr.tblFinal
   have hdummy_len : ∀ s, M ≤ (dummyInp s).length := fun s => by
-    have h1 := msgInput_length_ge_msg seed root (be 0 16) [] (List.replicate (M + s) 0) (be 0 4)
+    have h1 := msgInput_length_ge_msg seed' root (be 0 16) [] (List.replicate (M + s) 0) (be 0 4)
     simp only [List.length_replicate] at h1
     dsimp only [dummyInp]; omega
   have hdummy_not_mem_all : ∀ s u,
@@ -1500,7 +1613,7 @@ private theorem ideal_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed 
   have hdummy_ne_signed : ∀ s, ∀ kv ∈ o.st.signed, dummyInp s ≠ kv.1 := fun s kv hkv =>
     hdummy_not_mem_all s kv.1 (by simp [List.mem_map_of_mem hkv])
   have hdummy_inj : ∀ s1 s2, dummyInp s1 = dummyInp s2 → s1 = s2 := fun s1 s2 h => by
-    have h1 := (msgInput_inj hseed hseed hroot_len hroot_len (be_length 0 16) (be_length 0 16)
+    have h1 := (msgInput_inj hseed'_len hseed'_len hroot_len hroot_len (be_length 0 16) (be_length 0 16)
       (by simp) (by simp) (be_length 0 4) (be_length 0 4) h).2.2.2.2.1
     have hl := congrArg List.length h1
     simp only [List.length_replicate] at hl; omega
@@ -1509,7 +1622,7 @@ private theorem ideal_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed 
     have key : ∀ (es : List SignedEntry),
         (es.map fun e => (e.record.ctx, e.record.msg)).Nodup →
         (∀ e ∈ es, e.record.ctx.length ≤ 255 ∧ e.record.r.length = 16 ∧ e.record.ctr.length = 4) →
-        (es.map fun e => msgInput seed root e.record.r e.record.ctx e.record.msg e.record.ctr).Nodup := by
+        (es.map fun e => msgInput seed' root e.record.r e.record.ctx e.record.msg e.record.ctr).Nodup := by
       intro es
       induction es with
       | nil => intro _ _; exact List.nodup_nil
@@ -1521,7 +1634,7 @@ private theorem ideal_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed 
         obtain ⟨e', he', heq⟩ := hmem
         have h1 := he e (List.mem_cons_self ..)
         have h2 := he e' (List.mem_cons_of_mem _ he')
-        have hinj := msgInput_inj hseed hseed hroot_len hroot_len h2.2.1 h1.2.1 h2.1 h1.1 h2.2.2 h1.2.2 heq
+        have hinj := msgInput_inj hseed'_len hseed'_len hroot_len hroot_len h2.2.1 h1.2.1 h2.1 h1.1 h2.2.2 h1.2.2 heq
         exact hnd.1 (List.mem_map.mpr ⟨e', he', Prod.ext hinj.2.2.2.1 hinj.2.2.2.2.1⟩)
     exact key o.st.entries hnd_msg (fun e he => let h := hentries e he; ⟨h.1, h.2.1, h.2.2.1⟩)
   have hdummy_nodup : (dummySigned.map Prod.fst).Nodup := by
@@ -1543,7 +1656,7 @@ private theorem ideal_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed 
     intro u hu
     have hnh : ¬ IsHiddenInput p seed skSeed Y_pub Y_sec wctr Ds u :=
       fun h => hnSec ⟨u, List.mem_append_right _ hu, h⟩
-    have hlh := lookupHonest_eq_lookupExposed hv hpub hnh
+    have hlh := lookupHonest_eq_lookupExposed hv hseed hpub hnh
     change (totalLookup detI o.vr.tblFinal u).getD defaultVec32 =
       mkHashModelFn p seed skSeed Y_pub Y_sec wctr signedFull o.vr.tblFinal u
     simp only [totalLookup, detI, detIdeal, mkHashModelFn]
@@ -1571,7 +1684,7 @@ private theorem ideal_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed 
         rw [hvT_ideal]; exact hHfull_agree)
     rw [← heq, hvT_ideal]
   have hverify_full : @verify Hfull p (seed ++ @pkRoot Hfull p seed skSeed) o.st.ctx o.st.msg o.st.sig = true := by
-    rw [pkRoot_mkHashModel hv]
+    rw [pkRoot_mkHashModel hv hseed]
     unfold verify
     rw [hvT_full, hok]
   -- Match every index `s < qsFull.length` with `Ds[s]`
@@ -1600,16 +1713,16 @@ private theorem ideal_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed 
         exact hd'
       let ent := o.st.entries[o.st.entries.length - 1 - s]
       have hent_mem : ent ∈ o.st.entries := List.getElem_mem hidx
-      have hpair_mem : (msgInput seed root ent.record.r ent.record.ctx ent.record.msg ent.record.ctr, ent.digest) ∈ signedFull := by
+      have hpair_mem : (msgInput seed' root ent.record.r ent.record.ctx ent.record.msg ent.record.ctr, ent.digest) ∈ signedFull := by
         refine List.mem_append_left _ ?_
         rw [hsigned_eq]
         exact List.mem_map_of_mem hent_mem
       have hlook := lookupAssoc_of_nodup_mem hsignedFull_nodup hpair_mem
       unfold SignRecord.digest hash
-      rw [pkRoot_mkHashModel hv]
-      have hsha : Hfull.sha256 (msgInput seed root e.r e.ctx e.msg e.ctr) = d := by
+      rw [boundSeed_mkHashModel hv hseed, pkRoot_mkHashModel hv hseed]
+      have hsha : Hfull.sha256 (msgInput seed' root e.r e.ctx e.msg e.ctr) = d := by
         rw [← he_orig, ← hd_orig]
-        rw [mkHashModel_of_not_honest (fun a hdom => msgInput_ne_honestInputY hdom)]
+        rw [mkHashModel_of_not_honest (fun a hdom => msgInput_ne_honestInputY hseed hdom)]
         rw [hlook]
       rw [hsha]
     · have hs_rem : s - o.st.entries.length < o.st.remDs.length := by
@@ -1631,10 +1744,10 @@ private theorem ideal_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed 
         exact List.mem_map.mpr ⟨s - o.st.entries.length, List.mem_range.mpr hs_rem, rfl⟩
       have hlook := lookupAssoc_of_nodup_mem hsignedFull_nodup hpair_mem
       unfold SignRecord.digest hash
-      rw [pkRoot_mkHashModel hv]
-      have hsha : Hfull.sha256 (msgInput seed root e.r e.ctx e.msg e.ctr) = d := by
+      rw [boundSeed_mkHashModel hv hseed, pkRoot_mkHashModel hv hseed]
+      have hsha : Hfull.sha256 (msgInput seed' root e.r e.ctx e.msg e.ctr) = d := by
         rw [← he']
-        rw [mkHashModel_of_not_honest (fun a hdom => msgInput_ne_honestInputY hdom)]
+        rw [mkHashModel_of_not_honest (fun a hdom => msgInput_ne_honestInputY hseed hdom)]
         rw [hlook]
       rw [hsha]
   -- `TranscriptValid` for `qsFull` under `Hfull`
@@ -1662,15 +1775,15 @@ private theorem ideal_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed 
         rw [← Nat.pow_add, Nat.add_sub_of_le hs_le]
         exact hleaf_lt
       dsimp only
-      rw [honestP_mkHashModel hv hj hg_lt]
+      rw [boundSeed_mkHashModel hv hseed, honestP_mkHashModel hv hseed hj hg_lt]
       have hp_ok := hpub j hj g hg_lt
       refine ⟨hp_ok.1, ?_⟩
       have hdom5 : IsKeyDomain p (.wotsDigest j g) := ⟨⟨hj, hg_lt⟩, fun h => by cases h⟩
-      have hwd := mkHashModel_honestInputY hv seed skSeed Y_pub Y_sec wctr signedFull o.vr.tblFinal hdom5
-      have hval : (@hash Hfull (wotsDigestInput seed j g (honestPY p Y_pub j g)
+      have hwd := mkHashModel_honestInputY hv hseed skSeed Y_pub Y_sec wctr signedFull o.vr.tblFinal hdom5
+      have hval : (@hash Hfull (wotsDigestInput seed' j g (honestPY p Y_pub j g)
             (wctr j g (honestPY p Y_pub j g)))).val =
           (Y_pub (.wotsDigest j g)).toList := by
-        simpa [hash, wotsDigestInput, honestInputY, honestPayloadY, combineY, isSecAdrs] using
+        simpa [hash, wotsDigestInput, honestInputY, honestPayloadY, combineY, isSecAdrs, seed'] using
           congrArg Vector.toList hwd
       rw [hval]
       exact hp_ok.2
@@ -1680,15 +1793,15 @@ private theorem ideal_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed 
     intro e he heq
     simp only [qsFull, List.mem_append, List.mem_reverse, List.mem_map, List.mem_range] at he
     rcases he with ⟨ent, hent, rfl⟩ | ⟨s, -, rfl⟩
-    · have hpair_mem : (msgInput seed root ent.record.r ent.record.ctx ent.record.msg ent.record.ctr, ent.digest) ∈ signedFull := by
+    · have hpair_mem : (msgInput seed' root ent.record.r ent.record.ctx ent.record.msg ent.record.ctr, ent.digest) ∈ signedFull := by
         refine List.mem_append_left _ ?_
         rw [hsigned_eq]; exact List.mem_map_of_mem hent
-      have hsha : Hfull.sha256 (msgInput seed root ent.record.r ent.record.ctx ent.record.msg ent.record.ctr) = ent.digest := by
-        rw [mkHashModel_of_not_honest (fun a hdom => msgInput_ne_honestInputY hdom),
+      have hsha : Hfull.sha256 (msgInput seed' root ent.record.r ent.record.ctx ent.record.msg ent.record.ctr) = ent.digest := by
+        rw [mkHashModel_of_not_honest (fun a hdom => msgInput_ne_honestInputY hseed hdom),
           lookupAssoc_of_nodup_mem hsignedFull_nodup hpair_mem]
       have hsig_eq : @SignRecord.sig Hfull p seed skSeed wctr ent.record = ent.parts := by
         unfold SignRecord.sig
-        rw [sign_mkHashModel hv hsha]
+        rw [sign_mkHashModel hv hseed hsha]
         have hd_mem : ent.digest ∈ Ds := by
           rw [← hDs_split]
           exact List.mem_append_left _ (List.mem_reverse.mpr (List.mem_map_of_mem hent))
@@ -1716,25 +1829,33 @@ private theorem ideal_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed 
   have hextract := @suf_cma_extraction Hfull p hvalid seed skSeed hseed wctr qsFull htr_valid
     o.st.ctx o.st.msg o.st.sig hverify_full hfresh_full
   have hlog_full : (@verifyT Hfull p (seed ++ @pkRoot Hfull p seed skSeed) o.st.ctx o.st.msg o.st.sig).log = o.vr.logV := by
-    rw [pkRoot_mkHashModel hv, hvT_full]
+    rw [pkRoot_mkHashModel hv hseed, hvT_full]
   rw [hlog_full] at hextract
   rcases hextract with hcol | hwots | hfors | hsub
   · -- Event (a): `TargetCollision` → `EvTargetCol`
     left
     obtain ⟨a, x, y, hdom_a, hhon, hne, hu_mem, hcoll⟩ := hcol
+    rw [boundSeed_mkHashModel hv hseed] at hhon hu_mem hcoll
     have ha_ne6 : a ≠ .msgDigest := by
       intro h6; subst h6; simp [honestPayload] at hhon
+    have ha_ne9 : a ≠ .params := by
+      intro h9; subst h9; simp [honestPayload] at hhon
     have hkd : IsKeyDomain p a := ⟨hdom_a, ha_ne6⟩
     have hy_eq : y = honestPayloadY p skSeed Y_pub Y_sec wctr a := by
-      rw [honestPayload_mkHashModel hv hkd, Option.some.injEq] at hhon
+      rw [honestPayload_mkHashModel hv hseed hkd ha_ne9, Option.some.injEq] at hhon
       exact hhon.symm
     subst hy_eq
     have hu_not_hon : ∀ a', IsKeyDomain p a' →
-        tweakInput seed a x ≠ honestInputY p seed skSeed Y_pub Y_sec wctr a' := by
+        tweakInput seed' a x ≠ honestInputY p seed skSeed Y_pub Y_sec wctr a' := by
       intro a' hkd' heq
-      obtain ⟨rfl, hxy⟩ := tweakInput_inDomain_inj hv hdom_a hkd'.1 heq
-      exact hne hxy
-    have hu_not_signed : lookupAssoc o.st.signed (tweakInput seed a x) = none := by
+      cases a' with
+      | params =>
+        exact tweakInput_ne_bindInput (hseed'_len.trans hseed.symm) ha_ne9 heq
+      | wotsHash _ _ _ _ | wotsPk _ _ | tree _ _ _ _ | forsTree _ _ _ | wotsDigest _ _
+      | msgDigest | wotsPrf _ _ _ | forsPrf _ _ =>
+        obtain ⟨rfl, hxy⟩ := tweakInput_inDomain_inj hv hdom_a hkd'.1 heq
+        exact hne hxy
+    have hu_not_signed : lookupAssoc o.st.signed (tweakInput seed' a x) = none := by
       rw [lookupAssoc_eq_none_iff]
       intro kv hkv heq
       rw [hsigned_eq, List.mem_map] at hkv
@@ -1742,50 +1863,53 @@ private theorem ideal_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed 
       exact tweakInput_ne_of_type_ne (a := .msgDigest) (b := a) rfl (by
         cases a with
         | msgDigest => exact absurd rfl ha_ne6
+        | params => exact absurd rfl ha_ne9
         | wotsHash _ _ _ _ | wotsPk _ _ | tree _ _ _ _ | forsTree _ _ _
         | wotsDigest _ _ | wotsPrf _ _ _ | forsPrf _ _ =>
           simp [Adrs.type, Adrs.fields]) heq
-    have hu_not_exp : lookupExposed p seed Y_pub Y_exp wctr Ds (tweakInput seed a x) = none := by
-      have hnh : ¬ IsHiddenInput p seed skSeed Y_pub Y_sec wctr Ds (tweakInput seed a x) :=
+    have hu_not_exp : lookupExposed p seed Y_pub Y_exp wctr Ds (tweakInput seed' a x) = none := by
+      have hnh : ¬ IsHiddenInput p seed skSeed Y_pub Y_sec wctr Ds (tweakInput seed' a x) :=
         fun h => hnSec ⟨_, List.mem_append_right _ hu_mem, h⟩
-      rw [← lookupHonest_eq_lookupExposed hv hpub hnh, lookupHonest_eq_none_iff]
+      rw [← lookupHonest_eq_lookupExposed hv hseed hpub hnh, lookupHonest_eq_none_iff]
       exact hu_not_hon
+    dsimp only [seed'] at hu_not_exp hu_not_signed
     have hu_ans := hlog_ans _ hu_mem
     simp only [totalLookup, detIdeal, hu_not_exp, hu_not_signed] at hu_ans
-    cases hl : lookupAssoc o.vr.tblFinal (tweakInput seed a x) with
+    cases hl : lookupAssoc o.vr.tblFinal (tweakInput (boundSeedY Y_pub) a x) with
     | none => simp [hl] at hu_ans
     | some v =>
       have hmem_tbl := lookupAssoc_eq_some_mem hl
-      have hsha_u : Hfull.sha256 (tweakInput seed a x) = v := by
+      have hsha_u : Hfull.sha256 (tweakInput (boundSeedY Y_pub) a x) = v := by
         rw [← hHfull_agree _ hu_mem]
-        change (totalLookup detI o.vr.tblFinal (tweakInput seed a x)).getD defaultVec32 = v
+        change (totalLookup detI o.vr.tblFinal (tweakInput (boundSeedY Y_pub) a x)).getD defaultVec32 = v
         simp [totalLookup, detI, detIdeal, hu_not_exp, hu_not_signed, hl]
-      have hsha_y : Hfull.sha256 (tweakInput seed a (honestPayloadY p skSeed Y_pub Y_sec wctr a)) =
-          combineY Y_pub Y_sec a :=
-        mkHashModel_honestInputY hv seed skSeed Y_pub Y_sec wctr signedFull o.vr.tblFinal hkd
+      have hsha_y : Hfull.sha256 (tweakInput (boundSeedY Y_pub) a (honestPayloadY p skSeed Y_pub Y_sec wctr a)) =
+          combineY Y_pub Y_sec a := by
+        rw [← honestInputY_of_ne_params ha_ne9]
+        exact mkHashModel_honestInputY hv hseed skSeed Y_pub Y_sec wctr signedFull o.vr.tblFinal hkd
       have htr_eq : v.toList.take 16 = (combineY Y_pub Y_sec a).toList.take 16 := by
         have hc := hcoll.2
         unfold trunc at hc
         rw [hsha_u, hsha_y] at hc
         exact hc
-      exact ⟨(tweakInput seed a x, v), hmem_tbl, a, x, hkd, rfl, htr_eq⟩
+      exact ⟨(tweakInput (boundSeedY Y_pub) a x, v), hmem_tbl, a, x, hkd, ha_ne9, rfl, htr_eq⟩
   · -- Event (b): `WotsPreimage` → contradicts `hnSec`
-    exact absurd (let ⟨u, hu, hhid⟩ := wotsPreimage_implies_hidden hv hqs_len hqs_dig hwots
+    exact absurd (let ⟨u, hu, hhid⟩ := wotsPreimage_implies_hidden hv hseed hqs_len hqs_dig hwots
       ⟨u, List.mem_append_right _ hu, hhid⟩) hnSec
   · -- Event (c): `ForsPreimage` → contradicts `hnSec`
-    exact absurd (let ⟨u, hu, hhid⟩ := forsPreimage_implies_hidden hv hqs_len hqs_dig hfors
+    exact absurd (let ⟨u, hu, hhid⟩ := forsPreimage_implies_hidden hv hseed hqs_len hqs_dig hfors
       ⟨u, List.mem_append_right _ hu, hhid⟩) hnSec
   · -- Event (d): `ForsSubsetHit` → `EvForsHit`
     right
     unfold ForsSubsetHit at hsub
-    rw [pkRoot_mkHashModel hv] at hsub
+    rw [boundSeed_mkHashModel hv hseed, pkRoot_mkHashModel hv hseed] at hsub
     obtain ⟨hfresh_inp, hz_ok, hall_open⟩ := hsub
-    let u0 := msgInput seed (pkRootY p Y_pub) (parse p o.st.sig).r o.st.ctx o.st.msg (parse p o.st.sig).ctr
+    let u0 := msgInput seed' (pkRootY p Y_pub) (parse p o.st.sig).r o.st.ctx o.st.msg (parse p o.st.sig).ctr
     have hu0_not_exp : lookupExposed p seed Y_pub Y_exp wctr Ds u0 = none := by
       have hnh : ¬ IsHiddenInput p seed skSeed Y_pub Y_sec wctr Ds u0 :=
-        fun ⟨a, hkd, _, hu⟩ => msgInput_ne_honestInputY hkd hu
-      rw [← lookupHonest_eq_lookupExposed hv hpub hnh, lookupHonest_eq_none_iff]
-      intro a hkd; exact msgInput_ne_honestInputY hkd
+        fun ⟨a, hkd, _, hu⟩ => msgInput_ne_honestInputY hseed hkd hu
+      rw [← lookupHonest_eq_lookupExposed hv hseed hpub hnh, lookupHonest_eq_none_iff]
+      intro a hkd; exact msgInput_ne_honestInputY hseed hkd
     have hu0_not_signed : lookupAssoc o.st.signed u0 = none := by
       rw [lookupAssoc_eq_none_iff]
       intro kv hkv heq
@@ -1802,20 +1926,20 @@ private theorem ideal_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed 
       have hmem_qs : dummyRec s ∈ qsFull :=
         List.mem_append_right _ (List.mem_map.mpr ⟨s, List.mem_range.mpr hs, rfl⟩)
       exact hfresh_inp (dummyRec s) hmem_qs heq.symm
-    dsimp only [u0] at hu0_not_exp hu0_not_signed hu0_not_signedFull
+    dsimp only [u0, seed'] at hu0_not_exp hu0_not_signed hu0_not_signedFull
     simp only [totalLookup, detIdeal, hu0_not_exp, hu0_not_signed] at hu0_pre_is hu0_pre_eq
     cases hl0 : lookupAssoc o.vr.tblPre u0 with
     | none =>
-      dsimp only [u0] at hl0
+      dsimp only [u0, seed'] at hl0
       simp [hl0] at hu0_pre_is
     | some v0 =>
       have hlF : lookupAssoc o.vr.tblFinal u0 = some v0 := by
-        dsimp only [u0] at hl0 ⊢
+        dsimp only [u0, seed'] at hl0 ⊢
         rw [← hu0_pre_eq, hl0]
       have hsha0 : Hfull.sha256 u0 = v0 := by
-        rw [mkHashModel_of_not_honest (fun a hkd => msgInput_ne_honestInputY hkd),
+        rw [mkHashModel_of_not_honest (fun a hkd => msgInput_ne_honestInputY hseed hkd),
           hu0_not_signedFull, hlF]
-      dsimp only [u0] at hsha0
+      dsimp only [u0, seed'] at hsha0
       refine ⟨(u0, v0), lookupAssoc_eq_some_mem hl0, ?_⟩
       unfold digestHit
       rw [Bool.and_eq_true]
@@ -1844,7 +1968,7 @@ def isMsgInputFor (seed root ctx msg u : Bytes) : Bool :=
   u.length == 66 + ctx.length + msg.length &&
   u == msgInput seed root (slice u 28 16) ctx msg (u.drop (62 + ctx.length + msg.length))
 
-private theorem isMsgInputFor_of_eq {seed root r ctx msg ctr : Bytes}
+theorem isMsgInputFor_of_eq {seed root r ctx msg ctr : Bytes}
     (hs : seed.length = 16) (hroot : root.length = 16) (hr : r.length = 16) (hc : ctr.length = 4) :
     isMsgInputFor seed root ctx msg (msgInput seed root r ctx msg ctr) = true := by
   have hpre : (seed ++ Adrs.msgDigest.encode ++ (r ++ root ++ [0, UInt8.ofNat ctx.length] ++ ctx ++ msg)).length =
@@ -1864,7 +1988,7 @@ private theorem isMsgInputFor_of_eq {seed root r ctx msg ctr : Bytes}
   simp only [isMsgInputFor, hlen, beq_self_eq_true, Bool.true_and, beq_iff_eq]
   rw [slice_msgInput_r hs hr, hdrop]
 
-private theorem isMsgInputFor_disj {seed root ctx1 msg1 ctx2 msg2 u : Bytes}
+theorem isMsgInputFor_disj {seed root ctx1 msg1 ctx2 msg2 u : Bytes}
     (hs : seed.length = 16) (hroot : root.length = 16)
     (hc1 : ctx1.length ≤ 255) (hc2 : ctx2.length ≤ 255)
     (h1 : isMsgInputFor seed root ctx1 msg1 u = true)
@@ -1886,8 +2010,9 @@ private theorem runAdvIdeal_badR_le {p : Params} {seed : Bytes} (hseed : seed.le
       (signed : List (Bytes × Vector UInt8 32)) (remDs : List (Vector UInt8 32))
       (tbl : List (Bytes × Vector UInt8 32)) (advQs : List Bytes),
       (∀ e ∈ entries, e.record.ctx.length ≤ 255) →
+      let seed' := boundSeedY Y_pub
       let root := pkRootY p Y_pub
-      let remTbl := tbl.filter fun kv => entries.all fun e => !isMsgInputFor seed root e.record.ctx e.record.msg kv.1
+      let remTbl := tbl.filter fun kv => entries.all fun e => !isMsgInputFor seed' root e.record.ctx e.record.msg kv.1
       prob (runAdvIdeal p seed Y_pub Y_exp wctr Ds A entries signed remDs tbl advQs false)
         (fun st => st.badR = true) ≤
       ofFrac (remTbl.length + Q) (2 ^ 128) (Nat.two_pow_pos 128)
@@ -1896,8 +2021,9 @@ private theorem runAdvIdeal_badR_le {p : Params} {seed : Bytes} (hseed : seed.le
     rw [ite_eq_right (by decide)]
     exact zero_le _
   | Q + 1, _, .hashQuery u k, entries, signed, remDs, tbl, advQs, hent => by
+    let seed' := boundSeedY Y_pub
     let root := pkRootY p Y_pub
-    let remTbl := tbl.filter fun kv => entries.all fun e => !isMsgInputFor seed root e.record.ctx e.record.msg kv.1
+    let remTbl := tbl.filter fun kv => entries.all fun e => !isMsgInputFor seed' root e.record.ctx e.record.msg kv.1
     simp only [runAdvIdeal]
     split
     · refine le_trans (runAdvIdeal_badR_le hseed Y_pub Y_exp wctr Ds (k _) entries signed remDs tbl (u :: advQs) hent) ?_
@@ -1905,15 +2031,17 @@ private theorem runAdvIdeal_badR_le {p : Params} {seed : Bytes} (hseed : seed.le
     · refine prob_bind_le unifDigestVec _ _ _ fun v => ?_
       refine le_trans (runAdvIdeal_badR_le hseed Y_pub Y_exp wctr Ds (k v) entries signed remDs ((u, v) :: tbl) (u :: advQs) hent) ?_
       have hlen : (((u, v) :: tbl).filter fun kv =>
-          entries.all fun e => !isMsgInputFor seed root e.record.ctx e.record.msg kv.1).length ≤ remTbl.length + 1 := by
+          entries.all fun e => !isMsgInputFor seed' root e.record.ctx e.record.msg kv.1).length ≤ remTbl.length + 1 := by
         simp only [List.filter_cons]
         split <;> simp [remTbl]
-      dsimp only [remTbl, root] at hlen
+      dsimp only [remTbl, seed', root] at hlen
       rw [le_iff]
       exact Nat.mul_le_mul_right _ (by omega)
   | Q, q + 1, .signQuery ctx msg k, entries, signed, remDs, tbl, advQs, hent => by
+    let seed' := boundSeedY Y_pub
     let root := pkRootY p Y_pub
-    let remTbl := tbl.filter fun kv => entries.all fun e => !isMsgInputFor seed root e.record.ctx e.record.msg kv.1
+    let remTbl := tbl.filter fun kv => entries.all fun e => !isMsgInputFor seed' root e.record.ctx e.record.msg kv.1
+    have hseed'_len : seed'.length = 16 := boundSeedY_length Y_pub
     have hroot_len : root.length = 16 := pkRootY_length p Y_pub
     unfold runAdvIdeal; dsimp only
     split
@@ -1926,8 +2054,8 @@ private theorem runAdvIdeal_badR_le {p : Params} {seed : Bytes} (hseed : seed.le
         | nil =>
           exact runAdvIdeal_badR_le hseed Y_pub Y_exp wctr Ds (k none) entries signed [] tbl advQs hent
         | cons d rest =>
-          let hitTbl := remTbl.filter fun kv => isMsgInputFor seed root ctx msg kv.1
-          let nextRemTbl := remTbl.filter fun kv => !isMsgInputFor seed root ctx msg kv.1
+          let hitTbl := remTbl.filter fun kv => isMsgInputFor seed' root ctx msg kv.1
+          let nextRemTbl := remTbl.filter fun kv => !isMsgInputFor seed' root ctx msg kv.1
           have hsplit_len : hitTbl.length + nextRemTbl.length = remTbl.length := by
             have key : ∀ (xs : List (Bytes × Vector UInt8 32)) (P : Bytes × Vector UInt8 32 → Bool),
                 (xs.filter P).length + (xs.filter fun x => !P x).length = xs.length := by
@@ -1937,41 +2065,41 @@ private theorem runAdvIdeal_badR_le {p : Params} {seed : Bytes} (hseed : seed.le
               | cons x xs ih =>
                 simp only [List.filter_cons]
                 cases P x <;> simp <;> omega
-            exact key remTbl (fun kv => isMsgInputFor seed root ctx msg kv.1)
+            exact key remTbl (fun kv => isMsgInputFor seed' root ctx msg kv.1)
           have hnext_eq : ∀ (r : Bytes) (parts : SigParts), (tbl.filter fun kv =>
               (⟨⟨ctx, msg, r, be 0 4⟩, parts, d⟩ :: entries).all
-                fun e => !isMsgInputFor seed root e.record.ctx e.record.msg kv.1) = nextRemTbl := fun r parts => by
+                fun e => !isMsgInputFor seed' root e.record.ctx e.record.msg kv.1) = nextRemTbl := fun r parts => by
             simp only [nextRemTbl, remTbl, List.filter_filter]
             refine List.filter_congr fun kv _ => ?_
             simp [List.all_cons]
           have hhit_le : prob unifSecret (fun r =>
-              r.length = 16 ∧ (lookupAssoc tbl (msgInput seed root r ctx msg (be 0 4))).isSome = true) ≤
+              r.length = 16 ∧ (lookupAssoc tbl (msgInput seed' root r ctx msg (be 0 4))).isSome = true) ≤
               ofFrac hitTbl.length (2 ^ 128) (Nat.two_pow_pos 128) := by
             have hsub : prob unifSecret (fun r =>
-                  r.length = 16 ∧ (lookupAssoc tbl (msgInput seed root r ctx msg (be 0 4))).isSome = true) ≤
+                  r.length = 16 ∧ (lookupAssoc tbl (msgInput seed' root r ctx msg (be 0 4))).isSome = true) ≤
                 prob unifSecret (fun r => ∃ kv ∈ hitTbl, r = slice kv.1 28 16) := by
               refine prob_mono unifSecret fun r ⟨hr, his⟩ => ?_
-              cases hl' : lookupAssoc tbl (msgInput seed root r ctx msg (be 0 4)) with
+              cases hl' : lookupAssoc tbl (msgInput seed' root r ctx msg (be 0 4)) with
               | none => simp [hl'] at his
               | some v =>
                 have hmem_tbl := lookupAssoc_eq_some_mem hl'
                 have his_m := isMsgInputFor_of_eq (r := r) (ctx := ctx) (msg := msg) (ctr := be 0 4)
-                  hseed hroot_len hr (be_length 0 4)
-                have hmem_rem : (msgInput seed root r ctx msg (be 0 4), v) ∈ remTbl := by
+                  hseed'_len hroot_len hr (be_length 0 4)
+                have hmem_rem : (msgInput seed' root r ctx msg (be 0 4), v) ∈ remTbl := by
                   rw [List.mem_filter]
                   refine ⟨hmem_tbl, ?_⟩
                   rw [List.all_eq_true]
                   intro e he
                   simp only [Bool.not_eq_true']
-                  cases hmatch : isMsgInputFor seed root e.record.ctx e.record.msg (msgInput seed root r ctx msg (be 0 4)) with
+                  cases hmatch : isMsgInputFor seed' root e.record.ctx e.record.msg (msgInput seed' root r ctx msg (be 0 4)) with
                   | false => rfl
                   | true =>
-                    obtain ⟨hc_eq, hm_eq⟩ := isMsgInputFor_disj hseed hroot_len (hent e he) hctx hmatch his_m
+                    obtain ⟨hc_eq, hm_eq⟩ := isMsgInputFor_disj hseed'_len hroot_len (hent e he) hctx hmatch his_m
                     have hnone := List.find?_eq_none.mp hl e he
                     simp [hc_eq, hm_eq] at hnone
-                have hmem_hit : (msgInput seed root r ctx msg (be 0 4), v) ∈ hitTbl := by
+                have hmem_hit : (msgInput seed' root r ctx msg (be 0 4), v) ∈ hitTbl := by
                   rw [List.mem_filter]; exact ⟨hmem_rem, his_m⟩
-                exact ⟨_, hmem_hit, (slice_msgInput_r hseed hr).symm⟩
+                exact ⟨_, hmem_hit, (slice_msgInput_r hseed'_len hr).symm⟩
             refine le_trans hsub ?_
             have hub := prob_exists_list_le unifSecret hitTbl (fun kv r => r = slice kv.1 28 16)
               (ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) (fun kv _ => prob_unifSecret_eq_le (slice kv.1 28 16))
@@ -1981,30 +2109,30 @@ private theorem runAdvIdeal_badR_le {p : Params} {seed : Bytes} (hseed : seed.le
             simp only [Nat.mul_one, Nat.one_mul]
             exact Nat.le_refl _
           have hstep : prob (.bind unifSecret fun r =>
-                match lookupAssoc tbl (msgInput seed root r ctx msg (be 0 4)) with
+                match lookupAssoc tbl (msgInput seed' root r ctx msg (be 0 4)) with
                 | some _ => runAdvIdeal p seed Y_pub Y_exp wctr Ds (k none) entries signed rest tbl advQs true
                 | none =>
                   let parts := signY p Y_pub Y_exp wctr r (be 0 4) d.toList
                   let entry : SignedEntry := ⟨⟨ctx, msg, r, be 0 4⟩, parts, d⟩
                   runAdvIdeal p seed Y_pub Y_exp wctr Ds (k (some parts))
-                    (entry :: entries) ((msgInput seed root r ctx msg (be 0 4), d) :: signed) rest tbl advQs false)
+                    (entry :: entries) ((msgInput seed' root r ctx msg (be 0 4), d) :: signed) rest tbl advQs false)
                 (fun st => st.badR = true) ≤
-              prob unifSecret (fun r => r.length = 16 ∧ (lookupAssoc tbl (msgInput seed root r ctx msg (be 0 4))).isSome = true) +
+              prob unifSecret (fun r => r.length = 16 ∧ (lookupAssoc tbl (msgInput seed' root r ctx msg (be 0 4))).isSome = true) +
               ofFrac (nextRemTbl.length + Q) (2 ^ 128) (Nat.two_pow_pos 128) := by
             rw [prob_bind]
             have hbound : ∀ r : Bytes, r.length = 16 →
-                prob (match lookupAssoc tbl (msgInput seed root r ctx msg (be 0 4)) with
+                prob (match lookupAssoc tbl (msgInput seed' root r ctx msg (be 0 4)) with
                   | some _ => runAdvIdeal p seed Y_pub Y_exp wctr Ds (k none) entries signed rest tbl advQs true
                   | none =>
                     let parts := signY p Y_pub Y_exp wctr r (be 0 4) d.toList
                     let entry : SignedEntry := ⟨⟨ctx, msg, r, be 0 4⟩, parts, d⟩
                     runAdvIdeal p seed Y_pub Y_exp wctr Ds (k (some parts))
-                      (entry :: entries) ((msgInput seed root r ctx msg (be 0 4), d) :: signed) rest tbl advQs false)
+                      (entry :: entries) ((msgInput seed' root r ctx msg (be 0 4), d) :: signed) rest tbl advQs false)
                   (fun st => st.badR = true) ≤
-                @ite NNQ (r.length = 16 ∧ (lookupAssoc tbl (msgInput seed root r ctx msg (be 0 4))).isSome = true)
+                @ite NNQ (r.length = 16 ∧ (lookupAssoc tbl (msgInput seed' root r ctx msg (be 0 4))).isSome = true)
                   (Classical.propDecidable _) 1 0 +
                 ofFrac (nextRemTbl.length + Q) (2 ^ 128) (Nat.two_pow_pos 128) := fun r hr => by
-              cases hl' : lookupAssoc tbl (msgInput seed root r ctx msg (be 0 4)) with
+              cases hl' : lookupAssoc tbl (msgInput seed' root r ctx msg (be 0 4)) with
               | some v =>
                 have hcond : r.length = 16 ∧ (some v).isSome = true := ⟨hr, rfl⟩
                 rw [ite_eq_left hcond]
@@ -2013,7 +2141,7 @@ private theorem runAdvIdeal_badR_le {p : Params} {seed : Bytes} (hseed : seed.le
                 have hrec := runAdvIdeal_badR_le (p := p) hseed Y_pub Y_exp wctr Ds
                   (k (some (signY p Y_pub Y_exp wctr r (be 0 4) d.toList)))
                   (⟨⟨ctx, msg, r, be 0 4⟩, signY p Y_pub Y_exp wctr r (be 0 4) d.toList, d⟩ :: entries)
-                  ((msgInput seed root r ctx msg (be 0 4), d) :: signed) rest tbl advQs
+                  ((msgInput seed' root r ctx msg (be 0 4), d) :: signed) rest tbl advQs
                   (fun e he => by
                     rcases List.mem_cons.mp he with rfl | hrest
                     · exact hctx
@@ -2022,16 +2150,16 @@ private theorem runAdvIdeal_badR_le {p : Params} {seed : Bytes} (hseed : seed.le
                 rw [hnext_eq] at hrec
                 exact le_trans hrec (le_add_left _ _)
             have hle_exp : expect unifSecret (fun r =>
-                  prob (match lookupAssoc tbl (msgInput seed root r ctx msg (be 0 4)) with
+                  prob (match lookupAssoc tbl (msgInput seed' root r ctx msg (be 0 4)) with
                     | some _ => runAdvIdeal p seed Y_pub Y_exp wctr Ds (k none) entries signed rest tbl advQs true
                     | none =>
                       let parts := signY p Y_pub Y_exp wctr r (be 0 4) d.toList
                       let entry : SignedEntry := ⟨⟨ctx, msg, r, be 0 4⟩, parts, d⟩
                       runAdvIdeal p seed Y_pub Y_exp wctr Ds (k (some parts))
-                        (entry :: entries) ((msgInput seed root r ctx msg (be 0 4), d) :: signed) rest tbl advQs false)
+                        (entry :: entries) ((msgInput seed' root r ctx msg (be 0 4), d) :: signed) rest tbl advQs false)
                     (fun st => st.badR = true)) ≤
                 expect unifSecret (fun r =>
-                  @ite NNQ (r.length = 16 ∧ (lookupAssoc tbl (msgInput seed root r ctx msg (be 0 4))).isSome = true)
+                  @ite NNQ (r.length = 16 ∧ (lookupAssoc tbl (msgInput seed' root r ctx msg (be 0 4))).isSome = true)
                     (Classical.propDecidable _) 1 0 +
                   ofFrac (nextRemTbl.length + Q) (2 ^ 128) (Nat.two_pow_pos 128)) := by
               unfold unifSecret
@@ -2041,7 +2169,7 @@ private theorem runAdvIdeal_badR_le {p : Params} {seed : Bytes} (hseed : seed.le
               exact hbound (be N.val 16) (be_length N.val 16)
             rw [expect_add, expect_const] at hle_exp
             exact hle_exp
-          calc _ ≤ prob unifSecret (fun r => r.length = 16 ∧ (lookupAssoc tbl (msgInput seed root r ctx msg (be 0 4))).isSome = true) +
+          calc _ ≤ prob unifSecret (fun r => r.length = 16 ∧ (lookupAssoc tbl (msgInput seed' root r ctx msg (be 0 4))).isSome = true) +
                   ofFrac (nextRemTbl.length + Q) (2 ^ 128) (Nat.two_pow_pos 128) := hstep
             _ ≤ ofFrac hitTbl.length (2 ^ 128) (Nat.two_pow_pos 128) +
                   ofFrac (nextRemTbl.length + Q) (2 ^ 128) (Nat.two_pow_pos 128) :=
@@ -2083,24 +2211,24 @@ private theorem prob_ideal_badR_le {p : Params} {seed : Bytes} (hseed : seed.len
   exact h
 
 /-- Bound 3 helper: a single fresh uniform digest hits `HitsTargetCol` with probability `≤ 2^(−128)`. -/
-private theorem prob_unifDigestVec_hitsTargetCol_le {p : Params} (hv : p.Valid) (seed : Bytes)
+theorem prob_unifDigestVec_hitsTargetCol_le {p : Params} (hv : p.Valid)
     (Y_pub Y_sec : Adrs → Vector UInt8 32) (u : Bytes) :
-    prob unifDigestVec (fun v => HitsTargetCol p seed Y_pub Y_sec u v) ≤
+    prob unifDigestVec (fun v => HitsTargetCol p Y_pub Y_sec u v) ≤
       ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) := by
-  by_cases hex : ∃ a payload, IsKeyDomain p a ∧ u = tweakInput seed a payload
-  · obtain ⟨a, payload, hkd, hu⟩ := hex
+  by_cases hex : ∃ a payload, IsKeyDomain p a ∧ a ≠ .params ∧ u = tweakInput (boundSeedY Y_pub) a payload
+  · obtain ⟨a, payload, hkd, -, hu⟩ := hex
     have himp : ∀ v : Vector UInt8 32,
-        HitsTargetCol p seed Y_pub Y_sec u v →
+        HitsTargetCol p Y_pub Y_sec u v →
         v.toList.take 16 = (combineY Y_pub Y_sec a).toList.take 16 := by
-      rintro v ⟨a', payload', hkd', hu', heq⟩
+      rintro v ⟨a', payload', hkd', -, hu', heq⟩
       have ha := (tweakInput_inDomain_inj hv hkd.1 hkd'.1 (hu.symm.trans hu')).1
       subst ha; exact heq
     exact le_trans (prob_mono unifDigestVec himp) (prob_unifDigestVec_trunc_le _)
-  · rw [prob_eq_zero unifDigestVec (fun v ⟨a, payload, hkd, hu, _⟩ => hex ⟨a, payload, hkd, hu⟩)]
+  · rw [prob_eq_zero unifDigestVec (fun v ⟨a, payload, hkd, hne, hu, _⟩ => hex ⟨a, payload, hkd, hne, hu⟩)]
     exact zero_le _
 
 /-- Generic fresh-draw union bound over `evalVerify`. -/
-private theorem evalVerify_fresh_event_le (p : Params) (pk ctx msg sig : Bytes)
+theorem evalVerify_fresh_event_le (p : Params) (pk ctx msg sig : Bytes)
     (detLookup : Bytes → Option (Vector UInt8 32))
     (E : Bytes → Vector UInt8 32 → Prop) (B : NNQ)
     (hE : ∀ u, prob unifDigestVec (fun v => E u v) ≤ B) :
@@ -2144,55 +2272,57 @@ private theorem evalVerify_fresh_event_le (p : Params) (pk ctx msg sig : Bytes)
               change B + ofNat fuel * B = ofNat fuel * B + 1 * B
               rw [one_mul, add_comm]
 
-/-- Generic fresh-draw union bound over `finishVerify` (`tblFinal` gets `≤ p.hashCalls` fresh draws;
-`tblPre` gets `≤ 1` fresh draw). -/
-private theorem finishVerify_fresh_final_le {p : Params} (hv : p.Valid) (seed root : Bytes)
+/-- Generic fresh-draw union bound over `finishVerify` (`tblFinal` gets `≤ p.hashCalls − 1 ≤ p.hashCalls`
+fresh draws; `tblPre` gets `≤ 1` fresh draw). -/
+theorem finishVerify_fresh_final_le {p : Params} (hv : p.Valid) (seed root : Bytes)
     (detLookup : Bytes → Option (Vector UInt8 32)) (ctx msg sig : Bytes)
     (E : Bytes → Vector UInt8 32 → Prop) (B : NNQ)
     (hE : ∀ u, prob unifDigestVec (fun v => E u v) ≤ B)
     (tbl : List (Bytes × Vector UInt8 32)) (hnone : ∀ kv ∈ tbl, ¬ E kv.1 kv.2) :
     prob (finishVerify p seed root detLookup ctx msg sig tbl)
       (fun vr => ∃ kv ∈ vr.tblFinal, E kv.1 kv.2) ≤ ofNat p.hashCalls * B := by
-  have hhc := hashCalls_pos hv
+  have hhc := hashCalls_ge_two hv
   unfold finishVerify
   dsimp only
   split
   · split
     · rw [prob_bind_pure]
-      refine le_trans (evalVerify_fresh_event_le p (seed ++ root) ctx msg sig detLookup E B hE (p.hashCalls - 1) tbl hnone) ?_
+      refine le_trans (evalVerify_fresh_event_le p (seed ++ root) ctx msg sig detLookup E B hE (p.hashCalls - 2) tbl hnone) ?_
       exact mul_le_mul_right B (ofNat_le (by omega))
     · rw [prob_bind]
-      let u0 := msgInput seed root (parse p sig).r ctx msg (parse p sig).ctr
+      let seed' := ((totalLookup detLookup tbl (bindInput p seed)).getD defaultVec32).toList.take 16
+      let u0 := msgInput seed' root (parse p sig).r ctx msg (parse p sig).ctr
       have hstep : ∀ v0 : Vector UInt8 32,
-          prob (.bind (evalVerify p (seed ++ root) ctx msg sig detLookup (p.hashCalls - 1) ((u0, v0) :: tbl))
+          prob (.bind (evalVerify p (seed ++ root) ctx msg sig detLookup (p.hashCalls - 2) ((u0, v0) :: tbl))
               fun r => .pure (VerifyOutcome.mk r.1 r.2.1 ((u0, v0) :: tbl) r.2.2))
             (fun vr => ∃ kv ∈ vr.tblFinal, E kv.1 kv.2) ≤
-          @ite NNQ (E u0 v0) (Classical.propDecidable _) 1 0 + ofNat (p.hashCalls - 1) * B := fun v0 => by
+          @ite NNQ (E u0 v0) (Classical.propDecidable _) 1 0 + ofNat (p.hashCalls - 2) * B := fun v0 => by
         rw [prob_bind_pure]
         by_cases he : E u0 v0
         · rw [ite_eq_left he]; exact le_trans (prob_le_one _ _) (le_add_right 1 _)
         · rw [ite_eq_right he, zero_add]
-          exact evalVerify_fresh_event_le p (seed ++ root) ctx msg sig detLookup E B hE (p.hashCalls - 1)
+          exact evalVerify_fresh_event_le p (seed ++ root) ctx msg sig detLookup E B hE (p.hashCalls - 2)
             ((u0, v0) :: tbl) (fun kv hkv => by
               rcases List.mem_cons.mp hkv with rfl | hrest
               · exact he
               · exact hnone kv hrest)
       calc expect unifDigestVec _
-          ≤ expect unifDigestVec (fun v0 => @ite NNQ (E u0 v0) (Classical.propDecidable _) 1 0 + ofNat (p.hashCalls - 1) * B) :=
+          ≤ expect unifDigestVec (fun v0 => @ite NNQ (E u0 v0) (Classical.propDecidable _) 1 0 + ofNat (p.hashCalls - 2) * B) :=
               expect_le unifDigestVec hstep
-        _ = prob unifDigestVec (fun v0 => E u0 v0) + ofNat (p.hashCalls - 1) * B := by
+        _ = prob unifDigestVec (fun v0 => E u0 v0) + ofNat (p.hashCalls - 2) * B := by
               rw [expect_add, expect_const]; rfl
-        _ ≤ B + ofNat (p.hashCalls - 1) * B := add_le_add (hE u0) (le_refl _)
-        _ = ofNat p.hashCalls * B := by
-              have h1 : p.hashCalls = (p.hashCalls - 1) + 1 := by omega
+        _ ≤ B + ofNat (p.hashCalls - 2) * B := add_le_add (hE u0) (le_refl _)
+        _ = ofNat (p.hashCalls - 1) * B := by
+              have h1 : p.hashCalls - 1 = (p.hashCalls - 2) + 1 := by omega
               conv => rhs; rw [h1, ofNat_add, right_distrib]
-              change B + ofNat (p.hashCalls - 1) * B = ofNat (p.hashCalls - 1) * B + 1 * B
+              change B + ofNat (p.hashCalls - 2) * B = ofNat (p.hashCalls - 2) * B + 1 * B
               rw [one_mul, add_comm]
+        _ ≤ ofNat p.hashCalls * B := mul_le_mul_right B (ofNat_le (by omega))
   · simp only [prob_pure]
     have hf : ¬ (∃ kv ∈ tbl, E kv.1 kv.2) := fun ⟨kv, hmem, h⟩ => hnone kv hmem h
     rw [ite_eq_right hf]; exact zero_le _
 
-private theorem finishVerify_fresh_pre_le (p : Params) (seed root : Bytes)
+theorem finishVerify_fresh_pre_le (p : Params) (seed root : Bytes)
     (detLookup : Bytes → Option (Vector UInt8 32)) (ctx msg sig : Bytes)
     (E : Bytes → Vector UInt8 32 → Prop) (B : NNQ)
     (hE : ∀ u, prob unifDigestVec (fun v => E u v) ≤ B)
@@ -2204,14 +2334,15 @@ private theorem finishVerify_fresh_pre_le (p : Params) (seed root : Bytes)
   split
   · split
     · rw [prob_bind_pure]
-      have hz : prob (evalVerify p (seed ++ root) ctx msg sig detLookup (p.hashCalls - 1) tbl)
+      have hz : prob (evalVerify p (seed ++ root) ctx msg sig detLookup (p.hashCalls - 2) tbl)
           (fun _ => ∃ kv ∈ tbl, E kv.1 kv.2) = 0 :=
         prob_eq_zero _ fun _ ⟨kv, hmem, h⟩ => hnone kv hmem h
       rw [hz]; exact zero_le _
     · rw [prob_bind]
-      let u0 := msgInput seed root (parse p sig).r ctx msg (parse p sig).ctr
+      let seed' := ((totalLookup detLookup tbl (bindInput p seed)).getD defaultVec32).toList.take 16
+      let u0 := msgInput seed' root (parse p sig).r ctx msg (parse p sig).ctr
       have hstep : ∀ v0 : Vector UInt8 32,
-          prob (.bind (evalVerify p (seed ++ root) ctx msg sig detLookup (p.hashCalls - 1) ((u0, v0) :: tbl))
+          prob (.bind (evalVerify p (seed ++ root) ctx msg sig detLookup (p.hashCalls - 2) ((u0, v0) :: tbl))
               fun r => .pure (VerifyOutcome.mk r.1 r.2.1 ((u0, v0) :: tbl) r.2.2))
             (fun vr => ∃ kv ∈ vr.tblPre, E kv.1 kv.2) ≤
           @ite NNQ (E u0 v0) (Classical.propDecidable _) 1 0 := fun v0 => by
@@ -2219,7 +2350,7 @@ private theorem finishVerify_fresh_pre_le (p : Params) (seed root : Bytes)
         by_cases he : E u0 v0
         · rw [ite_eq_left he]; exact prob_le_one _ _
         · rw [ite_eq_right he]
-          have hz : prob (evalVerify p (seed ++ root) ctx msg sig detLookup (p.hashCalls - 1) ((u0, v0) :: tbl))
+          have hz : prob (evalVerify p (seed ++ root) ctx msg sig detLookup (p.hashCalls - 2) ((u0, v0) :: tbl))
               (fun _ => ∃ kv ∈ (u0, v0) :: tbl, E kv.1 kv.2) = 0 :=
             prob_eq_zero _ fun _ ⟨kv, hmem, h⟩ => by
               rcases List.mem_cons.mp hmem with rfl | hrest
@@ -2303,24 +2434,24 @@ private theorem prob_ideal_targetCol_le {p : Params} (hv : p.Valid) (seed : Byte
     (Y_pub Y_exp Y_hid : Adrs → Vector UInt8 32) (wctr : Nat → Nat → Bytes → Bytes)
     {Q q : Nat} (A : Bytes → Adv Q q) (Ds : List (Vector UInt8 32)) :
     prob (idealInner p seed Y_pub Y_exp wctr A Ds)
-      (EvTargetCol p seed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid)) ≤
+      (EvTargetCol p Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid)) ≤
     ofFrac (Q + p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) := by
   let Y_sec := mergeSec p Y_pub Ds Y_exp Y_hid
   let B := ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)
   have h := runAdvIdeal_fresh_event_le p seed Y_pub Y_exp wctr Ds
-    (HitsTargetCol p seed Y_pub Y_sec) B
-    (fun u => prob_unifDigestVec_hitsTargetCol_le hv seed Y_pub Y_sec u)
+    (HitsTargetCol p Y_pub Y_sec) B
+    (fun u => prob_unifDigestVec_hitsTargetCol_le hv Y_pub Y_sec u)
     (fun st =>
       .bind (finishVerify p seed (pkRootY p Y_pub)
         (detIdeal p seed Y_pub Y_exp wctr Ds st.signed)
         st.ctx st.msg st.sig st.tbl) fun vr => .pure ⟨st, vr⟩)
-    (EvTargetCol p seed Y_pub Y_sec)
+    (EvTargetCol p Y_pub Y_sec)
     (ofNat p.hashCalls * B)
     (fun st hnone => by
       rw [prob_bind_pure]
       exact finishVerify_fresh_final_le hv seed (pkRootY p Y_pub) _ st.ctx st.msg st.sig
-        (HitsTargetCol p seed Y_pub Y_sec) B
-        (fun u => prob_unifDigestVec_hitsTargetCol_le hv seed Y_pub Y_sec u) st.tbl hnone)
+        (HitsTargetCol p Y_pub Y_sec) B
+        (fun u => prob_unifDigestVec_hitsTargetCol_le hv Y_pub Y_sec u) st.tbl hnone)
     (A (seed ++ pkRootY p Y_pub)) [] [] Ds [] [] false (by simp)
   refine le_trans h ?_
   have hmul : ∀ n : Nat, ofNat n * B = ofFrac n (2 ^ 128) (Nat.two_pow_pos 128) := fun n => by
@@ -2357,7 +2488,7 @@ private theorem prob_ideal_forsHit_le {p : Params} (hv : p.Valid) (seed : Bytes)
   rw [one_mul]
   exact le_refl _
 
-private theorem expect_le_of_prob_one {α : Type} {d : Dist α} {P : α → Prop} {f : α → NNQ} {B : NNQ}
+theorem expect_le_of_prob_one {α : Type} {d : Dist α} {P : α → Prop} {f : α → NNQ} {B : NNQ}
     (hP : prob d P = 1) (hf1 : ∀ a, f a ≤ 1) (hB : ∀ a, P a → f a ≤ B) :
     expect d f ≤ B := by
   have hnot0 : prob d (fun a => ¬ P a) = 0 := prob_not_eq_zero hP
@@ -2415,9 +2546,9 @@ private theorem expect_ideal_badSec_le {p : Params} (hv : p.Valid) {seed : Bytes
   simp only [Nat.mul_one, Nat.one_mul]
   exact Nat.mul_le_mul_right _ (by omega)
 
-/-! ## Step 4: Complete SUF-CMA security theorems in the Random Oracle Model -/
+/-! ## Step 4: SUF-CMA bounds for the fixed-table game -/
 
-/-- **SUF-CMA security of B-SLH-DSA-128 in the Random Oracle Model (Binomial FORS+C bound)**:
+/-- **SUF-CMA bound for B-SLH-DSA-128 in the fixed-table game `sufCmaGame` (Binomial FORS+C bound)**:
 for every valid parameter set `p` (`d = 1` or `d = 2`, mixed arity, folded tops, counter-last digest),
 every 16-byte `PK.seed`, every public table `Y_pub` and valid deterministic WOTS+C counter function
 `wctr`, and every adaptive adversary `A` making at most `Q` hash oracle queries and at most `q`
@@ -2473,7 +2604,7 @@ theorem rom_suf_cma_security {p : Params} (hv : p.Valid) {seed : Bytes} (hseed :
           prob (idealInner p seed Y_pub Y_exp wctr A Ds)
             (EvBadSec p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr Ds) +
           prob (idealInner p seed Y_pub Y_exp wctr A Ds)
-            (EvTargetCol p seed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid)) +
+            (EvTargetCol p Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid)) +
           prob (idealInner p seed Y_pub Y_exp wctr A Ds) (EvForsHit p Ds) := by
       intro skSeed Y_hid
       let Y_sec := mergeSec p Y_pub Ds Y_exp Y_hid
@@ -2485,7 +2616,7 @@ theorem rom_suf_cma_security {p : Params} (hv : p.Valid) {seed : Bytes} (hseed :
               EvBadR o ∨ EvBadSec p seed skSeed Y_pub Y_sec wctr Ds o) ≤
           prob (idealInner p seed Y_pub Y_exp wctr A Ds)
             (fun o => EvBadR o ∨ EvBadSec p seed skSeed Y_pub Y_sec wctr Ds o ∨
-              EvTargetCol p seed Y_pub Y_sec o ∨ EvForsHit p Ds o) := by
+              EvTargetCol p Y_pub Y_sec o ∨ EvForsHit p Ds o) := by
         rw [prob_and_of_prob_one hinv]
         refine prob_mono _ fun o ⟨hoi, hdisj⟩ => ?_
         rcases hdisj with ⟨hok, hfresh⟩ | hR | hSec
@@ -2509,7 +2640,7 @@ theorem rom_suf_cma_security {p : Params} (hv : p.Valid) {seed : Bytes} (hseed :
             (EvBadSec p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr Ds)) +
         expect unifSecret (fun skSeed => expect (sampleMap hidList) fun Y_hid =>
           prob (idealInner p seed Y_pub Y_exp wctr A Ds)
-            (EvTargetCol p seed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid))) +
+            (EvTargetCol p Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid))) +
         prob (idealInner p seed Y_pub Y_exp wctr A Ds) (EvForsHit p Ds) := by
       calc expect unifSecret (fun skSeed => expect (sampleMap hidList) fun Y_hid =>
               prob (realInner p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr A Ds) (· = true))
@@ -2518,7 +2649,7 @@ theorem rom_suf_cma_security {p : Params} (hv : p.Valid) {seed : Bytes} (hseed :
               prob (idealInner p seed Y_pub Y_exp wctr A Ds)
                 (EvBadSec p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr Ds) +
               prob (idealInner p seed Y_pub Y_exp wctr A Ds)
-                (EvTargetCol p seed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid)) +
+                (EvTargetCol p Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid)) +
               prob (idealInner p seed Y_pub Y_exp wctr A Ds) (EvForsHit p Ds)) :=
             expect_le unifSecret fun skSeed => expect_le (sampleMap hidList) fun Y_hid => hpt_le skSeed Y_hid
         _ = prob (idealInner p seed Y_pub Y_exp wctr A Ds) EvBadR +
@@ -2527,14 +2658,14 @@ theorem rom_suf_cma_security {p : Params} (hv : p.Valid) {seed : Bytes} (hseed :
                 (EvBadSec p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr Ds)) +
             expect unifSecret (fun skSeed => expect (sampleMap hidList) fun Y_hid =>
               prob (idealInner p seed Y_pub Y_exp wctr A Ds)
-                (EvTargetCol p seed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid))) +
+                (EvTargetCol p Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid))) +
             prob (idealInner p seed Y_pub Y_exp wctr A Ds) (EvForsHit p Ds) := by
           simp only [expect_add, expect_const]
     have hB1 := prob_ideal_badR_le (p := p) hseed Y_pub Y_exp wctr A Ds
     have hB2 := expect_ideal_badSec_le hv hseed Y_pub Y_exp wctr A Ds
     have hB3 : expect unifSecret (fun _ => expect (sampleMap hidList) fun Y_hid =>
           prob (idealInner p seed Y_pub Y_exp wctr A Ds)
-            (EvTargetCol p seed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid))) ≤
+            (EvTargetCol p Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid))) ≤
         ofFrac (Q + p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) := by
       rw [← expect_const unifSecret (ofFrac (Q + p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128))]
       refine expect_le unifSecret fun _ => ?_
@@ -2571,7 +2702,7 @@ theorem rom_suf_cma_security {p : Params} (hv : p.Valid) {seed : Bytes} (hseed :
   rw [expect_add, expect_const, expect_mul_left, expect_unifValidDigests_fixedProb hv q]
   exact le_refl _
 
-/-- **SUF-CMA security of B-SLH-DSA-128 in the Random Oracle Model (Touchard upper bound)**:
+/-- **SUF-CMA bound for B-SLH-DSA-128 in the fixed-table game `sufCmaGame` (Touchard upper bound)**:
 unconditional closed-form polynomial bound obtained by chaining `rom_suf_cma_security` with
 `fors_binomial_le_touchard`. -/
 theorem rom_suf_cma_security_touchard {p : Params} (hv : p.Valid) {seed : Bytes}
@@ -2582,6 +2713,70 @@ theorem rom_suf_cma_security_touchard {p : Params} (hv : p.Valid) {seed : Bytes}
       ofNat (Q + 1) * epsTouchard q p.h p.a p.k p.z :=
   le_trans (rom_suf_cma_security hv hseed hpub Q q A)
     (add_le_add (le_refl _) (mul_le_mul_left _ (fors_binomial_le_touchard q p.h p.a p.k p.z)))
+
+/-- Replace only the `.params` (type 9) entry of `Y_pub` with `vBind`. -/
+def setBindDigest (Y_pub : Adrs → Vector UInt8 32) (vBind : Vector UInt8 32) (a : Adrs) :
+    Vector UInt8 32 :=
+  if a = .params then vBind else Y_pub a
+
+private theorem validPubTable_setBindDigest {p : Params} {Y_pub : Adrs → Vector UInt8 32}
+    {wctr : Nat → Nat → Bytes → Bytes} (hpub : ValidPubTable p Y_pub wctr)
+    (vBind : Vector UInt8 32) :
+    ValidPubTable p (setBindDigest Y_pub vBind) wctr := by
+  have htree : ∀ (adrs : Nat → Nat → Adrs) (leafY : Nat → Bytes),
+      (∀ lv m, adrs lv m ≠ .params) →
+      ∀ (rs : List Nat) (m : Nat),
+        treeNodeY (setBindDigest Y_pub vBind) adrs leafY rs m = treeNodeY Y_pub adrs leafY rs m := by
+    intro adrs leafY hne rs m
+    cases rs with
+    | nil => rfl
+    | cons _ _ => simp [treeNodeY, truncY, setBindDigest, hne]
+  have hleafW : ∀ j tr hj m, wotsLeafY (setBindDigest Y_pub vBind) j tr hj m = wotsLeafY Y_pub j tr hj m := by
+    intro j tr hj m; simp [wotsLeafY, truncY, setBindDigest]
+  have hleafF : ∀ g0 m, forsLeafY (setBindDigest Y_pub vBind) g0 m = forsLeafY Y_pub g0 m := by
+    intro g0 m; simp [forsLeafY, truncY, setBindDigest]
+  have hP : ∀ j g, honestPY p (setBindDigest Y_pub vBind) j g = honestPY p Y_pub j g := by
+    intro j g
+    cases j with
+    | zero =>
+      simp only [honestPY, forsMsgY]
+      apply congrArg List.flatten
+      refine List.map_congr_left fun i _ => ?_
+      simp only [forsTopY]
+      have hf : forsLeafY (setBindDigest Y_pub vBind) g = forsLeafY Y_pub g := funext (hleafF g)
+      rw [hf, htree (forsAdrs g) (forsLeafY Y_pub g) (fun _ _ h => by cases h),
+        htree (forsAdrs g) (forsLeafY Y_pub g) (fun _ _ h => by cases h)]
+    | succ j =>
+      simp only [honestPY, treeTopY]
+      have hw : wotsLeafY (setBindDigest Y_pub vBind) j g (p.heights.getD j 0) =
+          wotsLeafY Y_pub j g (p.heights.getD j 0) := funext (hleafW j g _)
+      rw [hw, htree (treeAdrs j g) _ (fun _ _ h => by cases h),
+        htree (treeAdrs j g) _ (fun _ _ h => by cases h)]
+  intro j hj g hg
+  have h0 := hpub j hj g hg
+  simpa [hP j g, setBindDigest] using h0
+
+/-- Variant of `sufCmaGame` that samples the step-0 seed-derivation oracle output
+`H(PK.seed ∥ ADRS(9) ∥ ENC)` uniformly from `unifDigestVec` inside the game; the rest of `Y_pub` stays
+fixed. -/
+def sufCmaGameRandBind (p : Params) (seed : Bytes) (Y_pub : Adrs → Vector UInt8 32)
+    (wctr : Nat → Nat → Bytes → Bytes) (Q q : Nat) (A : Bytes → Adv Q q) : Dist Bool :=
+  .bind unifDigestVec fun vBind =>
+    sufCmaGame p seed (setBindDigest Y_pub vBind) wctr Q q A
+
+/-- **SUF-CMA bound with a uniformly sampled seed-derivation oracle output**: drawing
+`H(PK.seed ∥ ADRS(9) ∥ ENC) ← unifDigestVec` inside the fixed-table game, the rest of `Y_pub` fixed
+under `ValidPubTable`, satisfies the same bound
+`(3·Q + 2·p.hashCalls) / 2^128 + (Q + 1)·epsBin q p.h p.a p.k p.z`. -/
+theorem rom_suf_cma_security_rand_bind {p : Params} (hv : p.Valid) {seed : Bytes}
+    (hseed : seed.length = 16) {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
+    (hpub : ValidPubTable p Y_pub wctr) (Q q : Nat) (A : Bytes → Adv Q q) :
+    prob (sufCmaGameRandBind p seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (3 * Q + 2 * p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) +
+      ofNat (Q + 1) * epsBin q p.h p.a p.k p.z := by
+  unfold sufCmaGameRandBind
+  refine prob_bind_le unifDigestVec _ _ _ fun vBind =>
+    rom_suf_cma_security hv hseed (validPubTable_setBindDigest hpub vBind) Q q A
 
 end Security
 end Fv

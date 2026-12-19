@@ -1,0 +1,28 @@
+[package]
+name = "token-transfer-client"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+base64 = "=0.22.1"
+litesvm = "=0.18.1"
+serde_json = "=1.0.154"
+solana-address = { version = "2", features = ["curve25519"] }
+solana-hash = "=4.6.0"
+solana-instruction = "=3.5.1"
+solana-keypair = "=3.1.2"
+solana-message = "=4.6.0"
+solana-signer = "=3.0.1"
+solana-transaction = { version = "=4.3.0", features = ["wincode"] }
+solana-transaction-error = { version = "=3.4.0", features = ["serde"] }
+wincode = "=0.6.3"
+sha2 = "=0.10.9"
+slh-dsa-fv-sign = { path = "../../../sign" }
+token-transfer-sample = { path = "../program" }
+
+[profile.dev]
+debug = false
+incremental = false
+
+[workspace]

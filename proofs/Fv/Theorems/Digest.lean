@@ -20,10 +20,23 @@ theorem tweakInput_inj' {seed seed' payload payload' : Bytes} {a b : Adrs} (hs :
   obtain ⟨h3, h4⟩ := List.append_inj h2 (by rw [Adrs.encode_length, Adrs.encode_length])
   exact ⟨h1, h3, h4⟩
 
-/-- Hash inputs of two different roles differ (their type bytes differ), for `PK.seed`s of one length. -/
+/-- Hash inputs of two different roles differ (their type bytes differ), for seeds of one length. -/
 theorem tweakInput_ne_of_type_ne {seed seed' payload payload' : Bytes} {a b : Adrs} (hs : seed.length = seed'.length)
     (ht : a.type ≠ b.type) : tweakInput seed a payload ≠ tweakInput seed' b payload' :=
   fun h => Adrs.encode_ne_of_type_ne ht (tweakInput_inj' hs h).2.1
+
+/-- No tweak input of types 0–8 (any address other than `.params`) can equal the parameter-binding
+seed-derivation input `PK.seed ∥ ADRS(9) ∥ ENC`, for any parameters and any seeds of equal length. -/
+theorem tweakInput_ne_bindInput {p : Params} {seed seed0 payload : Bytes} {a : Adrs}
+    (hs : seed.length = seed0.length) (ha : a ≠ .params) :
+    tweakInput seed a payload ≠ bindInput p seed0 :=
+  tweakInput_ne_of_type_ne hs (fun h => ha ((Adrs.type_eq_nine_iff a).mp h))
+
+/-- The seed-derivation input determines `PK.seed` (of a given length) and `ENC`. -/
+theorem bindInput_inj {p1 p2 : Params} {seed1 seed2 : Bytes} (hs : seed1.length = seed2.length)
+    (h : bindInput p1 seed1 = bindInput p2 seed2) : seed1 = seed2 ∧ p1.enc = p2.enc := by
+  obtain ⟨h1, -, h2⟩ := tweakInput_inj' hs h
+  exact ⟨h1, h2⟩
 
 /-- The WOTS+C digest input determines the key (for valid parameters and keys in the domain), the signed
 value `P_j` and the 4-byte counter. -/

@@ -54,11 +54,15 @@ fn toy_sets() {
         assert!(p.is_valid(), "{name}");
         let s = signer(p);
         let pk = s.public_key();
+        let seed = Some(pk[..16].try_into().unwrap());
         for ctx in [&[][..], &ctx255[..]] {
             for msg in &msgs {
-                let sig = s.sign(ctx, msg, None).unwrap();
+                let sig = s.sign(ctx, msg, seed).unwrap();
                 assert_eq!(sig.len(), p.signature_len(), "{name}");
-                assert_eq!(sig, s.sign(ctx, msg, None).unwrap(), "{name} deterministic");
+                assert_eq!(sig, s.sign(ctx, msg, seed).unwrap(), "{name} deterministic");
+                let (h1, h2) = (s.sign(ctx, msg, None).unwrap(), s.sign(ctx, msg, None).unwrap());
+                assert!(h1 != h2 && h1 != sig, "{name} hedged");
+                assert!(verify(p, &pk, ctx, msg, &h1) && verify(p, &pk, ctx, msg, &h2), "{name} hedged");
                 let (ok, n) = calls(|| verify(p, &pk, ctx, msg, &sig));
                 assert!(ok, "{name} verify");
                 assert_eq!(n, p.hash_calls(), "{name} hash calls");
@@ -67,6 +71,39 @@ fn toy_sets() {
                 assert!(verify(p, &pk, ctx, msg, &r));
                 negatives(p, &pk, ctx, msg, &sig, msg.len() == 32);
             }
+        }
+    }
+}
+
+/// Sets that differ from a toy set in one field (two for the FORS shape) and keep its signature length and top
+/// tree, so that without the parameter binding they would share its public key.
+fn neighbours(p: &Params) -> [Params; 5] {
+    [
+        Params { zero_bits: p.zero_bits - 1, ..*p },
+        Params { zero_bits: p.zero_bits + 1, ..*p },
+        Params { wots_steps: p.wots_steps - 1, ..*p },
+        Params { wots_steps: p.wots_steps + 1, ..*p },
+        Params { fors_height: p.fors_height + p.fors_quat, fors_quat: 0, ..*p },
+    ]
+}
+
+#[test]
+fn neighbouring_sets_reject_each_other() {
+    let _g = LOCK.lock().unwrap();
+    for base in [TOY_A, TOY_C] {
+        let a = signer(&base);
+        let pk = a.public_key();
+        let sig = a.sign(b"", b"m", None).unwrap();
+        for nb in neighbours(&base) {
+            assert!(nb.is_valid() && nb.signature_len() == base.signature_len());
+            let b = signer(&nb);
+            let pk_b = b.public_key();
+            assert_eq!(pk_b[..16], pk[..16]);
+            assert_ne!(pk_b[16..], pk[16..]);
+            assert!(!verify(&nb, &pk, b"", b"m", &sig));
+            let sig_b = b.sign(b"", b"m", None).unwrap();
+            assert!(!verify(&base, &pk_b, b"", b"m", &sig_b));
+            assert!(!verify(&base, &pk, b"", b"m", &sig_b));
         }
     }
 }

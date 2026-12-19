@@ -13,11 +13,13 @@ themselves resolve. A DOI is given wherever the paper has one.
 
 | Decision | Sources |
 | --- | --- |
-| Base set `B34_37C`: 128 bits up to 2^34 signatures per key (about 17.2 billion), hypertree layers of height 13 and 22, 3,692-byte signature, 429 verifier hash calls | FIPS 205, SP 800-230, SPHINCS+C, Qin–Sun–Zheng |
-| Documented alternative: a cap of 2^32 signatures (about 4.3 billion), the `B32_*` sets of [SPEC](SPEC.md) | the same |
+| Base set `B34_37C`: category 1 target (best known attack about 2^127.8 SHA-256 evaluations) up to 2^34 signatures per key (about 17.2 billion), hypertree layers of height 13 and 22, 3,692-byte signature, 430 verifier hash calls | FIPS 205, SP 800-230, SPHINCS+C, Qin–Sun–Zheng |
+| Second set `B32_37`: a cap of 2^32 signatures (about 4.3 billion) for half the key generation, the same signature size, 426 verifier hash calls ([SPEC](SPEC.md#parameter-sets)) | the same |
 | SHA-256 with 16-byte values, category 1, as in SLH-DSA-SHA2-128s | FIPS 205, Agave cost model |
 | WOTS+C and FORS+C, with FORS+C generalised to z zero bits | SPHINCS+C |
 | Hash inputs without the padding block and with a 12-byte address; four children per call on lower tree levels | SPHINCS+ specification, Agave cost model |
+| Hedged signing by default, deterministic signing with PK.seed | FIPS 205 |
+| Checks of the signer's work before release: values computed twice, counter searches re-scanned, signature verified | Castelnovi–Martinelli–Prest, Genêt, Boy et al. (SLasH-DSA), SHRINCS |
 | Not taken: PORS+FP. It needs new verifier logic, and no proof covers its combination with this scheme | Abri–Katz |
 | Not taken: BGS-CC. A preprint without review | Ren–Yu |
 | Not taken: constant-sum and top-of-hypercube encodings. WOTS+C reaches the same goal with the SPHINCS+C analysis | Zhang–Cui–Yu, Khovratovich–Kudinov–Wagner |
@@ -31,12 +33,14 @@ NIST, 13 August 2024. <https://csrc.nist.gov/pubs/fips/205/final> ·
 
 - SLH-DSA-SHA2-128s (Table 2): n = 16, h = 63, d = 7, h′ = 9, a = 12, k = 14, lg w = 4, m = 30,
   category 1, 32-byte public key, 7,856-byte signature. The sets are designed for up to 2^64
-  signatures per key (about 1.8 × 10^19). Verifying 128s takes about 2,100 SHA-256 calls on
+  signatures per key (about 18 billion billion). Verifying 128s takes about 2,100 SHA-256 calls on
   average, counted from these parameters.
 - §11.2.1: each SHA-256 tweakable hash pads PK.seed with zeros to a 64-byte block and adds a
   22-byte compressed address.
-- Relation: adopted as the base. Structure, hash function, n and category are unchanged. The
-  cap, WOTS+C, FORS+C and the layout of hash inputs differ ([SPEC](SPEC.md)).
+- Signing is hedged with a fresh random value; the deterministic variant uses PK.seed in its place.
+- Relation: adopted as the base. Structure, hash function, n and category are unchanged, and
+  hedged signing and its deterministic variant are kept. The cap, WOTS+C, FORS+C, the layout of
+  hash inputs and the parameter binding differ ([SPEC](SPEC.md)).
 
 ### NIST SP 800-230 (initial public draft), Additional SLH-DSA Parameter Sets for Limited Signature Use Cases
 Dustin Moody, Quynh Dang. NIST, 13 April 2026. Comments were due 12 June 2026, were accepted
@@ -55,12 +59,18 @@ until 17 June and are published; no final version as of 18 December 2026.
   the message digest, 150 for FORS, 1 for the FORS key, 102.5 chain steps, 1 for the WOTS key
   and 22 for the path.
 - In the layout of this project's benchmark, a 3,692-byte signature makes a 3,940-byte
-  transaction ([README](../README.md)). A 3,856-byte signature would make 4,104 bytes, 8 more
-  than a v1 transaction allows.
+  transaction ([README](../README.md#the-numbers)). A 3,856-byte signature would make 4,104 bytes,
+  8 more than a v1 transaction allows.
 - Relation: the same direction, a cap that shrinks the hypertree, with standard components only.
-  At the same cap, WOTS+C and FORS+C give 3,688 bytes and 189 hash calls (set `B24_A` in
-  [SPEC](SPEC.md)). The base set takes a cap of 2^34 instead (about 17.2 billion, 1,024 times
-  more) at 3,692 bytes and 429 calls.
+  Each at its own cap, SLH-DSA-SHA2-128-24 makes fewer hash calls than `B34_37C`: 278.5 on
+  average against 430, although most of its calls hash 58 more bytes (the padded seed and a
+  22-byte address). It gives up capacity, size and signing time: 2^24 signatures (about 16.8
+  million) against 2^34 (about 17.2 billion, 1,024 times more), a signature too large for one v1
+  transaction in this layout, and about 300 million hashes per signature even with stored nodes
+  (Cisco's comment, below) against about 12.7 million SHA-256 compressions for `B34_37C`, checks
+  included (computed with `tools/params.py --named`). `B34_37C` gives up the standard: it is not a
+  NIST parameter set, and WOTS+C, FORS+C and its other changes have no NIST review
+  ([SECURITY](SECURITY.md#5-differences-from-fips-205)).
 - Background cited by the draft: Kölbl and Philipoom, "A note on SPHINCS+ parameter sets", 2022,
   <https://eprint.iacr.org/2022/1725>; Fluhrer and Dang, "Smaller sphincs+", 2024,
   <https://eprint.iacr.org/2024/018>; Fenner's request for feedback on the NIST pqc-forum, 2025,
@@ -80,14 +90,14 @@ NIST, 2026, 18 comments.
 - Google recommends the sets for firmware signing: their signing cost makes accidental overuse
   "highly unlikely", and security "degrades gracefully". AWS notes that FORS makes the loss past
   2^24 signatures (about 16.8 million) slow. MTG asks for sets limited to 2^16 signatures (about
-  65,500); PQShield finds 2^24 high for some uses.
+  65,500); PQShield finds 2^24 (about 16.8 million) high for some uses.
 - Cisco (Fluhrer): storing tree nodes with the key speeds up signing 1.8 to 4.7 times. One 128-24
   signature costs 1,460 million hashes without stored nodes and about 300 million with them. He
   proposes a level-1 set of 3,664 bytes that verifies in 299 hashes, against 3,856 bytes and 311
   hashes in his count.
 - No comment proposes WOTS+C or FORS+C.
 - Relation: the risk this project accepts, a cap past which security declines gradually
-  ([SECURITY](SECURITY.md) §1–2).
+  ([SECURITY](SECURITY.md#4-past-the-budget)).
 
 ### draft-kousidis-lamps-x509-slhdsa-fewsigs-00
 K. Bashiri, F. Knopp (BSI), S. Kousidis (TH Köln), D. Van Geest (CryptoNext Security), S. Gazdag
@@ -104,7 +114,7 @@ K. Bashiri, F. Knopp (BSI), S. Kousidis (TH Köln), D. Van Geest (CryptoNext Sec
   limit, and cached values must be protected against modification. Its examples put an OCSP
   responder at the limit within 28 minutes to 19 days.
 - Relation: the same risk holds here. A wallet also signs on demand, but its owner sets the pace
-  ([SECURITY](SECURITY.md) §2).
+  ([SECURITY](SECURITY.md#4-past-the-budget)).
 
 ### NIST SP 800-208, Recommendation for Stateful Hash-Based Signature Schemes
 NIST, October 2020. <https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-208.pdf>
@@ -126,8 +136,8 @@ specification version 3.1 (Aumasson et al., 10 June 2022):
 - The construction kept here: a hypertree of WOTS+ keys that certify FORS keys, with every hash
   keyed by PK.seed and an address.
 - Specification §9.3.3: the probability that a new digest selects FORS positions already revealed
-  by q signatures. [SECURITY](SECURITY.md) §1 uses this sum, multiplied by the chance that z
-  digest bits are zero.
+  by q signatures. [SECURITY](SECURITY.md#3-the-bound-term-by-term) uses this sum, multiplied by
+  the chance that z digest bits are zero.
 - Specification §7.2.2: PK.seed is padded to a full SHA-256 block so that an implementation can
   reuse the hash state after the first block. Caching that state speeds up signing, key
   generation and verification about 2 times (conduition,
@@ -144,9 +154,9 @@ Hülsing, Kudinov. ASIACRYPT 2022, pp. 3–33. <https://doi.org/10.1007/978-3-03
 - An EasyCrypt proof of that bound: Barbosa, Dupressoir, Hülsing, Meijers, Strub, "A Tight
   Security Proof for SPHINCS+, Formally Verified", ASIACRYPT 2024, pp. 35–67,
   <https://doi.org/10.1007/978-981-96-0894-2_2>.
-- Relation: the proof that a reduction for this scheme would extend. None exists yet
-  ([SECURITY](SECURITY.md), "Not yet done"); the Lean proofs of this repository cover an
-  idealised game ([LEAN.md](../LEAN.md)).
+- Relation: the proof that a reduction for this scheme would extend. No reduction covers this
+  scheme ([SECURITY](SECURITY.md#10-what-is-not-claimed)); the Lean bound of this repository holds
+  in the random-oracle model, for one key ([LEAN.md](../LEAN.md#security-bound)).
 
 ### SPHINCS+C: Compressing SPHINCS+ With (Almost) No Cost
 Hülsing, Kudinov, Ronen, Yogev. IEEE S&P 2023, pp. 1435–1453.
@@ -154,10 +164,10 @@ Hülsing, Kudinov, Ronen, Yogev. IEEE S&P 2023, pp. 1435–1453.
 
 - WOTS+C removes the checksum chains: the signer grinds a counter until the digit sum hits a fixed
   target. FORS+C removes the last FORS tree: the signer grinds until that tree's index is 0.
-- Adopted: WOTS+C, with the target set for the verifier. In `B34_37C` the verifier walks 136
+- Adopted: WOTS+C, with the target set for the verifier. In both sets the verifier walks 136
   chain steps per WOTS signature, against 240 at the most likely sum, the target SHRINCS uses,
   and 267 on average for 128s with its checksum (Blockstream's model, section 4).
-- Adapted: FORS+C generalised to z zero bits of the digest (z = 18 in `B34_37C`). The signer's
+- Adapted: FORS+C generalised to z zero bits of the digest (z = 19 in both sets). The signer's
   work replaces part of the few-time security.
 
 ### Extending the SPHINCS+ Framework: Varying the Tree Heights and Chain Lengths
@@ -166,7 +176,7 @@ Qin, Sun, Zheng. ASIACRYPT 2026, pp. 65–94, published 2 December 2026.
 
 - Allows trees of different heights on different layers and chains of different lengths, with a
   reduction showing that the SPHINCS+ security proof extends to them. Also applies the technique
-  to schemes for fewer than 2^64 signatures (about 1.8 × 10^19).
+  to schemes for fewer than 2^64 signatures (about 18 billion billion).
 - Adopted for heights: `B34_37C` has a bottom layer of height 13 and a top layer of height 22. The
   top tree depends on the key only, so the signer may build it once and cache it ([SPEC](SPEC.md),
   "Signing"; SP 800-230 permits the same). The bottom tree is rebuilt for each signature. All
@@ -247,12 +257,13 @@ Blockstream Research. <https://github.com/BlockstreamResearch/SPHINCS-Parameters
 
 - The cost and security model behind SHRINCS: SLH-DSA, WOTS+C, FORS+C, PORS+FP, BGS-CC and
   stateful variants, with an explorer for budgets from 2^20 signatures (about 1 million) to 2^60
-  (about 1.15 × 10^18). Costs count SHA-256 compressions, with the PK.seed block compressed once.
+  (about 1.15 billion billion). Costs count SHA-256 compressions, with the PK.seed block compressed
+  once.
 - Verifying 128s costs 2,193 compressions; WOTS with a checksum at w = 16 walks 267.12 chain steps
   on average. Its WOTS+C target is the middle of the digit-sum distribution, where grinding is
   cheapest: at w = 16 its verifier walks 240 steps.
-- For 2^40 signatures (about 1.1 trillion) its candidate (h, d, k, a, w) = (45, 5, 10, 13, 16) has
-  5,776-byte signatures and verifies in 1,578 compressions, 0.72 times the cost of 128s.
+- For 2^40 signatures (about 1.1 trillion) the set it proposes, (h, d, k, a, w) = (45, 5, 10, 13,
+  16), has 5,776-byte signatures and verifies in 1,578 compressions, 0.72 times the cost of 128s.
 - Relation: the reference model for grinding and costs. This project counts calls and bytes
   instead of compressions, because Solana prices a call by its length.
 
@@ -288,8 +299,9 @@ Ethereum Foundation. <https://github.com/ethereum/lean-sphincs> (commit 6d62508)
   permutation model) with a Lean proof. "Under audit ... Do not use in production."
 - Its security model counts bits as Kudinov, Wagner and Wambsgans, "The Exact Bit Security of
   Hash-Based Signatures", 2026, <https://eprint.iacr.org/2026/2626>.
-- Relation: compared in [LEAN.md](../LEAN.md), which pins commit da3cf13; the README figures are
-  the same at 6d62508. A different trade-off: a low signing limit and Keccak-256 for the EVM.
+- Relation: its bits are counted in another model, and in another way, than the random-oracle bound of
+  this repository ([LEAN.md](../LEAN.md#security-bound)), so the two figures do not compare. A
+  different trade-off: a low signing limit and Keccak-256 for the EVM.
 
 ## 5. Solana
 
@@ -322,11 +334,17 @@ Andrew Fitzgerald (Anza). Status Draft, created 30 November 2026.
 Dean Little (Blueshift), Andrew Fitzgerald (Anza). Status Idea, created 8 December 2026.
 <https://github.com/solana-foundation/solana-improvement-documents/blob/a00e2e2/proposals/0759-typed-transaction-signers.md>
 
-- Transaction signers of several schemes, ML-DSA-44 first. An ML-DSA-44 signer takes 3,734 bytes,
-  which leaves about 360 of 4,096. PDA wallets with post-quantum schemes "are already viable
-  today", but depend on an Ed25519 fee payer for liveness.
-- Relation: this scheme serves that kind of wallet: a program verifies the signature, and a
-  classical key pays the fees.
+- Transaction signers of several schemes, ML-DSA-44 first, checked by the validators themselves. A
+  typed signer is a scheme byte, a bump byte, the public key and the signature, and costs one
+  signature fee and 720 cost units whatever the scheme; version-2 transactions of up to 8,192
+  bytes carry them. An ML-DSA-44 signer takes 3,734 bytes, which leaves about 360 of 4,096. PDA
+  wallets with post-quantum schemes "are already viable today", but depend on an Ed25519 fee payer
+  for liveness.
+- Relation: this scheme serves that kind of wallet today: a program verifies the signature, and a
+  classical key pays the fees. The [README](../README.md#throughput-on-solana) uses the
+  typed-signer layout for the case where validators would check `B34_37C` themselves: 3,726 bytes
+  of signer and a 156-byte System transfer message, 3,882 bytes per transfer against 3,890 for
+  ML-DSA-44 (computed).
 
 ### Cost of a SHA-256 call
 Agave, master at commit c945db6.
@@ -349,7 +367,25 @@ request open, file status Draft, created 28 October 2026.
 - Sixteen 512-bit vector registers for programs. Its measurements: Keccak-f[1600] from 11,824 to
   988 units per permutation, Falcon-512 verification from 182,738 to 21,394 units.
 - Relation: no effect here, since `sol_sha256` is unchanged. If adopted, Falcon-512 would verify
-  for fewer units than this scheme (66,748 for `B34_37C`).
+  for fewer units than this scheme (55,644 for `B34_37C`).
+
+### Anza's post-quantum prototype cluster
+Anza. Blog post by Sam Kim, "Solana's Post-Quantum Path In the AI Era", 3 December 2026,
+<https://www.anza.xyz/blog/solanas-post-quantum-path-in-the-ai-era> · Anza's post on X of 16
+December 2026, cited by date.
+
+- An Agave prototype in which validators check post-quantum transaction signatures natively, as
+  they check Ed25519 signatures today. The blog post describes a private cluster of 8 validators
+  and 2 load generators, without the hardware: with Falcon-512 signing transactions, block data
+  (shreds) and gossip, a run on 1 December 2026 averaged about 18,400 transactions per second.
+- The post on X reports 21,000 simple transfers per second with ML-DSA-44 and 11,000 with
+  SLH-DSA-SHA2-128s, both signing shreds with Ed25519 as SIMD-0759 describes. Bytes set the limit
+  there, at most 16k data shreds per block: "ML-DSA-44: 21k TPS at 3.9kB per transfer,
+  SLH-DSA-128s: 11k TPS at 8kB per transfer. Twice the size, half the TPS".
+- Relation: figures reported by Anza, not reproduced here. The
+  [README](../README.md#throughput-on-solana) scales the ML-DSA-44 figure by bytes per transfer
+  to estimate `B34_37C` with a typed signer at about 21,000 per second (computed:
+  21,000 × 3,890 / 3,882).
 
 ## 6. Post-quantum verifiers on Solana
 
@@ -365,8 +401,9 @@ All four verify the standard 7,856-byte signature over several transactions.
 
 - [GGouris/qorveil](https://github.com/GGouris/qorveil) (b12dee3): devnet, unaudited, verification
   over several transactions, no compute units published.
-- Relation: the baseline of the [README](../README.md). `B34_37C` verifies in one transaction for
-  66,748 units.
+- Relation: the baseline of the
+  [README](../README.md#compared-with-other-post-quantum-signatures-verified-on-solana). `B34_37C`
+  verifies in one transaction for 55,644 units (median, measured with `bash scripts/bench.sh`).
 
 ### Vector (Blueshift) and other schemes
 <https://github.com/blueshift-gg/vector> (commit 43158f4). Accounts controlled by keys of any
@@ -388,7 +425,7 @@ Advance, measured in Mollusk:
   Each spend sends a chosen amount to one account and the remainder to a refund account. No
   compute units published.
 - Relation: the comparison with other post-quantum schemes. `B34_37C` has a 32-byte key and a
-  3,692-byte signature, verifies for 66,748 units, and is stateless up to 2^34 signatures (about
+  3,692-byte signature, verifies for 55,644 units, and is stateless up to 2^34 signatures (about
   17.2 billion).
 
 ## 7. Attacks and pitfalls
@@ -409,8 +446,10 @@ Advance, measured in Mollusk:
   OpenSSL 3.5.1 for SHAKE-128f, SHA2-128s and SHAKE-192f, after 1 to 8 hours of hammering.
 - SHRINCS states the rule for hardware at risk: compute intermediate roots twice, or compare them
   with cached copies.
-- Relation: an attack to defend against in the signer; the verifier cannot detect it. WOTS+C adds
-  a second way to make one key sign twice, two different counters ([SECURITY](SECURITY.md) §4).
+- Relation: an attack the verifier cannot detect, defended in the signer: it computes the signed
+  values twice, re-scans each counter search and verifies the signature before release
+  ([SECURITY](SECURITY.md#82-fault-checks)). WOTS+C adds a second way to make one key sign twice,
+  two different counters.
 
 ### SHA-256 at category 5
 Perlner, Kelsey, Cooper, "Breaking Category Five SPHINCS+ with SHA-256", PQCrypto 2022,
@@ -431,14 +470,15 @@ pp. 387–416, <https://doi.org/10.1007/978-3-662-49384-7_15>
   many targets, breaking any one of them is cheaper by the number of targets. SPHINCS+ applies
   its mitigation by keying every hash call with PK.seed and an address (specification §8.1.1);
   FIPS 205 §4.2 uses a different address for each call of each function.
-- Relation: defended the same way, with a 12-byte address. A review of its injectivity across all
-  hash uses is listed in [SECURITY](SECURITY.md), "Not yet done".
+- Relation: defended the same way: every hash input starts with the key's bound seed and a
+  12-byte address distinct within the key ([SECURITY](SECURITY.md#54-12-byte-addresses),
+  [SECURITY](SECURITY.md#7-multi-user-and-multi-target-attacks)).
 
 ### Overuse of the cap
 - The LAMPS draft and the SP 800-230 comments (section 1): a verifier cannot see overuse, a
   forgery after overuse looks genuine, and security declines from the first signature past the
-  cap. Relation: accepted. [SECURITY](SECURITY.md) §1–2 gives the bits left past the cap and
-  explains why a program can count onchain signatures but not offchain ones.
+  cap. Relation: accepted. [SECURITY](SECURITY.md#4-past-the-budget) gives the bits left past
+  the cap and explains why a program can count onchain signatures but not offchain ones.
 
 ### Message binding
 - FIPS 205 §11: SLH-DSA signatures are not message-bound. The key owner can make one signature
@@ -448,5 +488,6 @@ pp. 387–416, <https://doi.org/10.1007/978-3-662-49384-7_15>
   Post-Quantum Signatures", IEEE S&P 2021, pp. 1696–1714,
   <https://doi.org/10.1109/SP40001.2021.00093>.
 - SHRINCS puts message binding at about 2^70 compressions (about 1.2 × 10^21).
-- Relation: the same as SLH-DSA-128s, about 2^64 hash calls (about 1.8 × 10^19) for a collision on
-  one 16-byte node. The scheme claims unforgeability only ([SECURITY](SECURITY.md) §5).
+- Relation: the same as SLH-DSA-128s, about 2^64 hash calls (about 18 billion billion) for a
+  collision on one 16-byte node. The scheme claims unforgeability only
+  ([SECURITY](SECURITY.md#10-what-is-not-claimed)).

@@ -52,6 +52,11 @@ private theorem toBytes_mk (bs : List (BitVec 8)) :
   simp only [slh_dsa_fv.toBytes, List.map_map]
   rfl
 
+theorem toBytes_u16 (v : U16) : slh_dsa_fv.toBytes (core.num.U16.to_be_bytes v).val = be v.val 2 := by
+  unfold core.num.U16.to_be_bytes
+  rw [Array.from_val, toBytes_mk]
+  exact toBEBytes_be 2 v.bv
+
 theorem toBytes_u32 (v : U32) : slh_dsa_fv.toBytes (core.num.U32.to_be_bytes v).val = be v.val 4 := by
   unfold core.num.U32.to_be_bytes
   rw [Array.from_val, toBytes_mk]
@@ -69,16 +74,81 @@ private theorem next_byte {α} (p xs : List α) (i : Nat) (b : α) (hp : p.lengt
   rw [e, List.set_append_right _ _ (Nat.le_refl _), Nat.sub_self, List.set_cons_zero, List.append_assoc,
     List.singleton_append]
 
-private theorem list4 {α} (l : List α) (h : l.length = 4) : l = [l[0], l[1], l[2], l[3]] := by
-  match l, h with
-  | [_, _, _, _], _ => rfl
-
-private theorem list8 {α} (l : List α) (h : l.length = 8) :
-    l = [l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7]] := by
-  match l, h with
-  | [_, _, _, _, _, _, _, _], _ => rfl
+theorem setSlice!_eq {α} (s s' : List α) (i : Nat) (h : i + s'.length ≤ s.length) :
+    s.setSlice! i s' = s.take i ++ s' ++ s.drop (i + s'.length) := by
+  simp only [List.setSlice!, show min s'.length (s.length - i) = s'.length by omega,
+    List.take_of_length_le (Nat.le_refl _)]
 
 private theorem hN : slh_dsa_fv.hash.N = 16#usize := by unfold slh_dsa_fv.hash.N; rfl
+
+theorem toBytes_inj : Function.Injective slh_dsa_fv.toBytes := by
+  intro xs ys h
+  have h1 : ∀ a b : U8, UInt8.ofBitVec a.bv = UInt8.ofBitVec b.bv → a = b := by
+    intro a b hab
+    have hbv : a.bv = b.bv := by simpa using congrArg UInt8.toBitVec hab
+    cases a; cases b; simp_all
+  exact List.map_injective_iff.mpr h1 h
+
+theorem be_add (x m n : Nat) : be x (m + n) = be (x / 256 ^ n) m ++ be x n := by
+  induction n generalizing x with
+  | zero => simp [be]
+  | succ n ih =>
+    rw [← Nat.add_assoc, be, ih, be, List.append_assoc, Nat.div_div_eq_div_mul, ← Nat.pow_succ']
+
+theorem be_drop (x m n : Nat) : (be x (m + n)).drop m = be x n := by
+  rw [be_add, List.drop_left' (be_length _ _)]
+
+theorem be_mod (x n : Nat) : be (x % 256 ^ n) n = be x n := by
+  induction n generalizing x with
+  | zero => rfl
+  | succ n ih =>
+    rw [be, be, Nat.pow_succ', Nat.mul_comm 256 (256 ^ n), Nat.mod_mul_left_div_self, ih,
+      Nat.mod_mul_left_mod]
+
+theorem toBytes_one (x : U8) : slh_dsa_fv.toBytes [x] = be x.val 1 := by
+  simp only [slh_dsa_fv.toBytes, List.map_cons, List.map_nil, be, List.nil_append]
+  congr 1
+  apply UInt8.toNat_inj.mp
+  have hx : x.val < 256 := x.hmax
+  change x.val = x.val % 256 % 256
+  omega
+
+private theorem hi_to_be_bytes (typ layer1 : U8) (index hi : U64)
+    (hhi : hi.val = typ.val * 2 ^ 56 + layer1.val * 2 ^ 48 + index.val % 2 ^ 40 * 2 ^ 8) :
+    (core.num.U64.to_be_bytes hi).val =
+      [typ, layer1] ++ (core.num.U64.to_be_bytes index).val.drop 3 ++ [0#u8] := by
+  apply toBytes_inj
+  have htyp : typ.val < 256 := typ.hmax
+  have hlay : layer1.val < 256 := layer1.hmax
+  rw [toBytes_u64]
+  have hR : slh_dsa_fv.toBytes ([typ, layer1] ++ (core.num.U64.to_be_bytes index).val.drop 3 ++ [0#u8]) =
+      be typ.val 1 ++ be layer1.val 1 ++ be index.val 5 ++ be 0 1 := by
+    have h0 : slh_dsa_fv.toBytes [0#u8] = be 0 1 := toBytes_one 0#u8
+    have ht : slh_dsa_fv.toBytes [typ] = be typ.val 1 := toBytes_one typ
+    have hl : slh_dsa_fv.toBytes [layer1] = be layer1.val 1 := toBytes_one layer1
+    simp only [slh_dsa_fv.toBytes, List.map_append, List.map_drop] at h0 ht hl ⊢
+    have hdrop : ((core.num.U64.to_be_bytes index).val.map (fun b => UInt8.ofBitVec b.bv)).drop 3 =
+        be index.val 5 := by
+      have := toBytes_u64 index
+      simp only [slh_dsa_fv.toBytes] at this
+      rw [this, show (8 : Nat) = 3 + 5 from rfl, be_drop]
+    rw [hdrop, h0]
+    simp only [List.map_cons, List.map_nil] at ht hl ⊢
+    rw [← List.singleton_append (x := UInt8.ofBitVec typ.bv), List.append_assoc,
+      List.append_assoc, List.append_assoc]
+    simp only [ht, hl, List.append_assoc]
+  rw [hR]
+  rw [show (8 : Nat) = 7 + 1 from rfl, be_add, show (7 : Nat) = 2 + 5 from rfl, be_add,
+    show (2 : Nat) = 1 + 1 from rfl, be_add]
+  have e1 : hi.val % 256 ^ 1 = 0 := by rw [hhi]; omega
+  have e2 : hi.val / 256 ^ 1 = typ.val * 256 ^ 6 + layer1.val * 256 ^ 5 + index.val % 256 ^ 5 := by
+    rw [hhi]; omega
+  have e3 : (hi.val / 256 ^ 1) % 256 ^ 5 = index.val % 256 ^ 5 := by rw [e2]; omega
+  have e4 : (hi.val / 256 ^ 1) / 256 ^ 5 = typ.val * 256 + layer1.val := by rw [e2]; omega
+  have e5 : ((hi.val / 256 ^ 1) / 256 ^ 5) % 256 ^ 1 = layer1.val := by rw [e4]; omega
+  have e6 : ((hi.val / 256 ^ 1) / 256 ^ 5) / 256 ^ 1 = typ.val := by rw [e4]; omega
+  rw [← be_mod hi.val 1, e1, ← be_mod (hi.val / 256 ^ 1) 5, e3, be_mod,
+    ← be_mod ((hi.val / 256 ^ 1) / 256 ^ 5) 1, e5, e6]
 
 theorem set_b7_spec (buf : Slice U8) (v : U8) (h : 28 ≤ buf.length) :
     slh_dsa_fv.hash.set_b7 buf v ⦃ r => r.val = buf.val.take 23 ++ [v] ++ buf.val.drop 24 ⦄ := by
@@ -96,54 +166,65 @@ theorem set_b8_spec (buf : Slice U8) (v : U32) (h : 28 ≤ buf.length) :
       buf.val.drop 28 ⦄ := by
   unfold slh_dsa_fv.hash.set_b8
   simp only [hN]
-  step* by first | scalar_tac | (subst_vars; scalar_tac)
-  simp only [r_post, buf3_post, buf2_post, buf1_post, Slice.set_val_eq, i1_post, i3_post, i5_post, i7_post,
-    i_post, i2_post, i4_post, i6_post]
-  have hl : buf.val.length = buf.length := rfl
-  have hb : (↑b : List U8).length = 4 := by simp
-  conv_lhs => rw [← List.take_append_drop 24 buf.val]
-  rw [next_byte _ _ 24 _ (by simp; omega) (by omega), next_byte _ _ 25 _ (by simp; omega) (by omega),
-    next_byte _ _ 26 _ (by simp; omega) (by omega), next_byte _ _ 27 _ (by simp; omega) (by omega)]
-  have hv : (core.num.U32.to_be_bytes v).val = b.val := by
-    rw [b_post]; unfold core.num.U32.to_be_bytes; rw [Array.from_val]
-  conv_rhs => rw [hv, list4 b.val hb]
-  simp
+  step*
+  rw [s2_post, s1_post, s_post2, Slice.setSlice!_val, i_post,
+    setSlice!_eq _ _ _ (by simp; scalar_tac)]
+  have hv : (core.num.U32.to_be_bytes v).val = a.val := by
+    rw [a_post]; unfold core.num.U32.to_be_bytes; rw [Array.from_val]
+  simp [hv]
 
 theorem set_adrs_spec (buf : Slice U8) (typ layer : U8) (index : U64) (h : 28 ≤ buf.length) :
     slh_dsa_fv.hash.set_adrs buf typ layer index ⦃ r => r.val = buf.val.take 16 ++ [typ, layer] ++
       (core.num.U64.to_be_bytes index).val.drop 3 ++ [0#u8, 0#u8, 0#u8, 0#u8, 0#u8] ++ buf.val.drop 28 ⦄ := by
   unfold slh_dsa_fv.hash.set_adrs
   simp only [hN]
-  step* by first | scalar_tac | (subst_vars; scalar_tac)
-  have h16 : (16#usize).val = 16 := by simp
-  simp only [r_post, buf11_post, buf10_post, buf9_post, buf8_post, buf7_post, buf6_post, buf5_post, buf4_post,
-    buf3_post, buf2_post, buf1_post, Slice.set_val_eq, h16, i_post, i2_post, i4_post, i6_post, i8_post, i10_post,
-    i11_post, i12_post, i13_post, i14_post, i15_post, i1_post, i3_post, i5_post, i7_post, i9_post]
-  have hl : buf.val.length = buf.length := rfl
-  have hb : (↑b : List U8).length = 8 := by simp
-  conv_lhs => rw [← List.take_append_drop 16 buf.val]
-  rw [next_byte _ _ 16 _ (by simp; omega) (by omega), next_byte _ _ 17 _ (by simp; omega) (by omega), next_byte _ _ 18 _ (by simp; omega) (by omega), next_byte _ _ 19 _ (by simp; omega) (by omega), next_byte _ _ 20 _ (by simp; omega) (by omega), next_byte _ _ 21 _ (by simp; omega) (by omega), next_byte _ _ 22 _ (by simp; omega) (by omega), next_byte _ _ 23 _ (by simp; omega) (by omega), next_byte _ _ 24 _ (by simp; omega) (by omega), next_byte _ _ 25 _ (by simp; omega) (by omega), next_byte _ _ 26 _ (by simp; omega) (by omega), next_byte _ _ 27 _ (by simp; omega) (by omega)]
-  have hv : (core.num.U64.to_be_bytes index).val = b.val := by
-    rw [b_post]; unfold core.num.U64.to_be_bytes; rw [Array.from_val]
-  conv_rhs => rw [hv, list8 b.val hb]
-  simp
-
-theorem be_add (x m n : Nat) : be x (m + n) = be (x / 256 ^ n) m ++ be x n := by
-  induction n generalizing x with
-  | zero => simp [be]
-  | succ n ih =>
-    rw [← Nat.add_assoc, be, ih, be, List.append_assoc, Nat.div_div_eq_div_mul, ← Nat.pow_succ']
-
-theorem be_drop (x m n : Nat) : (be x (m + n)).drop m = be x n := by
-  rw [be_add, List.drop_left' (be_length _ _)]
-
-theorem toBytes_one (x : U8) : slh_dsa_fv.toBytes [x] = be x.val 1 := by
-  simp only [slh_dsa_fv.toBytes, List.map_cons, List.map_nil, be, List.nil_append]
-  congr 1
-  apply UInt8.toNat_inj.mp
-  have hx : x.val < 256 := x.hmax
-  change x.val = x.val % 256 % 256
-  omega
+  have htyp : typ.val < 2 ^ 8 := typ.hmax
+  have hlay : layer.val < 2 ^ 8 := layer.hmax
+  have hU64 : U64.size = 2 ^ 64 := by simp [U64.size, U64.numBits]
+  step*
+  have hi1 : i1.val = typ.val * 2 ^ 56 := by
+    rw [i1_post, Nat.shiftLeft_eq, i_post, UScalar.cast_val_eq, hU64]
+    simp only [UScalarTy.U64_numBits_eq]
+    rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+  have hi3 : i3.val = layer.val * 2 ^ 48 := by
+    rw [i3_post, Nat.shiftLeft_eq, i2_post, UScalar.cast_val_eq, hU64]
+    simp only [UScalarTy.U64_numBits_eq]
+    rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+  have hi4 : i4.val = (typ.val * 2 ^ 8 + layer.val) * 2 ^ 48 := by
+    rw [i4_post, UScalar.val_or, hi1, hi3, show typ.val * 2 ^ 56 = 2 ^ 56 * typ.val by ring,
+      ← Nat.two_pow_add_eq_or_of_lt (show layer.val * 2 ^ 48 < 2 ^ 56 by omega)]
+    ring
+  have hi5 : i5.val = index.val % 2 ^ 40 := by
+    rw [i5_post, UScalar.val_and]
+    change index.val &&& (2 ^ 40 - 1) = index.val % 2 ^ 40
+    exact Nat.and_two_pow_sub_one_eq_mod index.val 40
+  have hi6 : i6.val = index.val % 2 ^ 40 * 2 ^ 8 := by
+    rw [i6_post, Nat.shiftLeft_eq, hi5, hU64]
+    have : index.val % 2 ^ 40 < 2 ^ 40 := Nat.mod_lt _ (by decide)
+    rw [Nat.mod_eq_of_lt (by omega)]
+  have hhi : hi.val = typ.val * 2 ^ 56 + layer.val * 2 ^ 48 + index.val % 2 ^ 40 * 2 ^ 8 := by
+    rw [hi_post, UScalar.val_or, hi4, hi6, show (typ.val * 2 ^ 8 + layer.val) * 2 ^ 48 =
+        2 ^ 48 * (typ.val * 2 ^ 8 + layer.val) by ring]
+    have : index.val % 2 ^ 40 * 2 ^ 8 < 2 ^ 48 := by
+      have := Nat.mod_lt index.val (show 0 < 2 ^ 40 by decide); omega
+    rw [← Nat.two_pow_add_eq_or_of_lt this]
+    ring
+  have hhi_bytes : a.val = (core.num.U64.to_be_bytes hi).val := by
+    rw [a_post]; unfold core.num.U64.to_be_bytes; rw [Array.from_val]
+  have hbuf1 : (index_mut_back s2).val = buf.val.take 16 ++ (core.num.U64.to_be_bytes hi).val ++ buf.val.drop 24 := by
+    rw [s_post2, Slice.setSlice!_val, s2_post, s1_post,
+      setSlice!_eq _ _ _ (by simp; scalar_tac)]
+    simp [hhi_bytes]
+  have hbuf1_len : (index_mut_back s2).val.length = buf.val.length := by
+    rw [hbuf1]; simp; scalar_tac
+  rw [s3_post2, Slice.setSlice!_val, s5_post, s4_post, i7_post,
+    setSlice!_eq _ _ _ (by rw [hbuf1_len]; simp; scalar_tac)]
+  have ha1 : (Array.repeat 4#usize 0#u8).to_slice.val = [0#u8, 0#u8, 0#u8, 0#u8] := by decide
+  rw [ha1, show (16 + 8 : Nat) = 24 from rfl, show (24 + [0#u8, 0#u8, 0#u8, 0#u8].length) = 28 from rfl]
+  rw [hbuf1, hi_to_be_bytes typ layer index hi hhi]
+  have hP : (buf.val.take 16).length = 16 := by simp; scalar_tac
+  have hI : ((core.num.U64.to_be_bytes index).val.drop 3).length = 5 := by simp
+  simp [List.take_append, List.drop_append, hP, hI, List.take_of_length_le, List.append_assoc]
 
 private theorem assemble {α} (P S I8 B4 : List α) (t l v z : α) (hP : P.length = 16) (hI : I8.length = 8) :
     ((P ++ [t, l] ++ I8.drop 3 ++ [z, z, z, z, z] ++ S).take 23 ++ [v] ++

@@ -1,130 +1,250 @@
 # B-SLH-DSA-128
 
-A hash-based signature scheme for onchain verification on Solana, derived from
-SLH-DSA-SHA2-128s. Same design, same hash function and the same 128-bit level,
-with a cap on the number of signatures per key, so that a signature fits in one
-transaction and verifies for a fraction of the compute units. The B stands for
-[Basalt](https://github.com/QuantuLabs/basalt), the wallet it is built for.
+B-SLH-DSA-128 is a stateless hash-based signature scheme derived from SLH-DSA-SHA2-128s (FIPS 205)
+for verification onchain on Solana. It keeps SHA-256 as its only primitive, 16-byte hash values, a
+32-byte public key and the NIST category 1 target, and caps the number of signatures per key, so that
+a 3,692-byte signature verifies in one transaction for about 55,600 compute units. This repository is
+the scheme as a building block (specification, verifier crate, Solana program, signer, test vectors,
+proofs), not a wallet.
 
-**Status: work in progress.** The verifier, the signer, the Pinocchio program
-and the LiteSVM benchmark exist and every compute-unit figure below is
-measured. The parameter sets are candidates, the specification will change once
-more before it is frozen, and nothing here has been reviewed by a third party.
-It is not a NIST parameter set. Do not protect funds with it yet.
+## The numbers
 
-## Why
+| | `B34_37C` (base set) | `B32_37` |
+| --- | --- | --- |
+| Signatures per key (budget) | 2^34, about 17.2 billion | 2^32, about 4.3 billion |
+| Public key, signature | 32 B, 3,692 B | 32 B, 3,692 B |
+| Transaction: key, 32-byte message, signature | 3,940 B of 4,096 | 3,940 B of 4,096 |
+| SHA-256 calls per verification | 430 | 426 |
+| Compute units, median (range) | 55,644 (55,527 to 55,681) | 55,071 (55,025 to 55,161) |
+| Signing, 12 / 8 / 4 threads, median (p95) | 29.9 (39.4) / 37.7 (45.9) / 65.2 (82.0) ms | 21.7 (28.4) / 27.1 (38.4) / 45.8 (60.8) ms |
+| Key generation, 12 / 8 / 4 threads | 4.1 / 5.4 / 9.9 s | 2.1 / 2.7 / 4.9 s |
+| Security | category 1 target; best known attack about 2^127.8 SHA-256 evaluations up to the budget | the same |
 
-Verifying SLH-DSA-SHA2-128s on Solana takes about 2,100 SHA-256 calls. A call
-costs 85 compute units plus half a unit per byte, so the published verifiers
-land between 345K and 540K units, and the 7,856-byte signature needs 3
-transactions of 4,096 bytes. Tuning code cannot change this: the count of hash
-calls is the cost.
+- Compute units and transaction bytes, measured here with `bash scripts/bench.sh`: LiteSVM 0.18, a
+  26,280-byte program built with the Solana platform tools v1.57, 16 signatures per set, each in one
+  version-1 transaction (the median is the higher of the two middle values). A signature read from an
+  account under a 255-byte context takes 55,767 (`B34_37C`) and 55,219 (`B32_37`) units. A local Agave
+  4.5.0-rc.1 validator reports the same compute units for the same transactions
+  (`bash scripts/localnet.sh`).
+- Signing and key generation, measured on an idle Apple M3 Pro (12 cores: 6 performance,
+  6 efficiency), hedged signing with every signer check, 100 signatures, the best of three runs:
+  `cargo run --release -p slh-dsa-fv-sign --example keytime -- B34_37C 12,8,4 100`. The checks take
+  about 90% more CPU time per signature. The signer keeps 24 MB (`B34_37C`) or 11 MB (`B32_37`) of
+  public top-tree nodes.
+- Security, computed with `python3 tools/params.py --named`. SLH-DSA-SHA2-128s sits at 2^127.97 at
+  2^64 signatures (about 18 billion billion) under the same accounting.
+  [docs/SECURITY.md](docs/SECURITY.md) explains both.
 
-## How
+`B34_37C` is the base set. `B32_37` has a budget four times smaller and a top tree half the size, for
+half the key-generation work.
 
-1. **Cap the signatures.** SLH-DSA is sized for 2^64 signatures per key. A
-   wallet never gets near that. With 128 bits held up to a cap between 2^24 and
-   2^34 signatures, the hypertree shrinks from 7 layers to 1 or 2. NIST takes
-   the same direction in the draft SP 800-230.
-2. **Move work to the signer.** WOTS+C and FORS+C (SPHINCS+C) replace checksum
-   chains and one FORS tree by grinding done offchain. The target digit sum is
-   chosen so the verifier walks few chain steps, and its cost is constant.
-3. **Fit the hash to the runtime.** Solana charges a hash call by the byte, not
-   by the block: hash inputs carry a 12-byte address and no padding block, the
-   lower levels of a tree may group four children per call, and the roots that
-   a WOTS key signs are replaced by their two children, which saves the calls
-   that computed them.
+Phones (estimate, from per-core SHA-256 rates measured on an Android arm64 virtual device and
+published chip data): key generation takes 6 to 11 s for `B34_37C` and 3 to 5 s for `B32_37` on a
+recent flagship Android phone, 12 to 17 s and 6 to 9 s on an iPhone with the A17 Pro chip. A
+`B34_37C` signature takes about 40 to 80 ms on the flagship and 75 to 130 ms on the iPhone, all cores
+used, counting the signer checks as 1.9 times the work of an unchecked signature. Phones without
+SHA-256 instructions need minutes for key generation.
 
-Sources are in [docs/REFERENCES.md](docs/REFERENCES.md).
+## Compared with other post-quantum signatures verified on Solana
 
-## Measured
+| Scheme, verifier | Compute units | Signature + public key | Transactions | `B34_37C` uses | Rests on |
+| --- | --- | --- | --- | --- | --- |
+| B-SLH-DSA-128 `B34_37C`, this repository | 55,644, measured here | 3,692 + 32 B | 1 | | SHA-256 |
+| SLH-DSA-SHA2-128s, four open-source verifiers (1) | 334K to 544K | 7,856 + 32 B | 3 (v1) to 12 (legacy) | 83% to 90% fewer units | SHA-256 |
+| ML-DSA-44, Vector by Blueshift (2) | 260K | 2,420 + 1,312 B | 1, computed from sizes | 79% fewer units | module lattices and SHAKE |
+| Falcon-512, Vector by Blueshift (2) | 165K to 175K | 666 + 897 B | 1, computed from sizes | 66% to 68% fewer units | NTRU lattices and SHAKE |
 
-LiteSVM 0.18, one version-1 transaction of at most 4,096 bytes carrying the
-public key, a 32-byte message and the signature, on the current, untuned
-verifier. Compute units are the median over 200 signatures (16 for the sets
-marked *). Signing (median) and key generation times are from one 12-core
-laptop, all cores used, for scale only; the sets marked * were timed with an
-earlier, slower signer. Parameters are in [docs/SPEC.md](docs/SPEC.md).
+1. As published by Basalt, qvault-solana, quantum-seal-wallet and solana-pqzk-fullchain, on a local
+   validator, LiteSVM or devnet ([REFERENCES](docs/REFERENCES.md#slh-dsa-sha2-128s)).
+2. Measured by Vector in Mollusk for one signer's verification
+   ([REFERENCES](docs/REFERENCES.md#vector-blueshift-and-other-schemes)).
 
-| Set (candidate) | 128 bits up to | Signature | Transaction | Hash calls | Compute units | Signing | Key generation |
+Each project reports the cost of its own instruction, which may include a transfer or a state update.
+The signature of B-SLH-DSA-128 is larger than those of ML-DSA-44 and Falcon-512; with its public key it
+takes about as many bytes as ML-DSA-44. SLH-DSA and B-SLH-DSA-128 rest only on properties of SHA-256;
+ML-DSA and Falcon rest also on the hardness of lattice problems. Vector registers for programs
+(SIMD-0714, a proposal) would bring Falcon-512 to about 21K units by its authors' measurement; they do
+not change the price of a SHA-256 call.
+
+## What it gives up, what it keeps
+
+Against SLH-DSA-SHA2-128s, B-SLH-DSA-128 keeps SHA-256 as its only primitive, 16-byte values and
+category 1, the SPHINCS+ structure (WOTS keys in a hypertree certify a few-time FORS key) and its
+security formula, statelessness, and the 32-byte public key. It gives up:
+
+- **A cap on signatures.** Security is stated up to a budget of 2^34 signing operations per key
+  (about 17.2 billion), not 2^64 (about 18 billion billion). Past the budget it falls gradually, and no
+  signature shows the count.
+- **The standard.** Keys and signatures are not those of FIPS 205 or of the draft SP 800-230: no FIPS
+  validation, no interoperability with SLH-DSA libraries or hardware modules.
+- **Part of the heuristic margin.** The few-time layer sits 2.8 bits above 128 at the budget, against
+  5.75 for SLH-DSA-SHA2-128s at its 2^64 signatures (about 18 billion billion), so the best known
+  attack costs 2^127.8 instead of 2^127.97.
+- **Signer time.** The signer searches counters for the message digest and for each WOTS key, and
+  computes its work twice to check it: tens of milliseconds per signature and seconds of key generation
+  on a laptop.
+
+## Differences from FIPS 205
+
+1. A budget of 2^34 or 2^32 signing operations (about 17.2 or 4.3 billion) and 2 hypertree layers
+   instead of 7 ([Parameter sets](docs/SPEC.md#parameter-sets),
+   [Signature budget](docs/SPEC.md#signature-budget)).
+2. WOTS+C without checksum chains, and FORS+C with 19 zero bits in the message digest
+   ([Overview](docs/SPEC.md#overview)).
+3. Hash inputs of a 16-byte seed, a 12-byte address and the payload, without the 64-byte padding block;
+   the seed is derived from the public seed and every parameter of the set
+   ([Hashing](docs/SPEC.md#hashing), [Parameter binding](docs/SPEC.md#parameter-binding)).
+4. Four children per hash call on the lowest levels of the top tree, and no computation of the roots of
+   the FORS trees and of the lower tree ([Tree shape](docs/SPEC.md#tree-shape),
+   [Verification](docs/SPEC.md#verification)).
+5. Mandatory checks of the signer's work before release, and hedged signing by default
+   ([Signer integrity](docs/SPEC.md#signer-integrity), [Randomiser](docs/SPEC.md#randomiser)).
+
+[SECURITY.md](docs/SECURITY.md#5-differences-from-fips-205) gives the argument for each difference, and
+the choices not taken with their reasons.
+
+## Signature budget
+
+The budget counts every signing operation of a key on every device: published signatures, repeats,
+signatures never published and failed operations. 2^34 (about 17.2 billion) is 136 signatures per
+second for 4 years; 2^32 (about 4.3 billion) is 34 per second for 4 years. Neither a verifier nor a
+program can see the count, and a forgery made after overuse looks like a genuine signature. Past the
+budget security falls gradually: about 126.4 bits at twice the budget, 122.5 at four times and 111.5 at
+sixteen times (computed). A deployment counts signing operations, or bounds them by the highest signing
+rate times the time it holds the key, and retires the key before the count reaches the budget: it
+generates a new key and moves its authority to it. The rule is in
+[Signature budget](docs/SPEC.md#signature-budget).
+
+## Throughput on Solana
+
+Today the signature travels as instruction data and a program verifies it, so compute, not bytes,
+limits throughput. The [token-transfer example](examples/token-transfer/README.md) moves SOL or SPL
+tokens on one `B34_37C` signature in one version-1 transaction:
+
+| Transfer | Bytes | Compute units | Cost units | Per block, 50M | Per second | Per block, 100M | Per second |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| SLH-DSA-SHA2-128s (Basalt, measured there) | 2^64 | 7,856 B | 3 transactions | ~2,100 | 345K–374K | | |
-| `B24_A` * | 2^24 | 3,688 B | 3,936 B | 189 | 35,508 | 0.32 s | 2.4 s |
-| `B28_A` * | 2^28 | 3,692 B | 3,940 B | 284 | 51,954 | 1.05 s | 0.2 s |
-| `B32_D1` * | 2^32 | 3,688 B | 3,936 B | 258 | 43,885 | 0.83 s | 53 s |
-| `B32_A` | 2^32 | 3,692 B | 3,940 B | 308 | 54,099 | 176.8 ms | 1.7 s |
-| `B32_F` | 2^32 | 3,692 B | 3,940 B | 413 | 64,285 | 14.8 ms | 23.5 s |
-| `B32_37` | 2^32 | 3,692 B | 3,940 B | 409 | 64,014 | 18.8 ms | 2.5 s |
-| `B32_35` | 2^32 | 3,500 B | 3,748 B | 406 | 63,396 | 28.0 ms | 5.2 s |
-| `B32_33` | 2^32 | 3,292 B | 3,540 B | 544 | 81,677 | 69.3 ms | 8.1 s |
-| `B32_31` | 2^32 | 3,100 B | 3,348 B | 838 | 119,079 | 65.1 ms | 6.4 s |
-| `B34_37A` | 2^34 | 3,692 B | 3,940 B | 413 | 64,673 | 21.5 ms | 11.3 s |
-| `B34_37B` | 2^34 | 3,692 B | 3,940 B | 429 | 66,744 | 16.4 ms | 11.8 s |
-| `B34_37C` | 2^34 | 3,692 B | 3,940 B | 429 | 66,748 | 23.7 ms | 7.1 s |
-| `B34_37D` | 2^34 | 3,692 B | 3,940 B | 393 | 61,768 | 41.9 ms | 19.1 s |
-| `B34_37E` | 2^34 | 3,692 B | 3,940 B | 375 | 59,035 | 99.1 ms | 14.0 s |
-| `B34_35` | 2^34 | 3,500 B | 3,748 B | 409 | 63,652 | 68.1 ms | 5.3 s |
-| `B34_35B` | 2^34 | 3,500 B | 3,748 B | 411 | 63,978 | 43.1 ms | 20.4 s |
-| `B34_33` | 2^34 | 3,292 B | 3,540 B | 562 | 84,142 | 81.5 ms | 19.8 s |
-| `B34_32` | 2^34 | 3,196 B | 3,444 B | 817 | 116,602 | 89.3 ms | 34.8 s |
+| SOL | 3,949 | 56,021 | 58,582 | 853 | 4,265 / 3,931 | 1,707 | 8,535 / 7,866 |
+| SPL Token `Transfer` | 4,015 | 57,470 | 60,355 | 828 | 4,140 / 3,816 | 1,656 | 8,280 / 7,631 |
+| SPL Token `TransferChecked` | 4,049 | 57,638 | 60,523 | 826 | 4,130 / 3,806 | 1,652 | 8,260 / 7,613 |
 
-These figures come from the first implementation of specification draft v0.2,
-written for correctness and for translation to Lean, not yet for speed: 33 to
-71 units of program instructions surround each hash call. The SHA-256 calls
-alone cost between 22K and 91K units depending on the set.
+- Bytes, compute units (median of eight transfers) and cost units: measured locally on an Agave
+  4.5.0-rc.1 test validator, which reports the same compute units as LiteSVM (`bash scripts/sample.sh`).
+- Per block: computed, 50 million cost units (the mainnet block limit) or 100 million (twice that)
+  divided by the cost units of one transfer. Measured locally by filling the blocks of a local
+  validator (`bash scripts/tps.sh`): full blocks held 853 SOL or 828 `Transfer` transfers under
+  50 million, and 1,707 SOL transfers under 100 million (cost units vary by a few tens with the
+  signature).
+- Per second: computed, transfers per block divided by the slot time, 200 ms (nominal) / 217 ms (the
+  mainnet average on 18 December 2026, from `getRecentPerformanceSamples`).
 
-Reproduce with `bash scripts/bench.sh` (Solana platform tools v1.57 and the
-pinned crates); results land in `bench/measurements.jsonl`.
-`bash scripts/localnet.sh` sends the same transactions to a local Agave
-validator: the compute units it reports are identical for every set.
+On devnet, on 19 December 2026, the same program (`5Lps1YY5ibGB7gqcuSQxoJkCDwZnYoheqW4daueHce3M`)
+landed ten transfers of each kind above and ten each of Token-2022 `TransferChecked` and
+`TransferCheckedWithFee`, one at a time. Bytes and median compute units, measured on devnet: SOL 3,949
+and 55,996; SPL Token `Transfer` 4,015 and 57,504, `TransferChecked` 4,049 and 57,646; Token-2022
+`TransferChecked` 4,049 and 59,600, `TransferCheckedWithFee` 4,057 and 61,236. Every transaction used
+exactly the compute units of the same transaction run locally in LiteSVM with copies of devnet's token
+programs. The transaction ids are in
+[examples/token-transfer/devnet.jsonl](examples/token-transfer/devnet.jsonl)
+(`TPS_DEVNET=1 TPS_PARTS=devnet bash scripts/tps.sh`). This run measures the cost of each transaction,
+not a rate.
 
-## Security in short
-
-Unchanged from SLH-DSA-SHA2-128s: SHA-256 only, 16-byte hashes, category 1,
-stateless, 32-byte public key. Given up: the margin beyond the cap (a key that
-signs more than its cap loses security gradually, for instance 121 bits at
-2^36 signatures and 108 bits at 2^40 for the 2^32 set `B32_A`), the standard
-and its test vectors, and more
-signing work. One rule is new: the WOTS+C counter must be a deterministic
-function of the key. Details, formulas and checks are in
-[docs/SECURITY.md](docs/SECURITY.md).
-
-## Lean proofs
-
-`proofs/` holds an executable Lean 4 specification of verification and 56
-machine-checked theorems: address separation, chains, trees and FORS bound to
-hash collisions, the WOTS+C forgery cases, parsing, hash-call counts,
-completeness. The Rust verifier is translated to Lean by Charon and Aeneas; its
-parameter checks, address writers and digest readers are proved to compute the
-specification without panicking. The proof that its hashing loops equal the
-specification is in progress. What is proved and what is assumed is listed in
-[LEAN.md](LEAN.md); `python3 proofs/scripts/check.py` checks everything in about
-3 minutes.
+If validators checked the scheme themselves, as typed transaction signers would allow
+([SIMD-0759](docs/REFERENCES.md#simd-0759-typed-transaction-signers)), bytes would limit throughput
+instead. A transfer would take 3,882 bytes, against 3,890 for ML-DSA-44, so about 21,000 transfers per
+second in Anza's post-quantum prototype cluster (computed: 21,000 × 3,890 / 3,882, from Anza's
+ML-DSA-44 figure). Anza reports 21,000 per second with ML-DSA-44 and 11,000 with SLH-DSA-SHA2-128s on
+that cluster (post on X, 16 December 2026), and about 18,400 where Falcon-512 signs transactions and
+block data ([Anza blog, 3 December 2026](https://www.anza.xyz/blog/solanas-post-quantum-path-in-the-ai-era));
+these figures are Anza's, not reproduced here
+([REFERENCES](docs/REFERENCES.md#anzas-post-quantum-prototype-cluster)).
 
 ## Use
 
 ```rust
-use slh_dsa_fv::{sets::B32_A, verify};
+use slh_dsa_fv::{sets::B34_37C, verify};
+use slh_dsa_fv_sign::Signer;
 
-let ok = verify(&B32_A, &public_key, context, message, signature);
+// SK.seed, SK.prf and PK.seed: three independent 16-byte values from a secure random source.
+let signer = Signer::new(&B34_37C, sk_seed, sk_prf, pk_seed); // key generation
+let pk: [u8; 32] = signer.public_key();
+let sig = signer.sign(ctx, msg, None)?; // hedged, checked before release
+assert!(verify(&B34_37C, &pk, ctx, msg, &sig));
 ```
 
-The verifier crate is `no_std`, has no framework dependency and makes a fixed
-number of SHA-256 calls for a given set. Crate and set names still carry the
-earlier working name and will be renamed with the frozen specification.
+The verifier crate (`verify/`, package `slh-dsa-fv`) is `no_std` and allocates nothing. For an accepted
+signature it makes the fixed number of SHA-256 calls of its set; a rejected one may stop earlier. The
+program (`program/`) verifies one signature per instruction
+([Solana program](docs/SPEC.md#solana-program-informative)). A program that stores keys records the set
+with each key and checks it. Hedged signing gives a new signature at each call, so replay protection
+belongs in the signed message (a nonce), never in the signature bytes.
 
-## Layout
+## Build, test, measure
+
+Rust, Python 3 (with numpy for `tools/params.py`), for the program the Solana platform tools v1.57
+(`cargo-build-sbf`), and for `localnet.sh` the Agave command-line tools. The scripts run cargo offline:
+fetch the pinned crates first with `cargo fetch --manifest-path program/Cargo.toml`, and the same for
+`bench/`, `localnet/` and, in `examples/token-transfer/`, `program/`, `hook/`, `client/` and `speed/`.
+
+```sh
+cargo test                                           # verifier and signer: small sets, vectors, signer checks
+cargo test -- --include-ignored                      # adds the two full sets
+python3 -I tools/ref_verify.py vectors/vectors.jsonl # independent verifier written from the specification
+cargo run --release -p slh-dsa-fv-sign --example vectors > vectors/vectors.jsonl  # regenerate the vectors
+bash scripts/bench.sh                                # SBF build and LiteSVM, writes bench/measurements.jsonl
+bash scripts/localnet.sh                             # macOS: the same transactions on a local validator
+cargo run --release -p slh-dsa-fv-sign --example keytime -- B34_37C 12,8,4 100   # signing, key generation
+python3 tools/params.py --named                      # sizes, hash calls, security figures
+```
+
+The reference verifier uses the Python standard library only. It accepts the six vectors with the
+stated number of hash calls and rejects 1,063 changed inputs.
+
+The program's ELF hash (`elf_sha256` in the measurement files) depends on the build path, since the
+build embeds the absolute paths of the checkout and of the cargo home, so a published hash reproduces
+only from the same paths with the same toolchain; its size and compute units do not depend on them.
+
+## Lean proofs
+
+`proofs/` holds a Lean 4 development, rebuilt and checked by `python3 proofs/scripts/check.py`. It
+transcribes verification as an executable specification, replayed on the test vectors, and proves for
+every hash function that hash inputs never repeat within a key, that chains, trees, FORS openings and
+the parameter binding bind their values, and that the specified signer is complete. The Rust verifier,
+translated to Lean by Charon and Aeneas, never panics, and with B34_37C or B32_37 it returns exactly the
+specification's result, on every input. In a game where SHA-256 is a random oracle, an adversary with
+Q hash queries and at most 2^34 signing queries outputs a new accepted B34_37C (context, message,
+signature) triple with probability at most (13Q + 3441)/2^130, about 126.3 bits. [LEAN.md](LEAN.md)
+states each theorem, what the proofs trust (the Lean kernel, the translation, a model of the SHA-256
+syscall) and what they leave out: several keys, quantum adversaries, SHA-256's own structure,
+HMAC-SHA-256, and hedged signing of one message twice.
+
+## Status
+
+Specification v0.3, with its implementation, test vectors and measurements. All reviews have been
+internal: no third party has reviewed the scheme or the code, and it is not a NIST parameter set. Do not
+protect funds with it before an external review.
+
+## Documents
 
 | Path | Content |
 | --- | --- |
-| `docs/SPEC.md` | Scheme and byte layouts |
-| `docs/SECURITY.md` | What is kept, what is given up, what was checked |
-| `docs/REFERENCES.md` | Annotated bibliography |
-| `verify/` | `no_std` verifier |
-| `sign/` | Signer, round-trip tests, vector generator |
-| `program/` | Pinocchio program used by the benchmark |
-| `bench/` | LiteSVM benchmark and measurements |
-| `vectors/` | Test vectors |
-| `proofs/`, `LEAN.md` | Lean specification, theorems and their check |
-| `localnet/` | The same verification on a local validator |
-| `tools/` | Parameter search, cost model, security checks |
+| [docs/SPEC.md](docs/SPEC.md) | Specification v0.3 (normative) |
+| [docs/SECURITY.md](docs/SECURITY.md) | Claim, analysis, signer security, assurance, what is not claimed |
+| [docs/REFERENCES.md](docs/REFERENCES.md) | Annotated sources and the figures taken from them |
+| [LEAN.md](LEAN.md) | Lean proofs: what is machine-checked (specification, refinement of the Rust verifier, security bound), what is trusted, what is not proved |
+| [examples/token-transfer/README.md](examples/token-transfer/README.md) | Token-transfer example and its measurements |
+
+## Repository layout
+
+- `verify/`: the `no_std` verifier (package `slh-dsa-fv`).
+- `sign/`: the signer, its tests, and the `vectors` and `keytime` examples.
+- `program/`: the Solana program (Pinocchio), one signature per instruction.
+- `bench/`: the LiteSVM benchmark and its measurements.
+- `localnet/`: the same transactions on a local validator, and their measurements.
+- `examples/token-transfer/`: a program that moves SOL, SPL Token and Token-2022 tokens on one
+  signature, a transfer-hook program for its Token-2022 tests, its client, and a native
+  verification-speed comparison.
+- `scripts/`: the SBF build, the benchmark, the local-validator run, the example and the throughput runs.
+- `tools/`: the reference verifier, the parameter and security calculations.
+- `vectors/`: the test vectors.
+- `proofs/`: the Lean development.
+- `docs/`: the specification, the security analysis and the references.

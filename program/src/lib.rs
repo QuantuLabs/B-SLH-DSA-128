@@ -1,7 +1,8 @@
-//! Verifies one SLH-DSA-128B signature per instruction.
+//! Verifies one B-SLH-DSA-128 signature per instruction.
 //!
 //! Instruction data: `set (1) ∥ len(ctx) (1) ∥ ctx ∥ public key (32) ∥ message (32) ∥ signature`.
 //! With one account, the signature is that account's data and the instruction data ends after the message.
+//! Set byte 0 selects `B34_37C`, 1 selects `B32_37`; any other value is invalid instruction data.
 #![cfg_attr(target_os = "solana", no_std)]
 
 use pinocchio::{
@@ -9,7 +10,7 @@ use pinocchio::{
     error::ProgramError,
     ProgramResult,
 };
-use slh_dsa_fv::{sets::*, verify};
+use slh_dsa_fv::{sets::ALL, verify};
 
 #[cfg(target_os = "solana")]
 mod entry {
@@ -21,93 +22,23 @@ mod entry {
 const INVALID_SIGNATURE: u32 = 1;
 
 #[inline(never)]
-fn verify_b24_a(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B24_A, pk, ctx, msg, sig)
+fn verify_set<const I: usize>(pk_msg: &[u8; 64], ctx: &[u8], sig: &[u8]) -> bool {
+    let pk: &[u8; 32] = pk_msg[..32].try_into().unwrap();
+    verify(ALL[I].1, pk, ctx, &pk_msg[32..], sig)
 }
 
-#[inline(never)]
-fn verify_b28_a(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B28_A, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b32_d1(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B32_D1, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b32_a(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B32_A, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b32_f(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B32_F, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b34_37a(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B34_37A, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b34_37b(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B34_37B, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b34_37c(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B34_37C, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b34_35(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B34_35, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b34_33(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B34_33, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b32_37(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B32_37, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b32_35(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B32_35, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b32_33(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B32_33, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b34_37d(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B34_37D, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b34_37e(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B34_37E, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b34_35b(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B34_35B, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b34_32(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B34_32, pk, ctx, msg, sig)
-}
-
-#[inline(never)]
-fn verify_b32_31(pk: &[u8; 32], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    verify(&B32_31, pk, ctx, msg, sig)
+#[inline(always)]
+fn dispatch(set: u8, pk_msg: &[u8; 64], ctx: &[u8], sig: &[u8]) -> ProgramResult {
+    let ok = match set {
+        0 => verify_set::<0>(pk_msg, ctx, sig),
+        1 => verify_set::<1>(pk_msg, ctx, sig),
+        _ => return Err(ProgramError::InvalidInstructionData),
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(ProgramError::Custom(INVALID_SIGNATURE))
+    }
 }
 
 pub fn process(mut context: InstructionContext) -> ProgramResult {
@@ -120,48 +51,17 @@ pub fn process(mut context: InstructionContext) -> ProgramResult {
         _ => return Err(ProgramError::InvalidInstructionData),
     };
     let data = context.instruction_data()?;
-    if data.len() < 2 {
+    if data.len() < 66 {
         return Err(ProgramError::InvalidInstructionData);
     }
-    let head = 2 + data[1] as usize + 64;
+    let head = 66 + data[1] as usize;
     if data.len() < head || (account.is_some() && data.len() != head) {
         return Err(ProgramError::InvalidInstructionData);
     }
     let ctx = &data[2..head - 64];
-    let pk: &[u8; 32] = data[head - 64..head - 32].try_into().unwrap();
-    let msg = &data[head - 32..head];
-    let staged;
-    let sig = match &account {
-        Some(account) => {
-            staged = account.try_borrow()?;
-            &*staged
-        }
-        None => &data[head..],
-    };
-    let ok = match data[0] {
-        0 => verify_b24_a(pk, ctx, msg, sig),
-        1 => verify_b28_a(pk, ctx, msg, sig),
-        2 => verify_b32_d1(pk, ctx, msg, sig),
-        3 => verify_b32_a(pk, ctx, msg, sig),
-        4 => verify_b32_f(pk, ctx, msg, sig),
-        5 => verify_b34_37a(pk, ctx, msg, sig),
-        6 => verify_b34_37b(pk, ctx, msg, sig),
-        7 => verify_b34_37c(pk, ctx, msg, sig),
-        8 => verify_b34_35(pk, ctx, msg, sig),
-        9 => verify_b34_33(pk, ctx, msg, sig),
-        10 => verify_b32_37(pk, ctx, msg, sig),
-        11 => verify_b32_35(pk, ctx, msg, sig),
-        12 => verify_b32_33(pk, ctx, msg, sig),
-        13 => verify_b34_37d(pk, ctx, msg, sig),
-        14 => verify_b34_37e(pk, ctx, msg, sig),
-        15 => verify_b34_35b(pk, ctx, msg, sig),
-        16 => verify_b34_32(pk, ctx, msg, sig),
-        17 => verify_b32_31(pk, ctx, msg, sig),
-        _ => return Err(ProgramError::InvalidInstructionData),
-    };
-    if ok {
-        Ok(())
-    } else {
-        Err(ProgramError::Custom(INVALID_SIGNATURE))
+    let pk_msg: &[u8; 64] = data[head - 64..head].try_into().unwrap();
+    match account {
+        Some(account) => dispatch(data[0], pk_msg, ctx, &account.try_borrow()?),
+        None => dispatch(data[0], pk_msg, ctx, &data[head..]),
     }
 }

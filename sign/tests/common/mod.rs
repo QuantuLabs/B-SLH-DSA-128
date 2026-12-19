@@ -4,12 +4,12 @@ use slh_dsa_fv_sign::Signer;
 
 pub use slh_dsa_fv::sets::{ALL as FULL, TOYS};
 
-/// JSON line of the fixed-seed deterministic test vector of `p`.
+/// JSON line of the fixed-seed deterministic test vector of `p` (`rand = PK.seed`).
 pub fn vector_line(name: &str, p: &Params) -> String {
     let s = Signer::new(p, [1; 16], [2; 16], [3; 16]);
     let ctx = b"fv-test";
     let msg: Vec<u8> = (0u8..32).collect();
-    let sig = s.sign(ctx, &msg, None).unwrap();
+    let sig = s.sign(ctx, &msg, Some([3; 16])).unwrap();
     let d = p.layers as usize;
     format!(
         "{{\"set\":\"{name}\",\"tree_heights\":{:?},\"tree_quat\":{:?},\"fors_trees\":{},\"fors_height\":{},\"fors_quat\":{},\"zero_bits\":{},\"wots_bits\":{},\"wots_chains\":{},\"wots_steps\":{},\"pk\":\"{}\",\"ctx\":\"{}\",\"msg\":\"{}\",\"sig\":\"{}\",\"hash_calls\":{}}}",

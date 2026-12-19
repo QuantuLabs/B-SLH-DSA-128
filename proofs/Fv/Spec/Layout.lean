@@ -8,7 +8,7 @@ the signature. -/
 
 namespace Fv
 
-/-- The eight hash roles of SPEC "Hashing", with their address fields (type 4 is not used). -/
+/-- The nine hash roles of SPEC "Hashing", with their address fields (type 4 is not used). -/
 inductive Adrs where
   /-- Type 0: WOTS chain step at position `pos` of chain `chain` of key `key` of layer `layer`. -/
   | wotsHash (layer key chain pos : Nat)
@@ -26,6 +26,8 @@ inductive Adrs where
   | wotsPrf (layer key chain : Nat)
   /-- Type 8: FORS secret (signer). -/
   | forsPrf (key node : Nat)
+  /-- Type 9: parameter binding (format number 1). -/
+  | params
   deriving DecidableEq, Repr
 
 namespace Adrs
@@ -40,6 +42,7 @@ def fields : Adrs → Nat × Nat × Nat × Nat × Nat
   | msgDigest => (6, 0, 0, 0, 0)
   | wotsPrf j g i => (7, j, g, i, 0)
   | forsPrf g m => (8, 0, g, 0, m)
+  | params => (9, 0, 1, 0, 0)
 
 /-- The type byte. -/
 def type (a : Adrs) : Nat := a.fields.1
@@ -68,22 +71,35 @@ def InDomain (p : Params) : Adrs → Prop
   | msgDigest => True
   | wotsPrf j g i => j < p.d ∧ g < 2 ^ (p.h - (p.heights.take j).sum) ∧ i < p.l
   | forsPrf g m => g < 2 ^ p.h ∧ m < p.k * 2 ^ p.a
+  | params => True
 
 end Adrs
+
+/-- `ENC`, the 13-byte canonical encoding of a parameter set (SPEC "Parameter binding"):
+`d, h_0, h_1, q_0, q_1, k, a, fq, z, lgw, l` (1 byte each; `h_1` and `q_1` zero when `d = 1`),
+followed by `T` in 2 bytes big-endian. -/
+def Params.enc (p : Params) : Bytes :=
+  be p.d 1 ++ be (p.heights.getD 0 0) 1 ++ be (p.heights.getD 1 0) 1 ++
+  be (p.quats.getD 0 0) 1 ++ be (p.quats.getD 1 0) 1 ++
+  be p.k 1 ++ be p.a 1 ++ be p.fq 1 ++ be p.z 1 ++ be p.lgw 1 ++ be p.l 1 ++ be p.T 2
 
 /-- The first 64-byte block of an HMAC-SHA-256 computation with a 16-byte key: the key padded with zero
 bytes, each byte XORed with `pad` (0x36 for the inner hash, 0x5c for the outer hash). -/
 def hmacBlock (pad : UInt8) (key : Bytes) : Bytes :=
   (key ++ List.replicate (64 - key.length) 0).map (· ^^^ pad)
 
-/-- A hash input of the scheme: `PK.seed ∥ ADRS ∥ payload`. -/
+/-- A hash input of the scheme: `seed ∥ ADRS ∥ payload` (`PK.seed` for type 9, `PK.seed′` otherwise). -/
 def tweakInput (seed : Bytes) (a : Adrs) (payload : Bytes) : Bytes := seed ++ a.encode ++ payload
 
-/-- Message digest input: `PK.seed ∥ ADRS(6) ∥ R ∥ PK.root ∥ 0x00 ∥ len(ctx) ∥ ctx ∥ M ∥ ctr`. -/
+/-- Parameter-binding hash input: `PK.seed ∥ ADRS(9) ∥ ENC` (SPEC "Parameter binding"). -/
+def bindInput (p : Params) (seed : Bytes) : Bytes :=
+  tweakInput seed .params p.enc
+
+/-- Message digest input: `PK.seed′ ∥ ADRS(6) ∥ R ∥ PK.root ∥ 0x00 ∥ len(ctx) ∥ ctx ∥ M ∥ ctr`. -/
 def msgInput (seed root r ctx msg ctr : Bytes) : Bytes :=
   tweakInput seed .msgDigest (r ++ root ++ [0, UInt8.ofNat ctx.length] ++ ctx ++ msg ++ ctr)
 
-/-- WOTS+C digest input of key `(j, g)` for the signed value `P`: `PK.seed ∥ ADRS(5) ∥ P ∥ counter`. -/
+/-- WOTS+C digest input of key `(j, g)` for the signed value `P`: `PK.seed′ ∥ ADRS(5) ∥ P ∥ counter`. -/
 def wotsDigestInput (seed : Bytes) (j g : Nat) (P ctr : Bytes) : Bytes :=
   tweakInput seed (.wotsDigest j g) (P ++ ctr)
 
