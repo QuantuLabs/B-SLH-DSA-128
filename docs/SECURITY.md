@@ -296,8 +296,8 @@ per level; on Solana a call costs 85 units plus half a unit per byte
 Every hash input starts with `PK.seed′ = Trunc16(SHA-256(PK.seed ∥ ADRS(9) ∥ ENC))`, where ENC encodes
 every parameter of the set. FIPS 205 has no such binding: a key belongs to its set by convention, or by an
 algorithm identifier outside the scheme. The argument needs only that distinct valid sets have distinct
-encodings, which the tests check, and that SHA-256 maps them to unrelated seeds. Section 6 gives the
-attacks it stops.
+encodings, which the tests check and the Lean theorem `Fv.Params.enc_injective` proves, and that SHA-256
+maps them to unrelated seeds. Section 6 gives the attacks it stops.
 
 ### 5.9 Choices not taken
 
@@ -317,8 +317,8 @@ attacks it stops.
 ADRS(9) ∥ ENC))`, with ENC the 13 bytes of d, h_0, h_1, q_0, q_1, k, a, fq, z, lgw, l and T. Every other
 hash of the key starts with PK.seed′; PK.seed enters only this derivation and the public key. Under the
 limits of SPEC, two valid sets that differ in any field have different encodings (`encode_is_injective`
-and `every_field_changes_the_encoding` in `verify/tests/encode.rs`), so their PK.seed′ differ except with
-probability 2^−128.
+and `every_field_changes_the_encoding` in `verify/tests/encode.rs`, and the Lean theorem
+`Fv.Params.enc_injective`), so their PK.seed′ differ except with probability 2^−128.
 
 **What it stops.**
 
@@ -343,7 +343,9 @@ The costs above are computed from 1,000 random digit vectors (300 for T = 114 an
 counting functions of `tools/security_checks.py`.
 
 With binding, a key's signatures are rejected under any other set, and a forgery under another set needs
-a preimage of PK.root ([Rules that matter for security](SPEC.md#rules-that-matter-for-security)).
+a preimage of PK.root, unless the two seed-derivation inputs PK.seed ∥ ADRS(9) ∥ ENC collide under the
+truncated hash ([Rules that matter for security](SPEC.md#rules-that-matter-for-security); the Lean theorem
+`Fv.cross_set_forgery` states both cases).
 `neighbouring_sets_reject_each_other` in `sign/tests/roundtrip.rs` checks it on five neighbours of each of
 two small sets: same PK.seed, different PK.root, and no signature verifies across.
 
@@ -595,9 +597,10 @@ Not machine-checked:
   for the parameters of SLH-DSA. No reduction covers this scheme; the Lean bound (section 9.6) holds in the
   random-oracle model, for one key, with an ideal randomiser.
 - No proof in the quantum random-oracle model, and none for several users.
-- No strong unforgeability. Hedged signing gives a new valid signature each time a message is signed, so
+- No unique signatures. Hedged signing gives a new valid signature each time a message is signed, so
   replay protection must rest on a nonce or a sequence number in the signed message, never on the
-  signature bytes.
+  signature bytes. Against anyone without the key, unforgeability is strong: the bound of section 9.6
+  counts a new signature of an already signed message as a forgery.
 - No message binding beyond about 2^64 hash calls: the owner of a key can make one signature valid for two
   messages through a collision on a 16-byte node, as with SLH-DSA-SHA2-128s (FIPS 205 §11,
   [REFERENCES](REFERENCES.md#message-binding)).

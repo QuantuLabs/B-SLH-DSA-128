@@ -216,7 +216,8 @@ ENC is 13 bytes and encodes every parameter, one byte each, in this order:
 - A key therefore shares no hash input with the same seeds under another set,
   except the randomiser input of deterministic signing (see "Randomiser").
 - A signature valid under one set is not valid under another, except with the
-  probability of a preimage of `PK.root`.
+  probability of a preimage of `PK.root` or of a collision of the two sets'
+  inputs `PK.seed ∥ ADRS(9) ∥ ENC` under the truncated hash.
 - An implementation MAY compute `PK.seed′` once per key and keep it.
 
 For B34_37C, ENC is `02 0d 16 00 02 08 0f 00 13 04 20 00 88`. For B32_37 it is
@@ -420,7 +421,8 @@ clears them after signing.
 - A public key belongs to the parameter set it was generated under, and
   `PK.seed′` binds that set into every hash.
   - Under any other set, the key's signatures are rejected, and a forgery
-    needs a preimage of `PK.root`.
+    needs a preimage of `PK.root`, unless the two sets' inputs
+    `PK.seed ∥ ADRS(9) ∥ ENC` collide under the truncated hash.
   - A deployment SHOULD record the set with the key (an account, a
     certificate) and reject a request whose set differs from the record.
   - A verifier MAY keep `PK.seed′` in place of `PK.seed`, once it has derived

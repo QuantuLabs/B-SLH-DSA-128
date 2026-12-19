@@ -16,8 +16,8 @@ proofs), not a wallet.
 | Transaction: key, 32-byte message, signature | 3,940 B of 4,096 | 3,940 B of 4,096 |
 | SHA-256 calls per verification | 430 | 426 |
 | Compute units, median (range) | 55,644 (55,527 to 55,681) | 55,071 (55,025 to 55,161) |
-| Signing, 12 / 8 / 4 threads, median (p95) | 29.5 (36.6) / 37.2 (46.6) / 65.9 (80.0) ms | 21.5 (31.8) / 26.9 (36.8) / 46.4 (61.6) ms |
-| Key generation, 12 / 8 / 4 threads | 4.4 / 5.5 / 9.9 s | 2.2 / 2.7 / 5.0 s |
+| Signing, 12 / 8 / 4 threads, median (p95) | 29.9 (39.4) / 37.7 (45.9) / 65.2 (82.0) ms | 21.7 (28.4) / 27.1 (38.4) / 45.8 (60.8) ms |
+| Key generation, 12 / 8 / 4 threads | 4.1 / 5.4 / 9.9 s | 2.1 / 2.7 / 4.9 s |
 | Security | category 1 target; best known attack about 2^127.8 SHA-256 evaluations up to the budget | the same |
 
 - Compute units and transaction bytes, measured here with `bash scripts/bench.sh`: LiteSVM 0.18, a
@@ -27,7 +27,7 @@ proofs), not a wallet.
   4.5.0-rc.1 validator reports the same compute units for the same transactions
   (`bash scripts/localnet.sh`).
 - Signing and key generation, measured on an idle Apple M3 Pro (12 cores: 6 performance,
-  6 efficiency), hedged signing with every signer check, 100 signatures:
+  6 efficiency), hedged signing with every signer check, 100 signatures, the best of three runs:
   `cargo run --release -p slh-dsa-fv-sign --example keytime -- B34_37C 12,8,4 100`. The checks take
   about 90% more CPU time per signature. The signer keeps 24 MB (`B34_37C`) or 11 MB (`B32_37`) of
   public top-tree nodes.
@@ -218,7 +218,7 @@ protect funds with it before an external review.
 | [docs/SPEC.md](docs/SPEC.md) | Specification v0.3 (normative) |
 | [docs/SECURITY.md](docs/SECURITY.md) | Claim, analysis, signer security, assurance, what is not claimed |
 | [docs/REFERENCES.md](docs/REFERENCES.md) | Annotated sources and the figures taken from them |
-| [LEAN.md](LEAN.md) | Lean proofs: proved, assumed, not covered |
+| [LEAN.md](LEAN.md) | Lean proofs: what is machine-checked (specification, refinement of the Rust verifier, security bound), what is trusted, what is not proved |
 | [examples/token-transfer/README.md](examples/token-transfer/README.md) | Token-transfer example and its measurements |
 
 ## Repository layout
@@ -228,8 +228,9 @@ protect funds with it before an external review.
 - `program/`: the Solana program (Pinocchio), one signature per instruction.
 - `bench/`: the LiteSVM benchmark and its measurements.
 - `localnet/`: the same transactions on a local validator, and their measurements.
-- `examples/token-transfer/`: a program that moves SOL and SPL tokens on one signature, its client,
-  and a native verification-speed comparison.
+- `examples/token-transfer/`: a program that moves SOL, SPL Token and Token-2022 tokens on one
+  signature, a transfer-hook program for its Token-2022 tests, its client, and a native
+  verification-speed comparison.
 - `scripts/`: the SBF build, the benchmark, the local-validator run, the example and the throughput runs.
 - `tools/`: the reference verifier, the parameter and security calculations.
 - `vectors/`: the test vectors.
