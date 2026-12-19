@@ -474,7 +474,7 @@ heuristic, as for SLH-DSA, and [SECURITY.md](SECURITY.md) gives the analysis.
 - Beyond the budget the estimate falls gradually: 126.41 at twice the budget
   and 122.51 at four times the budget, for both sets. SLH-DSA-SHA2-128s falls
   to 125.56 at 2^65 signatures (about 37 billion billion).
-- `tools/params.py` computes these figures.
+- `scripts/params.py` computes these figures.
 
 ## Test vectors
 
@@ -493,7 +493,7 @@ The file is produced by
 
 and checked by an independent verifier written from this specification:
 
-    python3 -I tools/ref_verify.py vectors/vectors.jsonl
+    python3 -I scripts/ref_verify.py vectors/vectors.jsonl
 
 which accepts every vector with the stated number of hash calls and rejects
 changed inputs (one bit of each 16-byte block of the signature, the public key,

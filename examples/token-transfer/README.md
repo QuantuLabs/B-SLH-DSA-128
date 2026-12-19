@@ -63,35 +63,36 @@ bash scripts/sample.sh
 The script builds the program and the hook with the Solana platform tools v1.57 and runs every transaction in
 LiteSVM, then on a throwaway local validator bound to 127.0.0.1. There it runs each transaction a second time in
 LiteSVM, with copies of the validator's SPL Token, Token-2022 and Memo programs, and checks that the validator
-reports the same compute units. It prints a summary and writes every transaction to
-`examples/token-transfer/litesvm.jsonl` and `localnet.jsonl`. It needs what `scripts/localnet.sh` needs: Rust, the
-platform tools, the Agave command-line tools and macOS. Cargo runs offline: fetch the pinned crates first with
-`cargo fetch --manifest-path examples/token-transfer/program/Cargo.toml`, and the same for `hook/` and `client/`.
+reports the same compute units. It prints a summary and writes every transaction to [litesvm.jsonl](litesvm.jsonl)
+and [localnet.jsonl](localnet.jsonl), the records of the run measured below. It needs what `scripts/localnet.sh`
+needs: Rust, the platform tools, the Agave command-line tools and macOS. Cargo runs offline: fetch the pinned crates
+first with `cargo fetch` at the root of the repository, whose workspace holds `client/`, and with
+`cargo fetch --manifest-path examples/token-transfer/program/Cargo.toml`, and the same for `hook/`.
 
 ## Measured
 
-`B34_37C`, measured with `bash scripts/sample.sh`: program built with the platform tools v1.57, run on a local
-Agave 4.5.0-rc.1 test validator with its own SPL Token, Token-2022 and Memo programs, which reported the same
-compute units as LiteSVM 0.18 for every transaction. Eight transfers of each kind, each with a fresh hedged
-signature; the median is the higher of the two middle values.
+`B34_37C`, measured with `bash scripts/sample.sh` ([localnet.jsonl](localnet.jsonl), [litesvm.jsonl](litesvm.jsonl)):
+program built with the platform tools v1.57, run on a local Agave 4.5.0-rc.1 test validator with its own SPL Token,
+Token-2022 and Memo programs, which reported the same compute units as LiteSVM 0.18 for every transaction. Eight
+transfers of each kind, each with a fresh hedged signature; the median is the higher of the two middle values.
 
 | Transfer | Bytes (of 4,096) | Left (with a priority fee) | Compute units, median (range) | Wallet and verification | Of which verification | Token program | Cost units |
 | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
-| SOL | 3,949 | 147 (139) | 56,021 (55,907 to 56,075) | 56,021 | 55,571 | – | 58,582 |
-| SPL Token `Transfer` | 4,015 | 81 (73) | 57,470 (57,405 to 57,532) | 57,394 | 55,542 | 76 | 60,355 |
-| SPL Token `TransferChecked` | 4,049 | 47 (39) | 57,638 (57,607 to 57,698) | 57,533 | 55,594 | 105 | 60,523 |
-| Token-2022 `Transfer` | 4,015 | 81 (73) | 59,228 (59,177 to 59,300) | 57,403 | 55,605 | 1,825 | 62,209 |
-| Token-2022 `TransferChecked` | 4,049 | 47 (39) | 59,505 (59,471 to 59,538) | 57,544 | 55,580 | 1,961 | 62,486 |
-| Token-2022 `TransferCheckedWithFee`, transfer-fee mint | 4,057 | 39 (31) | 60,760 (60,668 to 60,783) | 57,543 | 55,592 | 3,217 | 63,751 |
-| Token-2022 `TransferChecked`, transfer-hook mint | 4,082 | 14 (6) | 65,090 (64,925 to 65,155) | 57,675 | 55,560 | 7,415 | 68,079 |
-| Token-2022 `TransferChecked`, memo required, 6-byte memo | 4,088 | 8 (0) | 64,684 (64,618 to 64,713) | 58,577 | 55,595 | 2,518 | 67,691 |
+| SOL | 3,949 | 147 (139) | 56,039 (55,977 to 56,114) | 56,039 | 55,551 | – | 58,600 |
+| SPL Token `Transfer` | 4,015 | 81 (73) | 57,491 (57,437 to 57,531) | 57,415 | 55,568 | 76 | 60,376 |
+| SPL Token `TransferChecked` | 4,049 | 47 (39) | 57,617 (57,585 to 57,703) | 57,512 | 55,549 | 105 | 60,502 |
+| Token-2022 `Transfer` | 4,015 | 81 (73) | 59,243 (59,157 to 59,287) | 57,418 | 55,564 | 1,825 | 62,224 |
+| Token-2022 `TransferChecked` | 4,049 | 47 (39) | 59,494 (59,427 to 59,598) | 57,533 | 55,573 | 1,961 | 62,475 |
+| Token-2022 `TransferCheckedWithFee`, transfer-fee mint | 4,057 | 39 (31) | 60,725 (60,688 to 60,828) | 57,508 | 55,549 | 3,217 | 63,716 |
+| Token-2022 `TransferChecked`, transfer-hook mint | 4,082 | 14 (6) | 65,052 (65,009 to 65,146) | 57,637 | 55,551 | 7,415 | 68,041 |
+| Token-2022 `TransferChecked`, memo required, 6-byte memo | 4,088 | 8 (0) | 64,665 (64,602 to 64,743) | 58,558 | 55,560 | 2,518 | 67,672 |
 
 - Bytes: the fee payer's Ed25519 signature, the message with its compute-unit and loaded-data limits, and the
   3,692-byte signature. Left: what remains of the 4,096 bytes; in parentheses, with a priority fee (8 bytes).
 - Wallet and verification: the compute units of the transaction less those of the token program, and less those
   of the Memo program in the memo row (3,589). The wallet's own share, besides verification (request parsing,
-  hashing and the calls to the other programs), is about 1,850 to 2,100 units for a token transfer, 450 for SOL and
-  3,000 with a memo.
+  hashing and the calls to the other programs), measured on the same transactions in the LiteSVM part of the run, is
+  about 1,850 to 2,100 units for a token transfer, 450 for SOL and 3,000 with a memo.
 - Of which verification: the verifier call alone, measured in LiteSVM with a build that logs the compute units
   around it (`--features measure`).
 - Token program: the compute units the token program reports, the transfer hook included (56 units in the hook
@@ -102,18 +103,18 @@ signature; the median is the higher of the two middle values.
   compute-unit and loaded-data limits of each transaction set from a simulation of it.
 - LiteSVM 0.18 bundles other builds of Token-2022 and of the Memo program than the test validator (its Memo
   program uses 274 units instead of 3,589), so the LiteSVM part of the run reports other token-program figures.
-- `B32_37`: the same bytes and about 500 fewer compute units (SOL 55,530, SPL Token `Transfer` 57,013 and
-  `TransferChecked` 57,112; Token-2022 `Transfer` 58,774, `TransferChecked` 58,944, with fee 60,264, with hook
-  64,575, with memo 64,124).
+- `B32_37`: the same bytes and about 500 fewer compute units (SOL 55,495, SPL Token `Transfer` 57,004 and
+  `TransferChecked` 57,133; Token-2022 `Transfer` 58,736, `TransferChecked` 58,994, with fee 60,264, with hook
+  64,560, with memo 64,185).
 - A refused request fails with custom error 65,536 (0x10000), a code that neither token program uses: both
   return 1 for insufficient funds. Another amount, destination, wallet, token program or memo, or a replay, changes
   the message; the verifier then rejects the signature at the 19 zero bits of the message digest, which a changed
   message passes with probability 2^−19 (about one in 524,000): 769 to 912 compute units for the whole
-  transaction. A signature with its last byte changed costs a full verification: 55,989 to 56,147 units.
+  transaction. A signature with its last byte changed costs a full verification: 55,963 to 56,134 units.
 - Token-2022 accepts a plain `Transfer` on a mint without extensions (fourth row). It refuses one on a mint with a
   transfer fee or a transfer hook (custom error 31, `MintRequiredForTransfer`), and a transfer without a memo to a
   destination that requires one (custom error 36, `NoMemo`). These refusals come after the signature check, and the
-  whole transaction fails, nonce included: 58,794 to 59,645 compute units.
+  whole transaction fails, nonce included: 58,825 to 59,658 compute units.
 
 [Throughput on Solana](../../README.md#throughput-on-solana) turns these figures into transfers per block and per
 second.
@@ -126,9 +127,10 @@ transfer with a fresh hedged signature. The program at that address is an upgrad
 is not](#what-it-is-not)) and holds test funds only. Every transaction used exactly the compute units of the same
 transaction run locally in LiteSVM with copies of devnet's SPL Token, Token-2022 and associated token account
 programs. [devnet.jsonl](devnet.jsonl) lists the 102 transactions that landed, with their ids, slots, bytes, compute
-units, cost units and fees (5,000 lamports each).
+units, cost units and fees (5,000 lamports each). The token program's share comes from the log messages of the same
+transactions (`getTransaction`), which the file does not keep.
 
-| Transfer, ten of each | Bytes (of 4,096) | Compute units, median (range) | Token program | Cost units |
+| Transfer, ten of each | Bytes (of 4,096) | Compute units, median (range) | Token program (transaction logs) | Cost units |
 | --- | ---: | --- | ---: | ---: |
 | SOL | 3,949 | 55,996 (55,916 to 56,070) | – | 58,557 |
 | SPL Token `Transfer` | 4,015 | 57,504 (57,416 to 57,596) | 76 | 60,389 |

@@ -42,6 +42,25 @@ NIST, 13 August 2024. <https://csrc.nist.gov/pubs/fips/205/final> ·
   hedged signing and its deterministic variant are kept. The cap, WOTS+C, FORS+C, the layout of
   hash inputs and the parameter binding differ ([SPEC](SPEC.md)).
 
+### FIPS 180-4, Secure Hash Standard (SHS)
+NIST, August 2015. <https://doi.org/10.6028/NIST.FIPS.180-4>
+
+- SHA-256 (§6.2) compresses the message padded to whole 64-byte blocks: a 1 bit, zeros, then the
+  message length in 64 bits (§5.1.1). The digest is 32 bytes.
+- Relation: adopted. SHA-256 is the scheme's only primitive, and `Trunc16` keeps the first 16 bytes of
+  its digest ([SPEC](SPEC.md#conventions)). On Solana a call is priced by its input slices and their
+  length, not by blocks ([Cost of a SHA-256 call](#cost-of-a-sha-256-call)).
+
+### FIPS 198-1, The Keyed-Hash Message Authentication Code (HMAC)
+NIST, July 2008. <https://doi.org/10.6028/NIST.FIPS.198-1>
+
+- HMAC(K, text) = H((K0 ⊕ opad) ∥ H((K0 ⊕ ipad) ∥ text)), where K0 is the key padded with zeros to the
+  block size of H, 64 bytes for SHA-256, or hashed first if it is longer (§4).
+- Relation: adopted as in FIPS 205, whose PRF_msg is HMAC-SHA-256 truncated to n bytes in the SHA2
+  sets of category 1: the randomiser R is the first 16 bytes of HMAC-SHA-256 keyed with SK.prf
+  ([SPEC](SPEC.md#randomiser)). The Lean bound replaces it with a uniform R
+  ([LEAN.md](../LEAN.md#not-proved)).
+
 ### NIST SP 800-230 (initial public draft), Additional SLH-DSA Parameter Sets for Limited Signature Use Cases
 Dustin Moody, Quynh Dang. NIST, 13 April 2026. Comments were due 12 June 2026, were accepted
 until 17 June and are published; no final version as of 18 December 2026.
@@ -68,7 +87,7 @@ until 17 June and are published; no final version as of 18 December 2026.
   million) against 2^34 (about 17.2 billion, 1,024 times more), a signature too large for one v1
   transaction in this layout, and about 300 million hashes per signature even with stored nodes
   (Cisco's comment, below) against about 12.7 million SHA-256 compressions for `B34_37C`, checks
-  included (computed with `tools/params.py --named`). `B34_37C` gives up the standard: it is not a
+  included (computed with `scripts/params.py --named`). `B34_37C` gives up the standard: it is not a
   NIST parameter set, and WOTS+C, FORS+C and its other changes have no NIST review
   ([SECURITY](SECURITY.md#5-differences-from-fips-205)).
 - Background cited by the draft: Kölbl and Philipoom, "A note on SPHINCS+ parameter sets", 2022,
@@ -124,6 +143,16 @@ NIST, October 2020. <https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.
   modules that never export the private key, even encrypted.
 - Relation: not taken. The scheme stays stateless, so a key restored from a backup cannot reuse
   a one-time key.
+
+### RFC 2119 and RFC 8174, requirement key words (BCP 14)
+S. Bradner, "Key words for use in RFCs to Indicate Requirement Levels", RFC 2119, March 1997,
+<https://www.rfc-editor.org/rfc/rfc2119> · B. Leiba, "Ambiguity of Uppercase vs Lowercase in RFC 2119
+Key Words", RFC 8174, May 2017, <https://www.rfc-editor.org/rfc/rfc8174>
+
+- MUST and MUST NOT state absolute requirements and prohibitions, SHOULD and SHOULD NOT
+  recommendations, MAY an option. RFC 8174 adds that the words carry these meanings only in capitals.
+- Relation: adopted. SPEC uses the key words in capitals with these meanings
+  ([SPEC](SPEC.md#conventions)).
 
 ## 2. The SPHINCS+ line
 
@@ -491,3 +520,25 @@ pp. 387–416, <https://doi.org/10.1007/978-3-662-49384-7_15>
 - Relation: the same as SLH-DSA-128s, about 2^64 hash calls (about 18 billion billion) for a
   collision on one 16-byte node. The scheme claims unforgeability only
   ([SECURITY](SECURITY.md#10-what-is-not-claimed)).
+
+## 8. Verification tools
+
+### Charon
+<https://github.com/AeneasVerif/charon> (0.1.324, commit 695be3d)
+
+- Extracts a Rust crate, as rustc compiles it, into LLBC (low-level borrow calculus), the input of
+  Aeneas. `proofs/scripts/extract.sh` runs it on `verify/` with its Aeneas preset and keeps the two hash
+  functions opaque.
+- Relation: used to translate the verifier, and trusted: the refinement proof assumes the translation
+  is faithful ([LEAN.md](../LEAN.md#trusted-not-proved)).
+
+### Aeneas
+<https://github.com/AeneasVerif/aeneas> (nightly-2026.11.25-fb44cb4)
+
+- Translates LLBC into Lean 4, where each Rust function becomes a function that returns its value or a
+  failure (a panic, a failed bounds check, an integer overflow), and provides the Lean library these
+  functions use. `proofs/scripts/extract.sh` writes the translation of `verify/` to
+  `proofs/Fv/Extracted`.
+- Relation: used to translate the verifier, and trusted: the refinement proof assumes the translation
+  is faithful, and Lean imports the prebuilt Aeneas library without rechecking it
+  ([LEAN.md](../LEAN.md#trusted-not-proved)).
