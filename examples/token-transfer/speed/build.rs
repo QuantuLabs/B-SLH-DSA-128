@@ -4,7 +4,7 @@ use std::{env, fs, path::PathBuf};
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(pqclean)");
     println!("cargo:rerun-if-env-changed=PQCLEAN");
-    let Ok(root) = env::var("PQCLEAN") else { return };
+    let Some(root) = env::var("PQCLEAN").ok().filter(|r| !r.is_empty()) else { return };
     let root = PathBuf::from(root);
     let common = root.join("common");
     let arm = env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "aarch64";

@@ -43,8 +43,9 @@ client="$CARGO_TARGET_DIR/release/token-transfer-client"
 log "tree $rev, wallet $(shasum -a 256 "$wallet" | cut -c1-16), $(wc -c < "$wallet" | tr -d ' ') B, load $(sysctl -n vm.loadavg)"
 
 if has speed; then
-  PQCLEAN=$(ls -d "$HOME"/.cargo/registry/src/*/pqcrypto-mldsa-0.1.2/pqclean 2>/dev/null | head -1) \
-    cargo build -q --release --offline --locked --manifest-path "$ex/speed/Cargo.toml"
+  pqclean=$(ls -d "$HOME"/.cargo/registry/src/*/pqcrypto-mldsa-0.1.2/pqclean 2>/dev/null | head -1) || true
+  [ -n "$pqclean" ] || log "no PQClean tree in cargo's cache (crate pqcrypto-mldsa 0.1.2): speed skips Falcon-512 and the C lanes"
+  PQCLEAN=$pqclean cargo build -q --release --offline --locked --manifest-path "$ex/speed/Cargo.toml"
   "$CARGO_TARGET_DIR/release/verify-speed" "$out/speed.jsonl" 3 | tee -a "$out/tps.log"
 fi
 
