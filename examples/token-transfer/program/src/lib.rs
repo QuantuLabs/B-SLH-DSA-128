@@ -1,36 +1,44 @@
-//! Example wallet: moves SOL or SPL tokens out of a PDA on one B-SLH-DSA-128 signature, in one transaction.
+//! Example wallet: moves SOL, SPL Token or Token-2022 tokens out of a PDA on one B-SLH-DSA-128 signature, in one
+//! transaction.
 //!
 //! State, the PDA of `"wallet" ∥ set ∥ public key`, 42 bytes: public key (32) ∥ set (1) ∥ bump (1) ∥ nonce (u64 LE).
 //! Set byte 0 is `B34_37C` and 1 is `B32_37`, as in the verify program.
 //!
 //! Instruction data starts with a tag:
 //! - 0 `init`: set ∥ public key. Accounts: payer (signer, writable), state (writable), System program.
-//! - 1 SOL: amount (u64 LE) ∥ signature. Accounts: state (writable), destination (writable).
-//! - 2 SPL Token `Transfer`: amount ∥ signature. Accounts: state (writable), source (writable),
-//!   destination (writable), Token program.
-//! - 3 SPL Token `TransferChecked`: amount ∥ decimals ∥ signature. Accounts: state (writable), source
-//!   (writable), mint, destination (writable), Token program.
+//! - 1 SOL: amount (u64 LE) ∥ memo ∥ signature. Accounts: state (writable), destination (writable).
+//! - 2 `Transfer`: amount ∥ memo ∥ signature. Accounts: state (writable), source (writable), destination (writable),
+//!   token program.
+//! - 3 `TransferChecked`: amount ∥ decimals ∥ memo ∥ signature. Accounts: state (writable), source (writable), mint,
+//!   destination (writable), token program.
+//! - 4 Token-2022 `TransferCheckedWithFee`: amount ∥ decimals ∥ fee (u64 LE) ∥ memo ∥ signature. Accounts as for 3.
 //!
-//! The signature, under an empty context and the set recorded in the state, is over the 32-byte message
-//! `SHA-256(DOMAIN ∥ program id ∥ state ∥ nonce ∥ tag ∥ source ∥ destination ∥ [mint] ∥ amount ∥ [decimals])`,
-//! the source of a SOL transfer being the state. A success increments the nonce.
+//! The token program is SPL Token or Token-2022. The memo may be empty. When it is not, the next account is the SPL Memo
+//! program, which receives the memo just before the transfer, as Token-2022 requires for a destination that requires
+//! incoming memos. The accounts after these go to the token program after the authority: a transfer-hook program and
+//! the accounts it reads.
+//!
+//! The signature ends the instruction data. Under an empty context and the set recorded in the state, it is over the
+//! 32-byte message `SHA-256(DOMAIN ∥ program id ∥ state ∥ nonce ∥ tag ∥ source ∥ destination ∥ [token program] ∥
+//! [mint] ∥ amount ∥ [decimals] ∥ [fee] ∥ memo)`, the source of a SOL transfer being the state. A success increments
+//! the nonce.
 #![cfg_attr(target_os = "solana", no_std)]
 
 use pinocchio::{
-    cpi::{Seed, Signer},
+    cpi::{invoke, invoke_signed_with_bounds, Seed, Signer},
     error::ProgramError,
+    instruction::{InstructionAccount, InstructionView},
     sysvars::{rent::Rent, Sysvar},
     AccountView, Address, ProgramResult,
 };
 use pinocchio_system::instructions::{Allocate, Assign, Transfer as Pay};
-use pinocchio_token::instructions::{Transfer, TransferChecked};
 pub use slh_dsa_fv::sets::ALL as SETS;
 use slh_dsa_fv::verify;
 use solana_sha256_hasher::hashv;
 
 #[cfg(target_os = "solana")]
 mod entry {
-    pinocchio::program_entrypoint!(super::process, 5);
+    pinocchio::program_entrypoint!(super::process, { super::MAX_ACCOUNTS });
     pinocchio::nostd_panic_handler!();
 }
 pinocchio::no_allocator!();
@@ -39,11 +47,17 @@ pub const DOMAIN: &[u8] = b"slh-dsa-fv token-transfer sample";
 pub const SEED: &[u8] = b"wallet";
 pub const STATE_LEN: usize = 42;
 pub const INVALID_SIGNATURE: u32 = 1;
+pub const TOKEN: Address = pinocchio_token::ID;
+pub const TOKEN_2022: Address = Address::from_str_const("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
+pub const MEMO: Address = Address::from_str_const("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
+/// Accounts read from an instruction; more are ignored.
+pub const MAX_ACCOUNTS: usize = 10;
+const SIGNATURE_LEN: [usize; 2] = [SETS[0].1.signature_len(), SETS[1].1.signature_len()];
 
 pub fn process(program_id: &Address, accounts: &[AccountView], data: &[u8]) -> ProgramResult {
     match data.split_first() {
         Some((0, rest)) => init(program_id, accounts, rest),
-        Some((&tag, rest)) if tag <= 3 => transfer(program_id, accounts, tag, rest),
+        Some((&tag, rest)) if tag <= 4 => transfer(program_id, accounts, tag, rest),
         _ => Err(ProgramError::InvalidInstructionData),
     }
 }
@@ -76,18 +90,17 @@ fn init(program_id: &Address, accounts: &[AccountView], data: &[u8]) -> ProgramR
 }
 
 fn transfer(program_id: &Address, accounts: &[AccountView], tag: u8, data: &[u8]) -> ProgramResult {
-    let head = if tag == 3 { 9 } else { 8 };
-    if data.len() < head {
-        return Err(ProgramError::InvalidInstructionData);
-    }
-    let (fields, sig) = data.split_at(head);
-    let amount = u64::from_le_bytes(fields[..8].try_into().unwrap());
-    let (state, source, mint, destination) = match (tag, accounts) {
-        (1, [state, destination]) => (state, state, None, destination),
-        (2, [state, source, destination, _token]) => (state, source, None, destination),
-        (3, [state, source, mint, destination, _token]) => (state, source, Some(mint), destination),
+    let (state, source, mint, destination, token, rest) = match (tag, accounts) {
+        (1, [state, destination, rest @ ..]) => (state, state, None, destination, None, rest),
+        (2, [state, source, destination, token, rest @ ..]) => (state, source, None, destination, Some(token), rest),
+        (3 | 4, [state, source, mint, destination, token, rest @ ..]) => {
+            (state, source, Some(mint), destination, Some(token), rest)
+        }
         _ => return Err(ProgramError::NotEnoughAccountKeys),
     };
+    if token.is_some_and(|t| t.address() != &TOKEN && t.address() != &TOKEN_2022) {
+        return Err(ProgramError::IncorrectProgramId);
+    }
     if !state.owned_by(program_id) || state.data_len() != STATE_LEN {
         return Err(ProgramError::InvalidAccountData);
     }
@@ -95,8 +108,19 @@ fn transfer(program_id: &Address, accounts: &[AccountView], tag: u8, data: &[u8]
     let pk: [u8; 32] = st[..32].try_into().unwrap();
     let (set, bump) = (st[32], st[33]);
     let nonce = u64::from_le_bytes(st[34..42].try_into().unwrap());
+    let fixed = [8, 8, 9, 17][tag as usize - 1];
+    let sig_len = *SIGNATURE_LEN.get(set as usize).ok_or(ProgramError::InvalidAccountData)?;
+    let signed = data.len().checked_sub(sig_len).filter(|n| *n >= fixed).ok_or(ProgramError::InvalidInstructionData)?;
+    let (signed, sig) = data.split_at(signed);
+    let (fields, memo) = signed.split_at(fixed);
+    let amount = u64::from_le_bytes(fields[..8].try_into().unwrap());
+    let extra = match rest {
+        _ if memo.is_empty() => rest,
+        [memo_program, extra @ ..] if memo_program.address() == &MEMO => extra,
+        _ => return Err(ProgramError::IncorrectProgramId),
+    };
     let (nonce_le, tag_byte) = (nonce.to_le_bytes(), [tag]);
-    let parts = [
+    let mut parts = [
         DOMAIN,
         program_id.as_ref(),
         state.address().as_ref(),
@@ -104,32 +128,60 @@ fn transfer(program_id: &Address, accounts: &[AccountView], tag: u8, data: &[u8]
         &tag_byte,
         source.address().as_ref(),
         destination.address().as_ref(),
-        mint.map_or(fields, |m| m.address().as_ref()),
-        fields,
+        signed,
+        signed,
+        signed,
     ];
-    let message = hashv(&parts[..if mint.is_some() { 9 } else { 8 }]).to_bytes();
+    let mut n = 7;
+    for a in [token, mint].into_iter().flatten() {
+        parts[n] = a.address().as_ref();
+        n += 1;
+    }
+    let message = hashv(&parts[..n + 1]).to_bytes();
     if !verify_recorded(set, &pk, &message, sig)? {
         return Err(ProgramError::Custom(INVALID_SIGNATURE));
     }
     st[34..42].copy_from_slice(&nonce.checked_add(1).ok_or(ProgramError::ArithmeticOverflow)?.to_le_bytes());
     drop(st);
 
+    if !memo.is_empty() {
+        invoke::<0>(&InstructionView { program_id: &MEMO, accounts: &[], data: memo }, &[])?;
+    }
+    let Some(token) = token else {
+        let left = state.lamports().checked_sub(amount).filter(|l| *l > 0).ok_or(ProgramError::InsufficientFunds)?;
+        state.set_lamports(left);
+        destination.set_lamports(destination.lamports().checked_add(amount).ok_or(ProgramError::ArithmeticOverflow)?);
+        return Ok(());
+    };
+    let (op, op_len) = match tag {
+        2 => ([3, 0], 1),
+        3 => ([12, 0], 1),
+        _ => ([26, 1], 2),
+    };
+    // The operation, then the fields and the bytes after them, of which the token program gets the first `fixed`.
+    let mut ix_data = [0; 19];
+    ix_data[..2].copy_from_slice(&op);
+    ix_data[op_len..][..17].copy_from_slice(&data[..17]);
+    let mut views = [state; MAX_ACCOUNTS];
+    let mut metas = [const { InstructionAccount::readonly(&TOKEN) }; MAX_ACCOUNTS];
+    let head: &[&AccountView] = match mint {
+        Some(mint) => &[source, mint, destination],
+        None => &[source, destination],
+    };
+    for (i, &a) in head.iter().enumerate() {
+        (views[i], metas[i]) = (a, InstructionAccount::from(a));
+    }
+    let mut count = head.len();
+    metas[count] = InstructionAccount::readonly_signer(state.address());
+    for a in extra {
+        count += 1;
+        (views[count], metas[count]) = (a, InstructionAccount::from(a));
+    }
+    count += 1;
+    let ix = InstructionView { program_id: token.address(), accounts: &metas[..count], data: &ix_data[..op_len + fixed] };
     let (set_seed, bump_seed) = ([set], [bump]);
     let seeds = [Seed::from(SEED), Seed::from(&set_seed), Seed::from(&pk), Seed::from(&bump_seed)];
-    let signer = [Signer::from(&seeds)];
-    match mint {
-        _ if tag == 1 => {
-            let left = state.lamports().checked_sub(amount).filter(|l| *l > 0).ok_or(ProgramError::InsufficientFunds)?;
-            state.set_lamports(left);
-            destination.set_lamports(destination.lamports().checked_add(amount).ok_or(ProgramError::ArithmeticOverflow)?);
-            Ok(())
-        }
-        None => Transfer { from: source, to: destination, authority: state, amount }.invoke_signed(&signer),
-        Some(mint) => {
-            TransferChecked { from: source, mint, to: destination, authority: state, amount, decimals: fields[8] }
-                .invoke_signed(&signer)
-        }
-    }
+    invoke_signed_with_bounds::<MAX_ACCOUNTS>(&ix, &views[..count], &[Signer::from(&seeds)])
 }
 
 #[inline(never)]
