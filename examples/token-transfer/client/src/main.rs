@@ -40,7 +40,7 @@ use std::{
     thread::{self, sleep},
     time::{Duration, Instant},
 };
-use token_transfer_sample::{DOMAIN, INVALID_SIGNATURE, MEMO, SEED, SETS, TOKEN, TOKEN_2022};
+use token_transfer_sample::{CONTEXT, DOMAIN, INVALID_SIGNATURE, MEMO, SEED, SETS, TOKEN, TOKEN_2022};
 
 const MAX_WIRE: usize = 4096;
 const CASES: usize = 8;
@@ -718,9 +718,12 @@ fn init_ix(env: &Env, w: &Wallet) -> Instruction {
     }
 }
 
-fn keygen(env: &Env, name: &'static str, set: usize, seed: u8) -> Wallet {
+/// A test key: its three seeds are `seed` and a counter, so anyone who reads this file can sign for the wallet. Never fund
+/// a wallet made with it outside a test; a real key comes from a secure random source.
+fn keygen(env: &Env, name: &'static str, set: usize, seed: u64) -> Wallet {
     let t = Instant::now();
-    let signer = FvSigner::new(SETS[set].1, [seed; 16], [seed + 0x10; 16], [seed + 0x20; 16]);
+    let s = |k: u64| (u128::from(k) << 64 | u128::from(seed)).to_le_bytes();
+    let signer = FvSigner::new(SETS[set].1, s(0), s(1), s(2));
     let pk = signer.public_key();
     let state = Address::find_program_address(&[SEED, &[set as u8], &pk], &env.program).0;
     eprintln!("keygen {name} ({}) {:.1} s", SETS[set].0, t.elapsed().as_secs_f64());
@@ -774,7 +777,7 @@ fn run(mut env: Env, elfs: Vec<Value>) {
             let mut moved = 0;
             for case in 0..CASES {
                 let req = Req { w, op, dest: dests[op], amount: 1_000 + case as u64 };
-                let sig = w.signer.sign(b"", &req.message(&env), None).expect("sign");
+                let sig = w.signer.sign(CONTEXT, &req.message(&env), None).expect("sign");
                 let s = env.expect(&format!("{} {} case {case}", w.name, OPS[op]), &[req.ix(&env, &sig)], &roles(&env, &ws, &extra), &Value::Null);
                 if !s.res.is_empty() {
                     moved += req.amount - fee_of(op, req.amount);
@@ -796,7 +799,7 @@ fn run(mut env: Env, elfs: Vec<Value>) {
                 let dest = ata_of(&owner, &mint, &token);
                 let req = Req { w, op, dest, amount: 1_000 + case as u64 };
                 let what = format!("{} {} with account creation, case {case}", w.name, OPS[op]);
-                let sig = w.signer.sign(b"", &req.message(&env), None).expect("sign");
+                let sig = w.signer.sign(CONTEXT, &req.message(&env), None).expect("sign");
                 let ixs = [ata_create(&payer, &owner, &mint, &token), req.ix(&env, &sig)];
                 let r = roles(&env, &ws, &[(owner, "recipient owner"), (dest, "recipient token account")]);
                 let s = env.expect(&what, &ixs, &r, &Value::Null);
@@ -811,7 +814,7 @@ fn run(mut env: Env, elfs: Vec<Value>) {
 
     for (op, dest, error) in [(8, dests[5], 31), (9, dests[6], 31), (10, memo_dest, 36)] {
         let req = Req { w: &ws[0], op, dest, amount: 1_000 };
-        let sig = ws[0].signer.sign(b"", &req.message(&env), None).expect("sign");
+        let sig = ws[0].signer.sign(CONTEXT, &req.message(&env), None).expect("sign");
         let expected = json!({"InstructionError": [0, {"Custom": error}]});
         let s = env.expect(&format!("{} refused", OPS[op]), &[req.ix(&env, &sig)], &roles(&env, &ws, &extra), &expected);
         let res: Vec<Value> = s.res.iter().map(|x| json!({"lane": x.label, "cu": x.cu, "err": x.err, "extra": x.extra})).collect();
@@ -821,7 +824,7 @@ fn run(mut env: Env, elfs: Vec<Value>) {
     let (wf, other) = (&ws[0], &ws[1]);
     for op in 0..TRANSFERS {
         let req = Req { w: wf, op, dest: dests[op], amount: 7_000 };
-        let sig = wf.signer.sign(b"", &req.message(&env), None).expect("sign");
+        let sig = wf.signer.sign(CONTEXT, &req.message(&env), None).expect("sign");
         let other_dest = match op {
             0 => Address::new_from_array(sha(&[b"other destination"])),
             _ => ata_of(&other.state, &env.mint_of(op), &token_of(op)),
@@ -1047,18 +1050,22 @@ fn token_ix(tag: u8, from: &Address, mint: Option<&Address>, to: &Address, owner
 /// The devnet measurement: 50 transfers (SOL, SPL Token `Transfer` and `TransferChecked`, Token-2022
 /// `TransferChecked` and `TransferCheckedWithFee`), 10 transfers to a token account created just before, 2 attempts
 /// to create the account in the same transaction, 23 refused, accepted or replayed requests and 6 Ed25519 baselines,
-/// one at a time.
+/// one at a time. Each run has a wallet and mints of its own, labelled with the slot at its start.
 fn devnet(mut env: Env, elfs: Vec<Value>, genesis: String) -> ! {
     let payer = env.payer.pubkey();
     (env.tight, env.pause) = (true, Duration::from_millis(1500));
+    let run = u(&env.rpc("getSlot", json!([]))["result"]);
+    let seeds = ["mint", "mint22", "mint fee"].map(|s| format!("{s} {run}"));
+    (env.mint, env.mint22, env.mint_fee) =
+        (seeded(&payer, &seeds[0], &TOKEN), seeded(&payer, &seeds[1], &TOKEN_2022), seeded(&payer, &seeds[2], &TOKEN_2022));
     env.record(json!({"mode": "devnet", "program": env.program.to_string(), "payer": payer.to_string(), "genesis": genesis,
-        "elfs": elfs}));
-    let w = keygen(&env, "W_B34", 0, 1);
+        "run": run, "elfs": elfs}));
+    let w = keygen(&env, "W_B34", 0, run);
     let ws = std::slice::from_ref(&w);
     let mints = [
-        create_mint(&env, "mint", &TOKEN, 82, &[]),
-        create_mint(&env, "mint22", &TOKEN_2022, 82, &[]),
-        create_mint(&env, "mint fee", &TOKEN_2022, 278, &[fee_config()]),
+        create_mint(&env, &seeds[0], &TOKEN, 82, &[]),
+        create_mint(&env, &seeds[1], &TOKEN_2022, 82, &[]),
+        create_mint(&env, &seeds[2], &TOKEN_2022, 278, &[fee_config()]),
     ];
     env.setup("create mints", &mints.concat());
     let payer_ata = ata_of(&payer, &env.mint, &TOKEN);
@@ -1085,7 +1092,7 @@ fn devnet(mut env: Env, elfs: Vec<Value>, genesis: String) -> ! {
         let mut moved = 0;
         for case in 0..10 {
             let req = Req { w: &w, op, dest: dests[op], amount: 1_000 + case as u64 };
-            let sig = w.signer.sign(b"", &req.message(&env), None).expect("sign");
+            let sig = w.signer.sign(CONTEXT, &req.message(&env), None).expect("sign");
             let s = env.expect(&format!("{} case {case}", OPS[op]), &[req.ix(&env, &sig)], &roles(&env, ws, &extra), &Value::Null);
             moved += req.amount - fee_of(op, req.amount);
             env.row("transfer", 0, op, case, &s, sig.len());
@@ -1102,7 +1109,7 @@ fn devnet(mut env: Env, elfs: Vec<Value>, genesis: String) -> ! {
         let dest = ata_of(&owner, &env.mint, &TOKEN);
         env.setup(&format!("create recipient account {case}"), &[ata_create(&payer, &owner, &env.mint, &TOKEN)]);
         let req = Req { w: &w, op, dest, amount: 2_000 + case as u64 };
-        let sig = w.signer.sign(b"", &req.message(&env), None).expect("sign");
+        let sig = w.signer.sign(CONTEXT, &req.message(&env), None).expect("sign");
         let r = roles(&env, ws, &[(owner, "recipient owner"), (dest, "recipient token account")]);
         let s = env.expect(&format!("{} to a new account, case {case}", OPS[op]), &[req.ix(&env, &sig)], &r, &Value::Null);
         if env.balance(op, &dest) != req.amount {
@@ -1114,7 +1121,7 @@ fn devnet(mut env: Env, elfs: Vec<Value>, genesis: String) -> ! {
     for op in 1..3 {
         let owner = Address::new_from_array(sha(&[b"devnet oversized", env.program.as_ref(), &[op as u8]]));
         let req = Req { w: &w, op, dest: ata_of(&owner, &env.mint, &TOKEN), amount: 3_000 };
-        let sig = w.signer.sign(b"", &req.message(&env), None).expect("sign");
+        let sig = w.signer.sign(CONTEXT, &req.message(&env), None).expect("sign");
         let ixs = [ata_create(&payer, &owner, &env.mint, &TOKEN), req.ix(&env, &sig)];
         let blockhash = env.fresh_blockhash();
         env.tighten(&ixs, blockhash);
@@ -1127,7 +1134,7 @@ fn devnet(mut env: Env, elfs: Vec<Value>, genesis: String) -> ! {
 
     for op in [0, 1, 2, 4] {
         let req = Req { w: &w, op, dest: dests[op], amount: 7_000 };
-        let sig = w.signer.sign(b"", &req.message(&env), None).expect("sign");
+        let sig = w.signer.sign(CONTEXT, &req.message(&env), None).expect("sign");
         let other = Address::new_from_array(sha(&[b"devnet other destination", env.program.as_ref(), &[op as u8]]));
         let r = roles(&env, ws, &[(other, "other destination")]);
         env.negatives(req, &sig, None, other, &r);
@@ -1220,7 +1227,7 @@ fn load(env: (Env, Vec<Value>), k: usize, m: usize, op: usize, gap: Duration) ->
     env.record(json!({"mode": "load", "program": env.program.to_string(), "wallets": k, "per_wallet": m, "op": OPS[op],
         "elfs": elfs, "load_avg": load_avg()}));
     env.setup("create mint", &create_mint(&env, "mint", &TOKEN, 82, &[]));
-    let ws: Vec<Wallet> = (0..k).map(|i| keygen(&env, Box::leak(format!("L{i}").into_boxed_str()), 0, 0x40 + i as u8)).collect();
+    let ws: Vec<Wallet> = (0..k).map(|i| keygen(&env, Box::leak(format!("L{i}").into_boxed_str()), 0, 0x40 + i as u64)).collect();
     let fee_payers: Vec<Keypair> = (0..k).map(|_| Keypair::new()).collect();
     let owners: Vec<Address> = (0..k).map(|i| Address::new_from_array(sha(&[b"load owner", &[i as u8]]))).collect();
     let dests: Vec<Address> = (0..k).map(|i| if op == 0 { owners[i] } else { ata_of(&owners[i], &env.mint, &TOKEN) }).collect();
@@ -1247,7 +1254,7 @@ fn load(env: (Env, Vec<Value>), k: usize, m: usize, op: usize, gap: Duration) ->
     for r in 0..m {
         for (i, w) in ws.iter().enumerate() {
             let msg = Req { w, op, dest: dests[i], amount: 1_000 + r as u64 }.message_at(&env, r as u64);
-            signed.push((i, r, w.signer.sign(b"", &msg, None).expect("sign")));
+            signed.push((i, r, w.signer.sign(CONTEXT, &msg, None).expect("sign")));
         }
     }
     let sign_s = t.elapsed().as_secs_f64();

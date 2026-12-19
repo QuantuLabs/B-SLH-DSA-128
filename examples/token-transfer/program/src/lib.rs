@@ -15,11 +15,12 @@
 //!
 //! The token program is SPL Token or Token-2022. The memo may be empty. When it is not, the next account is the SPL Memo
 //! program, which receives the memo just before the transfer, as Token-2022 requires for a destination that requires
-//! incoming memos. The accounts after these go to the token program after the authority: a transfer-hook program and
-//! the accounts it reads.
+//! incoming memos. The accounts after these go to the token program after the authority, never as signers: a
+//! transfer-hook program and the accounts it reads. The state goes to the token program only as the authority,
+//! read-only.
 //!
-//! The signature ends the instruction data. Under an empty context and the set recorded in the state, it is over the
-//! 32-byte message `SHA-256(DOMAIN ∥ program id ∥ state ∥ nonce ∥ tag ∥ source ∥ destination ∥ [token program] ∥
+//! The signature ends the instruction data. Under the context `CONTEXT` and the set recorded in the state, it is over
+//! the 32-byte message `SHA-256(DOMAIN ∥ program id ∥ state ∥ nonce ∥ tag ∥ source ∥ destination ∥ [token program] ∥
 //! [mint] ∥ amount ∥ [decimals] ∥ [fee] ∥ memo)`, the source of a SOL transfer being the state. A success increments
 //! the nonce.
 #![cfg_attr(target_os = "solana", no_std)]
@@ -44,9 +45,12 @@ mod entry {
 pinocchio::no_allocator!();
 
 pub const DOMAIN: &[u8] = b"slh-dsa-fv token-transfer sample";
+/// Signing context of every request.
+pub const CONTEXT: &[u8] = b"token-transfer sample";
 pub const SEED: &[u8] = b"wallet";
 pub const STATE_LEN: usize = 42;
-pub const INVALID_SIGNATURE: u32 = 1;
+/// Custom error of a refused request, a code that neither token program uses.
+pub const INVALID_SIGNATURE: u32 = 0x10000;
 pub const TOKEN: Address = pinocchio_token::ID;
 pub const TOKEN_2022: Address = Address::from_str_const("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
 pub const MEMO: Address = Address::from_str_const("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
@@ -162,22 +166,30 @@ fn transfer(program_id: &Address, accounts: &[AccountView], tag: u8, data: &[u8]
     let mut ix_data = [0; 19];
     ix_data[..2].copy_from_slice(&op);
     ix_data[op_len..][..17].copy_from_slice(&data[..17]);
-    let mut views = [state; MAX_ACCOUNTS];
-    let mut metas = [const { InstructionAccount::readonly(&TOKEN) }; MAX_ACCOUNTS];
     let head: &[&AccountView] = match mint {
         Some(mint) => &[source, mint, destination],
         None => &[source, destination],
     };
+    let count = head.len() + 1 + extra.len();
+    if count > MAX_ACCOUNTS {
+        return Err(ProgramError::InvalidArgument);
+    }
+    let mut views = [state; MAX_ACCOUNTS];
+    let mut metas = [const { InstructionAccount::readonly(&TOKEN) }; MAX_ACCOUNTS];
     for (i, &a) in head.iter().enumerate() {
-        (views[i], metas[i]) = (a, InstructionAccount::from(a));
+        if a == state {
+            return Err(ProgramError::InvalidArgument);
+        }
+        (views[i], metas[i]) = (a, InstructionAccount::new(a.address(), mint.is_none() || i != 1, false));
     }
-    let mut count = head.len();
-    metas[count] = InstructionAccount::readonly_signer(state.address());
-    for a in extra {
-        count += 1;
-        (views[count], metas[count]) = (a, InstructionAccount::from(a));
+    metas[head.len()] = InstructionAccount::readonly_signer(state.address());
+    for (i, a) in extra.iter().enumerate() {
+        if a == state {
+            return Err(ProgramError::InvalidArgument);
+        }
+        let i = head.len() + 1 + i;
+        (views[i], metas[i]) = (a, InstructionAccount::new(a.address(), a.is_writable(), false));
     }
-    count += 1;
     let ix = InstructionView { program_id: token.address(), accounts: &metas[..count], data: &ix_data[..op_len + fixed] };
     let (set_seed, bump_seed) = ([set], [bump]);
     let seeds = [Seed::from(SEED), Seed::from(&set_seed), Seed::from(&pk), Seed::from(&bump_seed)];
@@ -186,7 +198,7 @@ fn transfer(program_id: &Address, accounts: &[AccountView], tag: u8, data: &[u8]
 
 #[inline(never)]
 fn verify_set<const I: usize>(pk: &[u8; 32], msg: &[u8; 32], sig: &[u8]) -> bool {
-    verify(SETS[I].1, pk, &[], msg, sig)
+    verify(SETS[I].1, pk, CONTEXT, msg, sig)
 }
 
 /// Verifies under the set recorded with the key.
