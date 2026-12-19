@@ -6,24 +6,25 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+base64 = "=0.22.1"
 litesvm = "=0.18.1"
 serde_json = "=1.0.154"
 solana-account = "=4.7.0"
 solana-address = "=2.7.0"
+solana-hash = "=4.6.0"
 solana-instruction = "=3.5.1"
 solana-keypair = "=3.1.2"
 solana-message = "=4.6.0"
 solana-signer = "=3.0.1"
 solana-transaction = { version = "=4.3.0", features = ["wincode"] }
-solana-transaction-error = "=3.4.0"
+solana-transaction-error = { version = "=3.4.0", features = ["serde"] }
 wincode = "=0.6.3"
 sha2 = "=0.10.9"
 rayon = "=1.11.0"
 slh-dsa-fv = { path = "../verify" }
 slh-dsa-fv-sign = { path = "../sign" }
+fips204 = { version = "=0.4.6", default-features = false, features = ["default-rng", "ml-dsa-44"] }
+fips205 = { version = "=0.5.0", default-features = false, features = ["default-rng", "slh-dsa-sha2-128s"] }
 
-[profile.dev]
-debug = false
-incremental = false
-
-[workspace]
+[build-dependencies]
+cc = "=1.14.0"
