@@ -271,6 +271,22 @@ REFINE_THEOREMS = [
     "Fv.Refine.load_sibling_spec",
     "Fv.Refine.bin_top_spec",
     "Fv.Refine.bin_top_pair_spec",
+    "Fv.Refine.chain_w16_spec",
+    "Fv.Refine.chain_into_loop_spec",
+    "Fv.Refine.chain_into_spec",
+    "Fv.Refine.wots_one_spec",
+    "Fv.Refine.wots_word16_spec",
+    "Fv.Refine.wots_layer_loop0_spec",
+    "Fv.Refine.wots_layer_loop1_spec",
+    "Fv.Refine.wots_layer_spec",
+    "Fv.Refine.bin_levels_loop_spec",
+    "Fv.Refine.bin_levels_spec",
+    "Fv.Refine.climb_bin_tail_spec",
+    "Fv.Refine.climb_loop_spec",
+    "Fv.Refine.climb_spec",
+    "Fv.Refine.fors_tree15_spec",
+    "Fv.Refine.fors_tree_spec",
+    "Fv.Refine.layer_spec",
 ]
 
 LOOP_THEOREMS = [
