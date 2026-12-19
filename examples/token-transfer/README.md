@@ -110,6 +110,33 @@ signature; the median is the higher of the two middle values.
 [Throughput on Solana](../../README.md#throughput-on-solana) turns these figures into transfers per block and per
 second.
 
+### On devnet
+
+Measured on devnet on 19 December 2026, `B34_37C`, with `TPS_DEVNET=1 TPS_PARTS=devnet bash scripts/tps.sh`: the
+program, deployed at `5Lps1YY5ibGB7gqcuSQxoJkCDwZnYoheqW4daueHce3M`, received one transaction at a time, each
+transfer with a fresh hedged signature. Every transaction used exactly the compute units of the same transaction
+run locally in LiteSVM with copies of devnet's SPL Token, Token-2022 and associated token account programs.
+[devnet.jsonl](devnet.jsonl) lists the 102 transactions that landed, with their ids, slots, bytes, compute units,
+cost units and fees (5,000 lamports each).
+
+| Transfer, ten of each | Bytes (of 4,096) | Compute units, median (range) | Token program | Cost units |
+| --- | ---: | --- | ---: | ---: |
+| SOL | 3,949 | 56,023 (55,955 to 56,076) | – | 58,584 |
+| SPL Token `Transfer` | 4,015 | 57,520 (57,463 to 57,576) | 76 | 60,405 |
+| SPL Token `TransferChecked` | 4,049 | 57,656 (57,559 to 57,743) | 105 | 60,541 |
+| Token-2022 `TransferChecked` | 4,049 | 59,584 (59,475 to 59,655) | 2,031 | 62,621 |
+| Token-2022 `TransferCheckedWithFee`, transfer-fee mint | 4,057 | 61,215 (61,135 to 61,280) | 3,681 | 64,254 |
+
+Besides set-up transactions, the run landed ten SPL Token transfers to an account created in the transaction
+before (57,362 to 57,666 units); four signed requests, each accepted once and refused, with custom error 1, when
+presented with another amount, destination or token program, with a changed signature, or a second time (19
+refusals), among them a signature made for SPL Token presented with Token-2022 and one made for Token-2022 presented
+with SPL Token; and six transfers signed by an ordinary Ed25519 account for comparison (228 to 292 bytes, 76 to 150
+units). The RPC refused, as too large, the two transactions that create the recipient's
+account and transfer in one (4,154 and 4,156 bytes). Devnet's Token-2022 takes 70 more units than the test
+validator's for `TransferChecked` and 464 more with the fee. The run measures the cost of each transaction, not a
+rate.
+
 ## What fits in one transaction
 
 Every transfer of the table fits, with 8 to 147 bytes left. A memo takes 33 bytes for the Memo program, then its

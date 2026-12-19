@@ -137,6 +137,17 @@ tokens on one `B34_37C` signature in one version-1 transaction:
 - Per second: computed, transfers per block divided by the slot time, 200 ms (nominal) / 217 ms (the
   mainnet average on 18 December 2026, from `getRecentPerformanceSamples`).
 
+On devnet, on 19 December 2026, the same program (`5Lps1YY5ibGB7gqcuSQxoJkCDwZnYoheqW4daueHce3M`)
+landed ten transfers of each kind above and ten each of Token-2022 `TransferChecked` and
+`TransferCheckedWithFee`, one at a time. Bytes and median compute units, measured on devnet: SOL 3,949
+and 56,023; SPL Token `Transfer` 4,015 and 57,520, `TransferChecked` 4,049 and 57,656; Token-2022
+`TransferChecked` 4,049 and 59,584, `TransferCheckedWithFee` 4,057 and 61,215. Every transaction used
+exactly the compute units of the same transaction run locally in LiteSVM with copies of devnet's token
+programs. The transaction ids are in
+[examples/token-transfer/devnet.jsonl](examples/token-transfer/devnet.jsonl)
+(`TPS_DEVNET=1 TPS_PARTS=devnet bash scripts/tps.sh`). This run measures the cost of each transaction,
+not a rate.
+
 If validators checked the scheme themselves, as typed transaction signers would allow
 ([SIMD-0759](docs/REFERENCES.md#simd-0759-typed-transaction-signers)), bytes would limit throughput
 instead. A transfer would take 3,882 bytes, against 3,890 for ML-DSA-44, so about 21,000 transfers per
