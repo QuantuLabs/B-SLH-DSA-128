@@ -1,4 +1,5 @@
 import Fv.Extracted.Funs
+import Fv.Refine.Adrs
 import Fv.Spec.Params
 import Fv.Theorems.Sets
 
@@ -299,5 +300,55 @@ theorem height_refines (rp : slh_dsa_fv.Params) (hc : canonical rp = true) (hd :
   rcases (show rp.layers.val = 1 ∨ rp.layers.val = 2 by omega) with h1 | h1
   · simp [toSpec, Params.h, h1, show hgt rp 1 = 0 by omega]
   · simp [toSpec, Params.h, h1]
+
+private theorem list2 {α} (l : List α) (h : l.length = 2) : l = [l[0], l[1]] := by
+  match l, h with
+  | [_, _], _ => rfl
+
+/-- `Params::encode` never panics and returns the 13 big-endian bytes of all fields in declaration order. -/
+theorem encode_spec (rp : slh_dsa_fv.Params) :
+    rp.encode ⦃ r => slh_dsa_fv.toBytes r.val =
+      be rp.layers.val 1 ++ be (hgt rp 0) 1 ++ be (hgt rp 1) 1 ++
+      be (qt rp 0) 1 ++ be (qt rp 1) 1 ++
+      be rp.fors_trees.val 1 ++ be rp.fors_height.val 1 ++ be rp.fors_quat.val 1 ++
+      be rp.zero_bits.val 1 ++ be rp.wots_bits.val 1 ++ be rp.wots_chains.val 1 ++
+      be rp.wots_steps.val 2 ⦄ := by
+  unfold slh_dsa_fv.Params.encode
+  step*
+  have ht2 : slh_dsa_fv.toBytes [i4, i5] = be rp.wots_steps.val 2 := by
+    have htv : (core.num.U16.to_be_bytes rp.wots_steps).val = t.val := by
+      rw [t_post]; unfold core.num.U16.to_be_bytes; rw [Array.from_val]
+    have hlen : t.val.length = 2 := by simp
+    have hlist : t.val = [i4, i5] := by
+      rw [list2 t.val hlen, i4_post, i5_post]
+    rw [← hlist, ← htv, toBytes_u16]
+  have h1 : ∀ x : U8, [UInt8.ofBitVec x.bv] = be x.val 1 := fun x => toBytes_one x
+  change slh_dsa_fv.toBytes [rp.layers, i, i1, i2, i3, rp.fors_trees, rp.fors_height,
+    rp.fors_quat, rp.zero_bits, rp.wots_bits, rp.wots_chains, i4, i5] = _
+  have hsplit : slh_dsa_fv.toBytes [rp.layers, i, i1, i2, i3, rp.fors_trees, rp.fors_height,
+      rp.fors_quat, rp.zero_bits, rp.wots_bits, rp.wots_chains, i4, i5] =
+      [UInt8.ofBitVec rp.layers.bv] ++ [UInt8.ofBitVec i.bv] ++ [UInt8.ofBitVec i1.bv] ++
+      [UInt8.ofBitVec i2.bv] ++ [UInt8.ofBitVec i3.bv] ++ [UInt8.ofBitVec rp.fors_trees.bv] ++
+      [UInt8.ofBitVec rp.fors_height.bv] ++ [UInt8.ofBitVec rp.fors_quat.bv] ++
+      [UInt8.ofBitVec rp.zero_bits.bv] ++ [UInt8.ofBitVec rp.wots_bits.bv] ++
+      [UInt8.ofBitVec rp.wots_chains.bv] ++ slh_dsa_fv.toBytes [i4, i5] := by
+    simp [slh_dsa_fv.toBytes]
+  rw [hsplit, ht2, h1, h1, h1, h1, h1, h1, h1, h1, h1, h1, h1]
+  simp [hgt_eq rp 0 (by decide), hgt_eq rp 1 (by decide), qt_eq rp 0 (by decide),
+    qt_eq rp 1 (by decide), i_post, i1_post, i2_post, i3_post]
+
+/-- `Params::encode` refines `Fv.Params.enc` on every canonical parameter set with `d ≥ 1`. -/
+theorem encode_refines (rp : slh_dsa_fv.Params) (hc : canonical rp = true) (hd : 1 ≤ rp.layers.val) :
+    rp.encode ⦃ r => slh_dsa_fv.toBytes r.val = (toSpec rp).enc ⦄ := by
+  apply spec_mono (encode_spec rp)
+  intro r hr
+  rw [hr]
+  simp only [canonical, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, bne_iff_ne, ne_eq,
+    beq_iff_eq] at hc
+  rcases (show rp.layers.val = 1 ∨ rp.layers.val = 2 by omega) with h1 | h1
+  · have h10 : hgt rp 1 = 0 := by omega
+    have q10 : qt rp 1 = 0 := by omega
+    simp [Params.enc, toSpec, Params.d, h1, h10, q10]
+  · simp [Params.enc, toSpec, Params.d, h1]
 
 end Fv.Refine

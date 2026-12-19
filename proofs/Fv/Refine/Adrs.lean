@@ -52,6 +52,11 @@ private theorem toBytes_mk (bs : List (BitVec 8)) :
   simp only [slh_dsa_fv.toBytes, List.map_map]
   rfl
 
+theorem toBytes_u16 (v : U16) : slh_dsa_fv.toBytes (core.num.U16.to_be_bytes v).val = be v.val 2 := by
+  unfold core.num.U16.to_be_bytes
+  rw [Array.from_val, toBytes_mk]
+  exact toBEBytes_be 2 v.bv
+
 theorem toBytes_u32 (v : U32) : slh_dsa_fv.toBytes (core.num.U32.to_be_bytes v).val = be v.val 4 := by
   unfold core.num.U32.to_be_bytes
   rw [Array.from_val, toBytes_mk]
@@ -69,7 +74,7 @@ private theorem next_byte {α} (p xs : List α) (i : Nat) (b : α) (hp : p.lengt
   rw [e, List.set_append_right _ _ (Nat.le_refl _), Nat.sub_self, List.set_cons_zero, List.append_assoc,
     List.singleton_append]
 
-private theorem setSlice!_eq {α} (s s' : List α) (i : Nat) (h : i + s'.length ≤ s.length) :
+theorem setSlice!_eq {α} (s s' : List α) (i : Nat) (h : i + s'.length ≤ s.length) :
     s.setSlice! i s' = s.take i ++ s' ++ s.drop (i + s'.length) := by
   simp only [List.setSlice!, show min s'.length (s.length - i) = s'.length by omega,
     List.take_of_length_le (Nat.le_refl _)]
