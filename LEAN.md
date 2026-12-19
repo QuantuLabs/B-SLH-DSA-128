@@ -25,7 +25,7 @@ translation computes the specification (`Fv/Refine`, `Fv/Loop`). The hash functi
    same form, at 2^32 signing queries (about 4.3 billion).
 
 `proofs/scripts/check.py` rebuilds the 51 modules from scratch with warnings as errors, refuses `sorry`,
-`axiom`, `native_decide` and similar words, and checks that the 6587 declarations, among them the 242 theorems
+`axiom`, `native_decide` and similar words, and checks that the 6591 declarations, among them the 246 theorems
 it lists by name (all those cited here), depend on the axioms `propext`, `Classical.choice`, `Quot.sound` only.
 
 ## Refinement of the Rust verifier
@@ -53,12 +53,12 @@ second tree with one layer.
 | `verify/src` | Theorems | Status |
 | --- | --- | --- |
 | `lib.rs` `verify` | `Fv.Refine.verify_refines`, `Fv.Refine.verify_rejects_invalid`, `Fv.Refine.verify_rejects_long_ctx`, `Fv.Refine.verify_rejects_wrong_len` | proved, every input |
-| `lib.rs` `Params::{is_valid, signature_len, hash_calls, height, encode}`, `layer_ok` | `Fv.Refine.is_valid_refines`, `Fv.Refine.signature_len_refines`, `Fv.Refine.hash_calls_refines`, `Fv.Refine.height_refines`, `Fv.Refine.encode_refines`, `Fv.Refine.layer_ok_spec` | proved; `height`, `encode` on canonical encodings |
-| `lib.rs` `words`, `bits`, `wots_sum` with `lane_mask`, `word_digit_sum` | `Fv.Refine.words_bits_refines`, `Fv.Refine.words_wots_sum_all_refines` | proved, 1 ≤ lgw ≤ 8 |
-| `lib.rs` `bound_seed`, `message_digest` | `Fv.Refine.bound_seed_refines`, `Fv.Refine.message_digest_refines` | proved; `message_digest` when ctx ≤ 255 bytes and sig ≥ 20 bytes |
+| `lib.rs` `Params::{is_valid, signature_len, hash_calls, height, encode}`, `layer_ok` | `Fv.Refine.is_valid_refines`, `Fv.Refine.signature_len_refines`, `Fv.Refine.hash_calls_refines`, `Fv.Refine.height_refines`, `Fv.Refine.encode_refines`, `Fv.Refine.layer_ok_spec` | proved; `height`, `encode` on canonical encodings with `1 ≤ layers` |
+| `lib.rs` `words`, `bits`, `wots_sum` with `lane_mask`, `word_digit_sum` | `Fv.Refine.words_bits_refines`, `Fv.Refine.words_wots_sum_all_refines` | proved; `bits` for `1 ≤ n ≤ 64` and `off + n ≤ 256`; `wots_sum` for `1 ≤ lgw ≤ 8` and `l·lgw ≤ 256` |
+| `lib.rs` `bound_seed`, `message_digest` | `Fv.Refine.bound_seed_refines`, `Fv.Refine.message_digest_refines` | proved; `bound_seed` on canonical encodings with `1 ≤ layers`; `message_digest` when `ctx ≤ 255` bytes and `sig ≥ 20` bytes |
 | `lib.rs` chains: `chain_step`, `chain_w16`, `chain_into`, `wots_one`, `wots_word16`, `wots_layer` | `Fv.Refine.chain_w16_spec`, `Fv.Refine.chain_into_spec`, `Fv.Refine.wots_layer_spec` | proved under range and buffer hypotheses that `verify` meets |
 | `lib.rs` trees: `put*`, `halves`, `set_adrs2`, `load_sibling`, `bin_*`, `quat_*`, `climb*`, `fors_tree*`, `layer` | `Fv.Refine.climb_spec`, `Fv.Refine.fors_tree_spec`, `Fv.Refine.layer_spec` | same |
-| `hash.rs` `set_adrs`, `set_b7`, `set_b8` | `Fv.Refine.write_adrs_encode` | proved |
+| `hash.rs` `set_adrs`, `set_b7`, `set_b8` | `Fv.Refine.write_adrs_encode` | proved for `28 ≤ buf.length` and matching `Adrs` fields |
 | `hash.rs` `sha256`, `sha256_to` | modelled by hand ([trusted](#trusted-not-proved)); `sha256_uncounted` and the counter of the feature `count` are not translated | trusted |
 | `sets.rs` | `Fv.Refine.sets_B34_37C_spec`, `Fv.Refine.sets_B32_37_spec`, `Fv.Refine.sets_ALL_spec`, `Fv.Sets.checked` | proved; `Fv/Spec/Sets.lean` is generated from `sets.rs` and compared |
 
@@ -152,18 +152,41 @@ For every hash function. A collision is two different inputs whose outputs agree
 
 ## How to reproduce
 
+Prerequisites:
+
+- Lean 4.36.0 via `elan` (`leanprover/lean4:v4.36.0`) and Python 3.
+- The Aeneas Lean library from release `nightly-2026.11.25-fb44cb4` (`backends/lean`), together with its
+  prebuilt build archive (`lean-build-aeneas-arm64-apple-darwin24.6.0.tar.gz`) and built copies of Mathlib
+  at `v4.36.0` (git revision `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`) and the remaining dependencies
+  pinned in Aeneas's `backends/lean/lake-manifest.json` (`batteries`, `Qq`, `aesop`, `proofwidgets`,
+  `importGraph`, `LeanSearchClient`, `plausible`; `Cli` is not needed).
+- Link those prebuilt copies into `proofs/vendor/` once with:
+
+      bash proofs/scripts/link-aeneas.sh AENEAS_BACKEND LAKE_PACKAGES UNPACK_DIR
+
+  The script checks the source digest of `AENEAS_BACKEND` (`backends/lean`), checks the git revision and
+  compiled output of each package in `LAKE_PACKAGES`, unpacks the prebuilt Aeneas build archive into
+  `UNPACK_DIR` after verifying its SHA-256 digest, and symlinks `aeneas-lean`, `aeneas-build` and
+  `lean-packages` read-only into `proofs/vendor/`. The prebuilt archive and checks were produced on Apple
+  Silicon macOS (`arm64-apple-darwin24.6.0`); on other platforms, the Aeneas Lean library and Mathlib at
+  those pinned revisions must be built locally before linking.
+- To also verify extraction from `verify/` (`proofs/scripts/extract.sh --check`), install Charon `0.1.324`
+  (commit `695be3d6292e988eedd8afcb7a709146a0ff4f01`), Aeneas `nightly-2026.11.25-fb44cb4` and Rust
+  `nightly-2026-09-17`.
+
+Run the full check:
+
     python3 proofs/scripts/check.py
 
-It needs Lean 4.36.0 through elan, Python 3, and the prebuilt Aeneas library and Mathlib that
-`proofs/scripts/link-aeneas.sh` links into `proofs/vendor` after checking their digests. It runs one Lean
-process at a time, takes 4 to 6 minutes, and ends with:
+It runs one Lean process at a time, compiles the Aeneas-dependent modules directly with `lean` against
+`proofs/vendor/` so Lake never rebuilds or writes to the vendored libraries, takes 4 to 6 minutes, and
+ends with:
 
     PASS 6 vectors, 14188 mutations rejected
-    Audited 6587 declarations in 51 modules; 242 listed theorems depend on propext, Classical.choice, Quot.sound only.
+    Audited 6591 declarations in 51 modules; 246 listed theorems depend on propext, Classical.choice, Quot.sound only.
     LEAN.md matches the run: its names exist, its theorems are in the lists, its counts are these.
     CHECK PASSED
 
 It also checks that `Fv/Extracted` comes from `verify/` as it is (digest of the sources in its header), that
 `Fv/Spec/Sets.lean` matches `verify/src/sets.rs`, that `Fv/Security/Statements.lean` (the main security
-statements, restated) builds, and this page against the run. `proofs/scripts/extract.sh --check` regenerates
-`Fv/Extracted` with Charon 0.1.324, Aeneas nightly-2026.11.25-fb44cb4 and Rust nightly-2026-09-17.
+statements, restated, including the `_tight` bounds) builds, and this page against the run.

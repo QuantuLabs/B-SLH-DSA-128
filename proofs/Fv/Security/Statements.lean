@@ -12,7 +12,7 @@ object (`rfl` pins) or the exact type of a main theorem of `Fv/Theorems/Binding`
 (proved by that theorem alone), so a change to a pinned definition or statement makes this module fail
 to build. Only what is restated here is pinned: an `rfl` pin unfolds one definition, so the definitions
 it calls (for example `runAdvReal`, `runAdvRealMsgCtr`, `searchWotsCtr`, `isFreshForgery`, `verifyT`)
-and the theorems not listed here (for example the `_tight` corollaries) can change without failing it. -/
+and theorems not listed here can change without failing it. -/
 
 namespace Fv
 namespace Security
@@ -175,12 +175,26 @@ theorem pinned_B34_37C_suf_cma : ∀ {seed : Bytes}, seed.length = 16 →
       ofFrac (4 * Q + 861) (2 ^ 128) (Nat.two_pow_pos 128) :=
   @B34_37C_suf_cma
 
+theorem pinned_B34_37C_suf_cma_tight : ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}, ValidPubTable B34_37C Y_pub wctr →
+    ∀ {Q q : Nat}, q ≤ 2 ^ 34 → ∀ (A : Bytes → Adv Q q),
+    prob (sufCmaGame B34_37C seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (13 * Q + 3441) (2 ^ 130) (Nat.two_pow_pos 130) :=
+  @B34_37C_suf_cma_tight
+
 theorem pinned_B32_37_suf_cma : ∀ {seed : Bytes}, seed.length = 16 →
     ∀ {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}, ValidPubTable B32_37 Y_pub wctr →
     ∀ {Q q : Nat}, q ≤ 2 ^ 32 → ∀ (A : Bytes → Adv Q q),
     prob (sufCmaGame B32_37 seed Y_pub wctr Q q A) (· = true) ≤
       ofFrac (4 * Q + 853) (2 ^ 128) (Nat.two_pow_pos 128) :=
   @B32_37_suf_cma
+
+theorem pinned_B32_37_suf_cma_tight : ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}, ValidPubTable B32_37 Y_pub wctr →
+    ∀ {Q q : Nat}, q ≤ 2 ^ 32 → ∀ (A : Bytes → Adv Q q),
+    prob (sufCmaGame B32_37 seed Y_pub wctr Q q A) (· = true) ≤
+      ofFrac (13 * Q + 3409) (2 ^ 130) (Nat.two_pow_pos 130) :=
+  @B32_37_suf_cma_tight
 
 theorem pinned_boundSeed_sep : ∀ [HashModel] {p1 p2 : Params}, p1.valid = true → p2.valid = true →
     p1 ≠ p2 → ∀ (seed : Bytes),
@@ -251,12 +265,26 @@ theorem pinned_B34_37C_suf_cma_uniform_pub : ∀ {seed : Bytes}, seed.length = 1
       ofFrac (4 * Q + 861) (2 ^ 128) (Nat.two_pow_pos 128) :=
   @B34_37C_suf_cma_uniform_pub
 
+theorem pinned_B34_37C_suf_cma_uniform_pub_tight : ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {maxWotsCtr maxMsgCtr Q q : Nat}, maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 →
+    q ≤ 2 ^ 34 → ∀ (A : Bytes → Adv Q q),
+    prob (sufCmaGameUniformPub B34_37C seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
+      ofFrac (13 * Q + 3441) (2 ^ 130) (Nat.two_pow_pos 130) :=
+  @B34_37C_suf_cma_uniform_pub_tight
+
 theorem pinned_B32_37_suf_cma_uniform_pub : ∀ {seed : Bytes}, seed.length = 16 →
     ∀ {maxWotsCtr maxMsgCtr Q q : Nat}, maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 →
     q ≤ 2 ^ 32 → ∀ (A : Bytes → Adv Q q),
     prob (sufCmaGameUniformPub B32_37 seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
       ofFrac (4 * Q + 853) (2 ^ 128) (Nat.two_pow_pos 128) :=
   @B32_37_suf_cma_uniform_pub
+
+theorem pinned_B32_37_suf_cma_uniform_pub_tight : ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {maxWotsCtr maxMsgCtr Q q : Nat}, maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 →
+    q ≤ 2 ^ 32 → ∀ (A : Bytes → Adv Q q),
+    prob (sufCmaGameUniformPub B32_37 seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
+      ofFrac (13 * Q + 3409) (2 ^ 130) (Nat.two_pow_pos 130) :=
+  @B32_37_suf_cma_uniform_pub_tight
 
 end Security
 end Fv

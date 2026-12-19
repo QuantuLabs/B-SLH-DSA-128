@@ -1,7 +1,7 @@
 import Fv.Theorems.Merkle
 import Fv.Theorems.Shape
 
-/-! # Folded tree tops and the node addresses of a climb (theorem groups a, b, d)
+/-! # Folded tree tops and the node addresses of a climb
 
 The climb through a schedule hashes level `t` at node `pos >> (b_1 + … + b_t)`, which for the schedule of
 SPEC "Tree shape" is `pos >> s(t)`. A folded top (`climbTop`) returns the two children of the top node:

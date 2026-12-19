@@ -416,7 +416,9 @@ SECURITY_THEOREMS = [
     "Fv.Security.pinned_rom_suf_cma_security_touchard",
     "Fv.Security.pinned_rom_suf_cma_security_rand_bind",
     "Fv.Security.pinned_B34_37C_suf_cma",
+    "Fv.Security.pinned_B34_37C_suf_cma_tight",
     "Fv.Security.pinned_B32_37_suf_cma",
+    "Fv.Security.pinned_B32_37_suf_cma_tight",
     "Fv.Security.pinned_boundSeed_sep",
     "Fv.Security.pinned_cross_set_forgery",
     "Fv.Security.pinned_sufCmaGame_faithful_complete",
@@ -426,7 +428,9 @@ SECURITY_THEOREMS = [
     "Fv.Security.pinned_rom_suf_cma_security_real_msg_ctr",
     "Fv.Security.pinned_rom_suf_cma_security_uniform_pub",
     "Fv.Security.pinned_B34_37C_suf_cma_uniform_pub",
+    "Fv.Security.pinned_B34_37C_suf_cma_uniform_pub_tight",
     "Fv.Security.pinned_B32_37_suf_cma_uniform_pub",
+    "Fv.Security.pinned_B32_37_suf_cma_uniform_pub_tight",
 ]
 
 

@@ -1,6 +1,6 @@
 import Fv.Theorems.Shape
 
-/-! # Addresses (theorem group a)
+/-! # Addresses
 
 On the domain allowed by the parameter limits, the 12-byte address encoding is injective; the nine
 roles (type 4 not used, type 9 for parameter binding) never share an encoding; the nodes of a tree,

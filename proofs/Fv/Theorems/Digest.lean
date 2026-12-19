@@ -1,6 +1,6 @@
 import Fv.Theorems.Adrs
 
-/-! # Digest inputs (theorem group c)
+/-! # Digest inputs
 
 The hash inputs are parsed unambiguously. Inputs of two roles differ in their type byte. The WOTS+C digest
 input `PK.seed ∥ ADRS(5) ∥ P_j ∥ counter` determines its key, the signed value and the counter, whatever the

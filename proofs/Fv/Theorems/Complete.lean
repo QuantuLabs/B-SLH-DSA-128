@@ -2,7 +2,7 @@ import Fv.Theorems.Parse
 import Fv.Theorems.Sets
 import Fv.Spec.Sign
 
-/-! # Completeness (theorem group g)
+/-! # Completeness
 
 For every hash interpretation, the model signer's signatures are accepted when its randomizer and message
 counter meet the zero-bits condition and its WOTS+C counters give accepted digests. -/

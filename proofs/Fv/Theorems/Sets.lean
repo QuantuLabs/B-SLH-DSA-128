@@ -1,7 +1,7 @@
 import Fv.Theorems.Shape
 import Fv.Spec.Sets
 
-/-! # Signature size (theorem group f)
+/-! # Signature size
 
 The size of a signature in the closed form of SPEC "Signature". The named sets of `verify/src/sets.rs`
 are checked in `Fv.Spec.Sets` (`Fv.Sets.checked`, generated from that file). -/

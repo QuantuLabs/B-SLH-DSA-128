@@ -1,6 +1,6 @@
 import Fv.Theorems.Basic
 
-/-! # Merkle trees (theorem group c)
+/-! # Merkle trees
 
 For any arity schedule. Completeness: from a leaf, the signer's authentication path climbs to the node
 above that leaf at the top of the tree. Binding: two different nodes that climb from the same position
