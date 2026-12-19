@@ -2992,6 +2992,35 @@ private theorem sampleWotsKeys_support {p : Params} (hv : p.Valid) {maxWotsCtr :
         · exact ⟨⟨j, g, be c0 4, hj, hg, hndK.1, be_length c0 4, by simpa [wctr_next] using hne0, hu0⟩, hdn0⟩)
       f gfn hnone hsome
 
+/-- With probability `1`, any successful outcome of `samplePubWithWotsCtr` satisfies both
+`ValidPubTable` and `ValidRejWots`. -/
+theorem prob_samplePubWithWotsCtr_valid {p : Params} (hv : p.Valid) {maxWotsCtr : Nat}
+    (hmax : maxWotsCtr ≤ 2 ^ 32) :
+    prob (samplePubWithWotsCtr p maxWotsCtr)
+      (fun
+        | none => True
+        | some (Y_pub, wctr, rejWots) =>
+          ValidPubTable p Y_pub wctr ∧ ValidRejWots p Y_pub wctr rejWots) = 1 := by
+  unfold samplePubWithWotsCtr
+  rw [prob_bind, ← expect_const (sampleMap (pubNonWotsDigAdrs p)) 1]
+  refine expect_congr (sampleMap (pubNonWotsDigAdrs p)) fun Y_base => ?_
+  have hsup := sampleWotsKeys_support hv hmax Y_base (wotsKeyPairs p) Y_base (fun _ _ _ => be 0 4) []
+    (wotsKeyPairs_nodup p)
+    (fun k hk => (mem_wotsKeyPairs p k.1 k.2).mp hk)
+    (fun _ _ => rfl)
+    (fun j g hj hg hnot => absurd ((mem_wotsKeyPairs p j g).mpr ⟨hj, hg⟩) hnot)
+    List.nodup_nil (by simp)
+    (fun opt => @ite NNQ
+      (match opt with
+       | none => True
+       | some (Y_pub, wctr, rejWots) =>
+         ValidPubTable p Y_pub wctr ∧ ValidRejWots p Y_pub wctr rejWots)
+      (Classical.propDecidable _) 1 0)
+    (fun _ => 1)
+    (ite_eq_left trivial)
+    (fun Y_pub wctr rejWots hpub hrej => ite_eq_left ⟨hpub, hrej⟩)
+  exact hsup.trans (expect_const _ 1)
+
 /-- **SUF-CMA bound with a uniformly sampled public table, real WOTS+C counter searches, and
 real message-digest counter searches**: the same bound
 `(3·Q + 2·p.hashCalls) / 2^128 + (Q + 1)·epsBin q p.h p.a p.k p.z` with no `ValidPubTable`

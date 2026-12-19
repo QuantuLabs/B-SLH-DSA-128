@@ -351,6 +351,24 @@ private theorem finishVerify_inv_real {p : Params} (hv : p.Valid) {seed skSeed :
           ⟨hndF, hdetF, fun kv hkv => hsubF kv (List.mem_cons_of_mem _ hkv),
            hall, fun u w hu => hext u w (hext1 u w hu), by unfold verify; rw [hvT]⟩)
 
+/-- Public wrapper of `finishVerify_inv_real` for reuse across game faithfulness proofs. -/
+theorem finishVerify_real_faithful {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+    (hseed : seed.length = 16) {Y_pub Y_sec : Adrs → Vector UInt8 32}
+    {wctr : Nat → Nat → Bytes → Bytes} (signed : List (Bytes × Vector UInt8 32))
+    (ctx msg sig : Bytes) (tbl : List (Bytes × Vector UInt8 32))
+    (hnd : (tbl.map Prod.fst).Nodup)
+    (hdet : ∀ kv ∈ tbl, detReal p seed skSeed Y_pub Y_sec wctr signed kv.1 = none) :
+    let det := detReal p seed skSeed Y_pub Y_sec wctr signed
+    prob (finishVerify p seed (pkRootY p Y_pub) det ctx msg sig tbl)
+      (fun vr =>
+        (vr.tblFinal.map Prod.fst).Nodup ∧
+        (∀ kv ∈ vr.tblFinal, det kv.1 = none) ∧
+        (∀ kv ∈ tbl, kv ∈ vr.tblFinal) ∧
+        (∀ u ∈ vr.logV, (totalLookup det vr.tblFinal u).isSome = true) ∧
+        (∀ u v, totalLookup det tbl u = some v → totalLookup det vr.tblFinal u = some v) ∧
+        vr.ok = @verify (tmpHashModel det vr.tblFinal) p (seed ++ pkRootY p Y_pub) ctx msg sig) = 1 :=
+  finishVerify_inv_real hv hseed signed ctx msg sig tbl hnd hdet
+
 /-! ## Real execution invariant of `runAdvReal` -/
 
 /-- Structural invariant maintained with probability 1 throughout `runAdvReal` (even when `badR = true`). -/

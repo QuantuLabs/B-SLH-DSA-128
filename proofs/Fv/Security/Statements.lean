@@ -4,6 +4,7 @@ import Fv.Security.Concrete
 import Fv.Security.Correctness
 import Fv.Security.EagerLazy
 import Fv.Security.UniformOracle
+import Fv.Security.UniformCorrectness
 
 /-! # Pinned statements and definitions
 
@@ -285,6 +286,43 @@ theorem pinned_B32_37_suf_cma_uniform_pub_tight : ∀ {seed : Bytes}, seed.lengt
     prob (sufCmaGameUniformPub B32_37 seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
       ofFrac (13 * Q + 3409) (2 ^ 130) (Nat.two_pow_pos 130) :=
   @B32_37_suf_cma_uniform_pub_tight
+
+theorem pinned_sufCmaGameUniformPub_faithful_complete : ∀ {p : Params}, p.Valid →
+    ∀ {seed : Bytes}, seed.length = 16 → ∀ {maxWotsCtr : Nat}, maxWotsCtr ≤ 2 ^ 32 →
+    ∀ (maxMsgCtr Q q : Nat) (A : Bytes → Adv Q q),
+    prob (sufCmaGameUniformPubFull p seed maxWotsCtr maxMsgCtr Q q A)
+      (fun
+        | none => True
+        | some (Y_pub, wctr, skSeed, Y_sec, st, vr) =>
+          UniformGameFaithfulAndComplete p seed Y_pub wctr skSeed Y_sec st vr) = 1 :=
+  @sufCmaGameUniformPub_faithful_complete
+
+theorem pinned_replayAdv_uniformPub_loses : ∀ {p : Params}, p.Valid →
+    ∀ {seed : Bytes}, seed.length = 16 → ∀ {maxWotsCtr : Nat}, maxWotsCtr ≤ 2 ^ 32 →
+    ∀ (maxMsgCtr : Nat) (ctx msg : Bytes),
+    prob (sufCmaGameUniformPub p seed maxWotsCtr maxMsgCtr 0 1 (fun _ => replayAdv ctx msg))
+      (· = true) = 0 :=
+  @replayAdv_uniformPub_loses
+
+theorem pinned_B34_37C_replayAdv_uniformPub_verifies_pos : ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {maxWotsCtr maxMsgCtr : Nat}, 1 ≤ maxWotsCtr → maxWotsCtr ≤ 2 ^ 32 →
+    1 ≤ maxMsgCtr → maxMsgCtr ≤ 2 ^ 32 → ∀ {ctx msg : Bytes}, ctx.length ≤ 255 →
+    (0 : NNQ) < prob (sufCmaGameUniformPubFull B34_37C seed maxWotsCtr maxMsgCtr 0 1 (fun _ => replayAdv ctx msg))
+      (fun
+        | none => False
+        | some (_, _, _, _, st, vr) =>
+          vr.ok = true ∧ isFreshForgery st.entries st.ctx st.msg st.sig = false) :=
+  @B34_37C_replayAdv_uniformPub_verifies_pos
+
+theorem pinned_B32_37_replayAdv_uniformPub_verifies_pos : ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {maxWotsCtr maxMsgCtr : Nat}, 1 ≤ maxWotsCtr → maxWotsCtr ≤ 2 ^ 32 →
+    1 ≤ maxMsgCtr → maxMsgCtr ≤ 2 ^ 32 → ∀ {ctx msg : Bytes}, ctx.length ≤ 255 →
+    (0 : NNQ) < prob (sufCmaGameUniformPubFull B32_37 seed maxWotsCtr maxMsgCtr 0 1 (fun _ => replayAdv ctx msg))
+      (fun
+        | none => False
+        | some (_, _, _, _, st, vr) =>
+          vr.ok = true ∧ isFreshForgery st.entries st.ctx st.msg st.sig = false) :=
+  @B32_37_replayAdv_uniformPub_verifies_pos
 
 end Security
 end Fv
