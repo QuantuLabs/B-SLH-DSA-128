@@ -15,7 +15,7 @@ fraction equals the exact Binomial formula:
     epsBin(q, h, a, k, z) = 2^(−z) · Σ_{g = 0}^q C(q, g) · (2^(−h))^g · (1 − 2^(−h))^(q − g)
                                      · (1 − (1 − 2^(−a))^g)^k.
 
-The Poisson approximation of `docs/SECURITY.md` and `tools/params.py` is NOT a universal upper bound on
+The Poisson approximation of `docs/SECURITY.md` and `scripts/params.py` is NOT a universal upper bound on
 `epsBin` (proved by the counterexample `q = 2, h = 1, a = 1, k = 1, z = 0`, where `epsBin = 7/16 > 19/48 >
 1 − e^(−1/2) = epsPois`). Instead, we prove an unconditional, exact algebraic upper bound via Stirling
 numbers of the second kind `S(k, j)` (the Touchard polynomial `E_{Z ~ Pois(q/2^h)}[Z^k]`):
@@ -1257,7 +1257,7 @@ theorem epsTouchard_mono {q1 q2 h a k z : Nat} (hq : q1 ≤ q2) :
 
 /-! ## Part 2D: Poisson is not a universal upper bound on the Binomial average -/
 
-/-- Counterexample showing the Poisson approximation of `docs/SECURITY.md` and `tools/params.py` is
+/-- Counterexample showing the Poisson approximation of `docs/SECURITY.md` and `scripts/params.py` is
 NOT a universal upper bound on the exact Binomial average `epsBin`:
 for `q = 2, h = 1, a = 1, k = 1, z = 0`, `epsBin = 7/16 = 0.4375`, while
 `epsPois = 1 − e^(−1/2) < 1/2 − 1/8 + 1/48 = 19/48 = 0.39583… < 7/16`. -/
