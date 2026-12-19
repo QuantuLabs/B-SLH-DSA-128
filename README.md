@@ -193,15 +193,17 @@ only from the same paths with the same toolchain; its size and compute units do 
 
 ## Lean proofs
 
-`proofs/` holds a Lean 4 development: an executable specification of verification; theorems about it
-(hash inputs never repeat within a key, accepted WOTS+C digits never dominate one another, a forgery on
-a chain, a tree or a FORS key contains a hash collision, parsing, hash-call counts, completeness of the
-signer); a forgery-extraction theorem, an exact count of the FORS+C event and a random-oracle bound
-for an idealised single-user game; and proofs that parts of the Rust verifier, translated to Lean by
-Charon and Aeneas, compute the specification without panicking. The development checks specification
-v0.2 and its Rust verifier; v0.3 adds the parameter binding, a tuned verifier and other parameter sets,
-and the proofs are being carried to it. [LEAN.md](LEAN.md) lists what is proved, what is assumed and
-what is not covered.
+`proofs/` holds a Lean 4 development, rebuilt and checked by `python3 proofs/scripts/check.py`. It
+transcribes verification as an executable specification, replayed on the test vectors, and proves for
+every hash function that hash inputs never repeat within a key, that chains, trees, FORS openings and
+the parameter binding bind their values, and that the specified signer is complete. The Rust verifier,
+translated to Lean by Charon and Aeneas, never panics, and with B34_37C or B32_37 it returns exactly the
+specification's result, on every input. In a game where SHA-256 is a random oracle, an adversary with
+Q hash queries and at most 2^34 signing queries outputs a new accepted B34_37C (context, message,
+signature) triple with probability at most (13Q + 3441)/2^130, about 126.3 bits. [LEAN.md](LEAN.md)
+states each theorem, what the proofs trust (the Lean kernel, the translation, a model of the SHA-256
+syscall) and what they leave out: several keys, quantum adversaries, SHA-256's own structure,
+HMAC-SHA-256, and hedged signing of one message twice.
 
 ## Status
 

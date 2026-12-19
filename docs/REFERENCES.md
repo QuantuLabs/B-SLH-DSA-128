@@ -155,8 +155,8 @@ Hülsing, Kudinov. ASIACRYPT 2022, pp. 3–33. <https://doi.org/10.1007/978-3-03
   Security Proof for SPHINCS+, Formally Verified", ASIACRYPT 2024, pp. 35–67,
   <https://doi.org/10.1007/978-981-96-0894-2_2>.
 - Relation: the proof that a reduction for this scheme would extend. No reduction covers this
-  scheme ([SECURITY](SECURITY.md#10-what-is-not-claimed)); the Lean proofs of this repository
-  cover an idealised game ([LEAN.md](../LEAN.md)).
+  scheme ([SECURITY](SECURITY.md#10-what-is-not-claimed)); the Lean bound of this repository holds
+  in the random-oracle model, for one key ([LEAN.md](../LEAN.md#security-bound)).
 
 ### SPHINCS+C: Compressing SPHINCS+ With (Almost) No Cost
 Hülsing, Kudinov, Ronen, Yogev. IEEE S&P 2023, pp. 1435–1453.
@@ -299,8 +299,9 @@ Ethereum Foundation. <https://github.com/ethereum/lean-sphincs> (commit 6d62508)
   permutation model) with a Lean proof. "Under audit ... Do not use in production."
 - Its security model counts bits as Kudinov, Wagner and Wambsgans, "The Exact Bit Security of
   Hash-Based Signatures", 2026, <https://eprint.iacr.org/2026/2626>.
-- Relation: compared in [LEAN.md](../LEAN.md), which pins commit da3cf13; the README figures are
-  the same at 6d62508. A different trade-off: a low signing limit and Keccak-256 for the EVM.
+- Relation: its bits are counted in another model, and in another way, than the random-oracle bound of
+  this repository ([LEAN.md](../LEAN.md#security-bound)), so the two figures do not compare. A
+  different trade-off: a low signing limit and Keccak-256 for the EVM.
 
 ## 5. Solana
 

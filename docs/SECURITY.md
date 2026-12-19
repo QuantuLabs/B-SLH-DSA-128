@@ -245,8 +245,8 @@ address ([REFERENCES](REFERENCES.md#multi-target-attacks)).
 - The Lean development proves that the encoding is injective on valid parameters, that different types
   never share an address, and that distinct (address, payload) pairs give distinct hash inputs
   (section 9.6).
-- Type 9, the parameter binding, is outside that proof. Its type byte differs from that of every other
-  call, so its input differs from all of theirs.
+- The proof covers type 9, the parameter binding: its input differs from every other hash input, and it
+  determines PK.seed and the parameter set.
 
 ### 5.5 No padding block
 
@@ -540,15 +540,17 @@ panic.
 
 ### 9.6 Lean proofs
 
-[LEAN.md](../LEAN.md) lists every theorem, assumption and gap. The development checks specification v0.2
-and its Rust verifier. Specification v0.3 adds the parameter binding (type 9, and PK.seed′ in place of
-PK.seed in every other hash) and the two sets of this release. The proofs are being carried to v0.3; the
-verifier of this release already translates to Lean with Charon and Aeneas without error.
+[LEAN.md](../LEAN.md) states every theorem cited here, what the proofs trust and what they leave out.
+`python3 proofs/scripts/check.py` rebuilds the development and checks it.
 
-Machine-checked, for specification v0.2:
+Machine-checked, for every hash function unless stated:
 
 - hash inputs: the 12-byte address encoding is injective on valid parameters, different types never share
-  an address, and distinct (address, payload) pairs give distinct inputs;
+  an address, distinct (address, payload) pairs give distinct inputs, and the parameter-binding input
+  differs from every other input;
+- parameter binding: distinct valid sets have distinct encodings; a key's signature accepted under another
+  valid set yields a collision of the two binding inputs or a second preimage of PK.root (a deterministic
+  statement, with no probability);
 - WOTS+C: two accepted digit vectors, one at most the other on every digit, are equal;
 - trees: two different nodes or paths that climb to the same node or folded top contain a hash collision,
   for any schedule of arities; two different FORS signatures of one digest and instance that give the same
@@ -559,31 +561,39 @@ Machine-checked, for specification v0.2:
   with a key-determined hash input, a preimage of a WOTS or FORS value, or the FORS+C event; the average
   probability of that event over uniform transcripts is exactly ε(q) of section 3, with a closed-form
   upper bound;
-- a random-oracle bound for an idealised game (one user, classical adversary, deterministic signing with
-  an ideal R): an adversary with Q oracle queries and q signing queries outputs a new accepted (context,
-  message, signature) triple with probability at most (3Q + 2·hashCalls)·2^−128 + (Q + 1)·ε(q);
-- refinement of the Rust code translated by Charon and Aeneas: parameter validation, signature length,
-  hash count, tree height, address writing, digest bit extraction, and digit sums for the Winternitz bases
-  whose lgw does not divide 64, never panic and compute the specification.
+- the Rust verifier, translated by Charon and Aeneas: on every input it terminates without panic or
+  integer overflow and returns the result of the specification's verification for the parameter set it is
+  given (false for a parameter encoding that is not canonical); with B34_37C or B32_37 it returns exactly
+  the specification's result;
+- a random-oracle bound, for one key and a classical adversary: in a game where SHA-256 is a random
+  oracle, the public key comes from the real WOTS+C counter searches and the signer draws a uniform R per
+  new (context, message) and runs the real message-counter search, an adversary with Q hash queries and
+  q signing queries outputs a new accepted (context, message, signature) triple with probability at most
+  (3Q + 2·hashCalls)·2^−128 + (Q + 1)·ε(q). For B34_37C at q ≤ 2^34 this is at most (13Q + 3441)·2^−130,
+  about 126.3 bits per hash query proved in this model, against about 127.8 estimated for the best known
+  attack (section 1); B32_37 has 3409 in place of 3441, at q ≤ 2^32.
 
 Not machine-checked:
 
-- the parameter binding, the two sets and the verifier of this release, until the proofs reach v0.3;
-- the main loops of the Rust verifier (chains, tree climbs, layers, message digest) and its digit sums for
-  lgw = 4, the base of both sets, against the specification; tests and the differential run cover them;
-- that the idealised game bounds the scheme with its counter searches run in full;
-- several users, quantum adversaries, the internal structure of SHA-256, hedged signing, HMAC-SHA-256 as a
-  PRF, and message binding;
-- faults and side channels, the signer, the SBF build and the program;
 - that the Lean transcription of the specification says what SPEC says, which rests on reading and on the
-  replay of the vectors.
+  replay of the vectors; that Charon and Aeneas translate the verifier faithfully; that `sol_sha256`
+  computes SHA-256 of its inputs, as the hand-written model of the two hash functions of the verifier says;
+- that the bound applies to the Rust verifier: an argument that composes the refinement, which holds for
+  every hash function, with the bound, not one theorem;
+- the number of hash calls that the Rust verifier makes, which the tests count;
+- in the bound: SHA-256 itself rather than a random oracle, several users, quantum adversaries,
+  HMAC-SHA-256 in place of a uniform R, a hedged signer that signs one (context, message) twice, and the
+  failure of a counter search (the game counts a failed WOTS+C search as a loss, and its signer refuses a
+  message when the message counter runs out instead of moving to the next `outer`);
+- faults and side channels, message binding, the signer, the SBF build and the program.
 
 ## 10. What is not claimed
 
 - Not FIPS 205, and not a parameter set of FIPS 205 or of SP 800-230. Not FIPS-validated: no algorithm or
   module validation, no interoperability with SLH-DSA implementations.
-- No proof of security. The figures of sections 1 to 4 are heuristic estimates, as for the parameters of
-  SLH-DSA. No reduction covers this scheme; the Lean bound covers an idealised game for v0.2.
+- No proof of security in the standard model. The figures of sections 1 to 4 are heuristic estimates, as
+  for the parameters of SLH-DSA. No reduction covers this scheme; the Lean bound (section 9.6) holds in the
+  random-oracle model, for one key, with an ideal randomiser.
 - No proof in the quantum random-oracle model, and none for several users.
 - No strong unforgeability. Hedged signing gives a new valid signature each time a message is signed, so
   replay protection must rest on a nonce or a sequence number in the signed message, never on the
