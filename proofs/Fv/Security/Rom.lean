@@ -1,10 +1,15 @@
 import Fv.Security.HonestY
 
-/-! # Strong unforgeability (SUF-CMA) of B-SLH-DSA-128 in the Random Oracle Model
+/-! # Strong unforgeability (SUF-CMA) of B-SLH-DSA-128 in a fixed-table game
 
 Formalizes an adaptive SUF-CMA adversary `Adv Q q` making at most `Q` hash oracle queries and at most
-`q` deterministic signing queries against B-SLH-DSA-128 (`Fv.verify`, `Fv.sign`, `Fv.pkRoot`), with
-SHA-256 modelled as a lazily sampled random oracle (`sufCmaGame`).
+`q` deterministic signing queries against B-SLH-DSA-128 (`Fv.verify`, `Fv.sign`, `Fv.pkRoot`) in the game
+`sufCmaGame`. Its oracle is not a random oracle at the honest public inputs (`PK.seed′`, WOTS public keys,
+tree and FORS nodes, WOTS+C digests, hence `PK.root`): there its values are a table `Y_pub` fixed before
+the adversary, and the bounds hold for every `Y_pub` with `ValidPubTable`. Its values at the secret inputs
+are uniform, and every other input is sampled lazily. The signer programs pre-sampled digests with the
+zero bits at counter 0. The random-oracle statement, with uniform public values and the real counter
+searches, is `rom_suf_cma_security_uniform_pub` (`Fv.Security.UniformOracle`).
 
 Main results:
 - `rom_suf_cma_security`:
@@ -17,7 +22,7 @@ Main results:
 Each of the four events is bounded directly in pure Lean 4 core:
 1. `BadR` (a fresh signing randomizer `R_s` hits a prior adversary hash query on that `(ctx, msg)`):
    `≤ Q / 2^128` via a potential function over remaining unsigned hash queries (`Fv.msgInput_inj`);
-2. `BadSecret` (Identical-Until-Bad coupling between the real lazy-RO game and the decoupled ideal game,
+2. `BadSecret` (Identical-Until-Bad coupling between the real game and the decoupled ideal game,
    subsuming both `WotsPreimage` and `ForsPreimage`): `≤ (Q + p.hashCalls) / 2^128` via
    `sampleMap_split`, `expect_swap`, and `prob_hidden_hit_le`;
 3. `TargetCollision` (Event (a) of `Fv.Security.suf_cma_extraction`): `≤ (Q + p.hashCalls) / 2^128`
@@ -201,7 +206,7 @@ structure VerifyOutcome where
   tblPre : List (Bytes × Vector UInt8 32)
   logV : List Bytes
 
-/-- Complete verification phase (v0.3): checks `verifyGuard`, reads the step-0 derived seed
+/-- Complete verification phase: checks `verifyGuard`, reads the step-0 derived seed
 `PK.seed′ = Trunc16(H(PK.seed ∥ ADRS(9) ∥ ENC))`, lazily evaluates the Type-6 message digest
 input `u0` once (recording `tblPre`, which holds at most `Q + 1` fresh draws), and then runs
 `evalVerify` with fuel `p.hashCalls − 2`. -/
@@ -502,7 +507,7 @@ def lookupExposed (p : Params) (seed : Bytes) (Y_pub Y_exp : Adrs → Vector UIn
   | some a => some (combineY Y_pub Y_exp a)
   | none => none
 
-/-- Deterministic pre-table lookup for the real lazy-RO game (`lookupHonest` then `signed`). -/
+/-- Deterministic pre-table lookup for the real game (`lookupHonest` then `signed`). -/
 def detReal (p : Params) (seed skSeed : Bytes) (Y_pub Y_sec : Adrs → Vector UInt8 32)
     (wctr : Nat → Nat → Bytes → Bytes) (signed : List (Bytes × Vector UInt8 32)) (x : Bytes) :
     Option (Vector UInt8 32) :=
@@ -518,10 +523,10 @@ def detIdeal (p : Params) (seed : Bytes) (Y_pub Y_exp : Adrs → Vector UInt8 32
   | some v => some v
   | none => lookupAssoc signed x
 
-/-- Real lazy-RO execution of adversary `A`: answers hash queries with `lookupHonest`, `signed`,
-and lazily sampled `tbl`; answers deterministic signing queries with fresh uniform `R_s` and the
-next valid signing digest from `remDs` (remaining consistent with `tbl` if `R_s` collides with an
-earlier hash query). -/
+/-- Real execution of adversary `A` in the fixed-table game: answers hash queries with `lookupHonest`
+(the tables `Y_pub` and `Y_sec`), `signed`, and lazily sampled `tbl`; answers deterministic signing
+queries with fresh uniform `R_s` and the next valid signing digest from `remDs` (if `R_s` collides with
+an earlier hash query, it keeps the value in `tbl` and refuses when that value lacks the zero bits). -/
 def runAdvReal (p : Params) (seed skSeed : Bytes) (Y_pub Y_sec : Adrs → Vector UInt8 32)
     (wctr : Nat → Nat → Bytes → Bytes) :
     ∀ {Q q : Nat}, Adv Q q →
@@ -616,10 +621,12 @@ def realInner (p : Params) (seed skSeed : Bytes) (Y_pub Y_sec : Adrs → Vector 
       (detReal p seed skSeed Y_pub Y_sec wctr st.signed) st.ctx st.msg st.sig st.tbl) fun vr =>
   .pure (vr.ok && isFreshForgery st.entries st.ctx st.msg st.sig)
 
-/-- Complete real SUF-CMA game in the Random Oracle Model: samples `q` valid signing digests `Ds`,
-the 16-byte secret seed `skSeed`, and independent random-oracle outputs `Y_sec` on all secret
-addresses, runs the adaptive adversary `A pk`, verifies its forgery under the same lazy random oracle,
-and returns `true` iff `Fv.verify` accepts and `(ctx*, msg*, sig*)` was never returned by the signer. -/
+/-- The fixed-table SUF-CMA game: the oracle's values at the honest public inputs are the table `Y_pub`,
+a parameter fixed before the adversary. The game samples `q` signing digests `Ds` with the zero bits
+(programmed at counter 0), the 16-byte secret seed `skSeed`, and uniform values `Y_sec` at all secret
+addresses, answers every other input lazily with uniform values, runs the adaptive adversary `A pk`,
+verifies its forgery with the same oracle, and returns `true` iff `Fv.verify` accepts and
+`(ctx*, msg*, sig*)` was never returned by the signer. -/
 def sufCmaGame (p : Params) (seed : Bytes) (Y_pub : Adrs → Vector UInt8 32)
     (wctr : Nat → Nat → Bytes → Bytes) (Q q : Nat) (A : Bytes → Adv Q q) : Dist Bool :=
   .bind (unifValidDigests p q) fun Ds =>
@@ -2539,9 +2546,9 @@ private theorem expect_ideal_badSec_le {p : Params} (hv : p.Valid) {seed : Bytes
   simp only [Nat.mul_one, Nat.one_mul]
   exact Nat.mul_le_mul_right _ (by omega)
 
-/-! ## Step 4: Complete SUF-CMA security theorems in the Random Oracle Model -/
+/-! ## Step 4: SUF-CMA bounds for the fixed-table game -/
 
-/-- **SUF-CMA security of B-SLH-DSA-128 in the Random Oracle Model (Binomial FORS+C bound)**:
+/-- **SUF-CMA bound for B-SLH-DSA-128 in the fixed-table game `sufCmaGame` (Binomial FORS+C bound)**:
 for every valid parameter set `p` (`d = 1` or `d = 2`, mixed arity, folded tops, counter-last digest),
 every 16-byte `PK.seed`, every public table `Y_pub` and valid deterministic WOTS+C counter function
 `wctr`, and every adaptive adversary `A` making at most `Q` hash oracle queries and at most `q`
@@ -2695,7 +2702,7 @@ theorem rom_suf_cma_security {p : Params} (hv : p.Valid) {seed : Bytes} (hseed :
   rw [expect_add, expect_const, expect_mul_left, expect_unifValidDigests_fixedProb hv q]
   exact le_refl _
 
-/-- **SUF-CMA security of B-SLH-DSA-128 in the Random Oracle Model (Touchard upper bound)**:
+/-- **SUF-CMA bound for B-SLH-DSA-128 in the fixed-table game `sufCmaGame` (Touchard upper bound)**:
 unconditional closed-form polynomial bound obtained by chaining `rom_suf_cma_security` with
 `fors_binomial_le_touchard`. -/
 theorem rom_suf_cma_security_touchard {p : Params} (hv : p.Valid) {seed : Bytes}
@@ -2749,15 +2756,17 @@ private theorem validPubTable_setBindDigest {p : Params} {Y_pub : Adrs → Vecto
   have h0 := hpub j hj g hg
   simpa [hP j g, setBindDigest] using h0
 
-/-- Variant of `sufCmaGame` that explicitly samples the v0.3 step-0 seed-derivation oracle output
-`H(PK.seed ∥ ADRS(9) ∥ ENC)` uniformly from `unifDigestVec` inside the game. -/
+/-- Variant of `sufCmaGame` that samples the step-0 seed-derivation oracle output
+`H(PK.seed ∥ ADRS(9) ∥ ENC)` uniformly from `unifDigestVec` inside the game; the rest of `Y_pub` stays
+fixed. -/
 def sufCmaGameRandBind (p : Params) (seed : Bytes) (Y_pub : Adrs → Vector UInt8 32)
     (wctr : Nat → Nat → Bytes → Bytes) (Q q : Nat) (A : Bytes → Adv Q q) : Dist Bool :=
   .bind unifDigestVec fun vBind =>
     sufCmaGame p seed (setBindDigest Y_pub vBind) wctr Q q A
 
-/-- **SUF-CMA security with uniformly sampled seed-derivation oracle output**: explicitly drawing
-`H(PK.seed ∥ ADRS(9) ∥ ENC) ← unifDigestVec` inside the ROM game satisfies the exact same bound
+/-- **SUF-CMA bound with a uniformly sampled seed-derivation oracle output**: drawing
+`H(PK.seed ∥ ADRS(9) ∥ ENC) ← unifDigestVec` inside the fixed-table game, the rest of `Y_pub` fixed
+under `ValidPubTable`, satisfies the same bound
 `(3·Q + 2·p.hashCalls) / 2^128 + (Q + 1)·epsBin q p.h p.a p.k p.z`. -/
 theorem rom_suf_cma_security_rand_bind {p : Params} (hv : p.Valid) {seed : Bytes}
     (hseed : seed.length = 16) {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}

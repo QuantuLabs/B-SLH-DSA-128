@@ -9,12 +9,12 @@ functions here are those buffer operations on byte strings: `writeAt` (a write t
 `setB7`/`setB8` (the ADRS writers, proved equal to the extracted ones in `Fv.Refine.Adrs`), `put` (the
 16-byte copy) and `hashTo`, the one hash primitive of the loops.
 
-**Contract of the hash primitive** (`hash_to(input, out, o)`, from `hash::sha256_into`): it reads exactly
-`input`, a prefix of one buffer, evaluates SHA-256 once on it, writes the 32-byte digest to
-`out[o..o + 32]` and leaves every other byte of `out` as it was; `o + 32 ≤ out.len`. `out` is another buffer
-than the one `input` is taken from (the Rust borrows make them distinct), so the input is never overwritten
-while it is read. `hashTo` is that contract; with `Fv.HashModel` for SHA-256 it is what the extracted
-`sha256_into` computes (`Fv/Extracted/FunsExternal.lean`). -/
+**Contract of the hash primitive** (`hash_to(input, out, o)`, as `hash::sha256_to(parts, out, o)` does
+with the concatenation of its parts as `input`): it evaluates SHA-256 once on `input`, writes the 32-byte
+digest to `out[o..o + 32]` and leaves every other byte of `out` as it was; `o + 32 ≤ out.len`. `out` is
+another buffer than the ones `input` is taken from (the Rust borrows make them distinct), so the input is
+never overwritten while it is read. `hashTo` is that contract; with `Fv.HashModel` for SHA-256 it is what
+the model of `hash.sha256_to` in `Fv/Extracted/FunsExternal.lean` computes. -/
 
 namespace Fv.Loop
 

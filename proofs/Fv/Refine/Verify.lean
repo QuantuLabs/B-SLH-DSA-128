@@ -16,7 +16,8 @@ and signature, under any `[HashModel]` for the two hash primitives `hash::sha256
 - `verify_refines_valid`, `verify_rejects_invalid`, `verify_rejects_long_ctx`, `verify_rejects_wrong_len`:
   direct corollaries covering rejection of invalid parameters, overlong contexts, and wrong signature lengths.
 - `verify_accept_hash_calls`: whenever `slh_dsa_fv.verify` accepts (`ok true`), the specification's hash-call
-  trace length equals `(toSpec rp).hashCalls` and `rp.hash_calls` returns that exact count.
+  trace length equals `(toSpec rp).hashCalls` and `rp.hash_calls` returns that exact count. This counts the
+  hash inputs of `Fv.verifyT`, not the calls the Rust code makes; those are tested, not proved.
 - `sets_set_spec`, `sets_B34_37C_spec`, `sets_B32_37_spec`, `sets_TOY_A_spec` .. `sets_TOY_D_spec`,
   `sets_ALL_spec`, `sets_TOYS_spec`, `verify_refines_B34_37C`, `verify_refines_B32_37`: exact refinement
   of every constant and helper in `verify/src/sets.rs`. -/
@@ -987,7 +988,8 @@ theorem verify_rejects_wrong_len [HashModel] (rp : slh_dsa_fv.Params) (pk : Arra
 
 /-- Whenever `slh_dsa_fv.verify` accepts (`ok true`), the parameters are canonical and valid, the
 specification's hash-call trace has exact length `(toSpec rp).hashCalls`, and `rp.hash_calls` returns
-that exact count. -/
+that exact count. The count is that of the specification's trace (`Fv.verifyT`), not of the calls the
+Rust code makes: those are counted by the tests with the vectors (feature `count`), not proved. -/
 theorem verify_accept_hash_calls [HashModel] (rp : slh_dsa_fv.Params) (pk : Array U8 32#usize)
     (ctx msg sig : Slice U8) (hacc : slh_dsa_fv.verify rp pk ctx msg sig = ok true) :
     canonical rp = true ∧

@@ -13,7 +13,9 @@ wrapping the Solana `sol_sha256` syscall (or the `sha2` crate on host). Here:
   `usize` or `o + 32 > out.len()`).
 
 `Fv.HashModel` is a class argument, not an assumption: every theorem about the extracted code holds for
-any interpretation of SHA-256, as the theorems of `Fv` do. -/
+any interpretation of SHA-256, as the theorems of `Fv` do. The two definitions below are a model of the
+Rust functions, written by hand: that `sol_sha256` and the `sha2` crate behave this way is trusted, not
+proved, and the three theorems here are properties of the model. -/
 
 open Aeneas Aeneas.Std Result WP
 

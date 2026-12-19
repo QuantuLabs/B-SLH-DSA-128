@@ -6,7 +6,8 @@ import Fv.Theorems.Fors
 
 Proves total correctness of `bin_levels_loop`, `bin_levels`, `climb_bin_tail`, `climb_loop`, `climb`,
 `fors_tree15`, `fors_tree`, and `layer` of `verify/src/lib.rs` against `Fv.climb`, `Fv.climbTop`,
-`Fv.forsTops`, and `Fv.layers` for every valid parameter set. -/
+`Fv.forsTops`, and `Fv.layers`, under range and buffer hypotheses that the calls from `verify` meet (the
+proof of `Fv.Refine.verify_refines` discharges them). -/
 
 open Aeneas Aeneas.Std Result WP
 
@@ -487,8 +488,9 @@ theorem climb_loop_spec [HashModel] (seed pre23 : Bytes) (adrs : Nat → Nat →
     rfl
 
 /-- `climb` never panics for any valid schedule (`q ≤ n < 256`, `pos < 2^32`, `so + 16*(n + 2*q) ≤ sig.length`,
-`o + 32 ≤ out.length`), preserves bytes `0..23` of both halves of `xy`, and writes a 16-byte (`n = 0`) or
-32-byte (`n > 0`) block at `out[o..]` whose first 16 bytes equal `Fv.climb` over `Fv.sched (n + q) q`. -/
+`o + 32 ≤ out.length`), preserves bytes `0..23` of both halves of `xy`, and writes a block of 16 to 32 bytes
+at `out[o..]` whose first 16 bytes equal `Fv.climb` over `Fv.sched (n + q) q`; its other bytes are not
+specified. -/
 theorem climb_spec [HashModel] (seed pre23 : Bytes) (adrs : Nat → Nat → Adrs)
     (hadrs : adrsPre adrs seed pre23) (leaf : Bytes) (hleaf : leaf.length = 16)
     (xy : Array U8 152#usize) (sig : Slice U8) (so : Usize) (pos : U64) (q n : Usize)

@@ -1,10 +1,10 @@
 import Fv.Security.Rom
 import Fv.Spec.Sets
 
-/-! # Concrete kernel-checked security bounds for the v0.3 production parameter sets
+/-! # Concrete kernel-checked security bounds for the production parameter sets
 
 Proves by kernel evaluation (`decide` on exact `Nat` Touchard/Stirling numerators) that for both
-v0.3 production parameter sets in `Fv/Spec/Sets.lean` (`verify/src/sets.rs`) at their signature
+production parameter sets in `Fv/Spec/Sets.lean` (`verify/src/sets.rs`) at their signature
 budgets (and at `2×` and `4×` budget degradation matching `tools/params.py --named`):
 
 - `B34_37C` (`q ≤ 2^34`, `h = (13, 22)`, `k = 8`, `a = 15`, `z = 19`, `hashCalls = 430`):
@@ -12,15 +12,18 @@ budgets (and at `2×` and `4×` budget degradation matching `tools/params.py --n
   - combined per-query bound `2^(−128) + epsBin q ≤ 600193 / 2^147` (≈ 127.805 bits; `params.py`: 127.81 bits);
   - degradation: `epsBin (2^35) ≤ 4140 / 2^139 ≤ 2^(−126)` (≈ 126.985 bits),
     `epsBin (2^36) ≤ 89918 / 2^139 ≤ 2^(−122)` (≈ 122.544 bits);
-  - SUF-CMA advantage `≤ (13·Q + 3441) / 2^130 ≤ (4·Q + 861) / 2^128` (accounting for all 430 calls
-    including the v0.3 step-0 seed-derivation call).
+  - SUF-CMA advantage in the fixed-table game `sufCmaGame` `≤ (13·Q + 3441) / 2^130 ≤ (4·Q + 861) / 2^128`
+    (accounting for all 430 calls including the step-0 seed-derivation call).
 - `B32_37` (`q ≤ 2^32`, `h = (12, 21)`, `k = 8`, `a = 15`, `z = 19`, `hashCalls = 426`):
   - `epsBin q ≤ epsTouchard (2^32) = 75905 / 2^147 ≤ 2^(−130) < 2^(−128)` (≈ 130.788 bits; `params.py` binomial: 130.788624 bits);
   - combined per-query bound `2^(−128) + epsBin q ≤ 600193 / 2^147` (≈ 127.805 bits; `params.py`: 127.81 bits);
   - degradation: `epsBin (2^33) ≤ 4140 / 2^139 ≤ 2^(−126)` (≈ 126.985 bits),
     `epsBin (2^34) ≤ 89918 / 2^139 ≤ 2^(−122)` (≈ 122.544 bits);
-  - SUF-CMA advantage `≤ (13·Q + 3409) / 2^130 ≤ (4·Q + 853) / 2^128` (accounting for all 426 calls
-    including the v0.3 step-0 seed-derivation call). -/
+  - SUF-CMA advantage in the fixed-table game `sufCmaGame` `≤ (13·Q + 3409) / 2^130 ≤ (4·Q + 853) / 2^128`
+    (accounting for all 426 calls including the step-0 seed-derivation call).
+
+The same bounds for the random-oracle game `sufCmaGameUniformPub` are `B34_37C_suf_cma_uniform_pub` and
+`B32_37_suf_cma_uniform_pub` (`Fv.Security.UniformOracle`). -/
 
 namespace Fv
 namespace Security
@@ -298,16 +301,20 @@ theorem B32_37_fors_4Q_cap {q : Nat} (hq : q ≤ 2 ^ 34) :
   rw [h, hnum, hexp]
   exact le_refl _
 
-/-- Combined FORS+C cap certificate for both v0.3 production parameter sets of `verify/src/sets.rs`. -/
+/-- Combined FORS+C cap certificate for both production parameter sets of `verify/src/sets.rs`. -/
 theorem all_production_sets_fors_cap :
     (∀ q ≤ 2 ^ 34, epsBin q B34_37C.h B34_37C.a B34_37C.k B34_37C.z ≤ ofFrac 1 (2 ^ 130) (Nat.two_pow_pos 130)) ∧
     (∀ q ≤ 2 ^ 32, epsBin q B32_37.h B32_37.a B32_37.k B32_37.z ≤ ofFrac 1 (2 ^ 130) (Nat.two_pow_pos 130)) :=
   ⟨fun _ hq => B34_37C_fors_cap hq,
    fun _ hq => B32_37_fors_cap hq⟩
 
-/-! ## Concrete end-to-end ROM SUF-CMA bounds for `B34_37C` and `B32_37` -/
+/-! ## Fixed-table SUF-CMA bounds for `B34_37C` and `B32_37`
 
-/-- `B34_37C` (`q ≤ 2^34`, `hashCalls = 430`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 861) / 2^128`. -/
+These are bounds for `sufCmaGame`, worst case over the public table `Y_pub`; the random-oracle statements
+are `*_suf_cma_uniform_pub` in `Fv.Security.UniformOracle`. -/
+
+/-- `B34_37C` (`q ≤ 2^34`, `hashCalls = 430`): adaptive SUF-CMA advantage in the fixed-table game,
+for every `Y_pub` with `ValidPubTable`, `≤ (4·Q + 861) / 2^128`. -/
 theorem B34_37C_suf_cma {seed : Bytes} (hseed : seed.length = 16)
     {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     (hpub : ValidPubTable B34_37C Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 34)
@@ -321,8 +328,8 @@ theorem B34_37C_suf_cma {seed : Bytes} (hseed : seed.length = 16)
   rw [hc] at h
   exact h
 
-/-- `B34_37C` (`q ≤ 2^34`, `hashCalls = 430`): tighter adaptive ROM SUF-CMA advantage
-`≤ (13·Q + 3441) / 2^130` (i.e. `(3.25·Q + 860.25) / 2^128`). -/
+/-- `B34_37C` (`q ≤ 2^34`, `hashCalls = 430`): tighter adaptive SUF-CMA advantage in the fixed-table
+game, for every `Y_pub` with `ValidPubTable`, `≤ (13·Q + 3441) / 2^130` (i.e. `(3.25·Q + 860.25) / 2^128`). -/
 theorem B34_37C_suf_cma_tight {seed : Bytes} (hseed : seed.length = 16)
     {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     (hpub : ValidPubTable B34_37C Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 34)
@@ -335,7 +342,8 @@ theorem B34_37C_suf_cma_tight {seed : Bytes} (hseed : seed.length = 16)
   rw [hc] at h
   exact h
 
-/-- `B32_37` (`q ≤ 2^32`, `hashCalls = 426`): adaptive ROM SUF-CMA advantage `≤ (4·Q + 853) / 2^128`. -/
+/-- `B32_37` (`q ≤ 2^32`, `hashCalls = 426`): adaptive SUF-CMA advantage in the fixed-table game,
+for every `Y_pub` with `ValidPubTable`, `≤ (4·Q + 853) / 2^128`. -/
 theorem B32_37_suf_cma {seed : Bytes} (hseed : seed.length = 16)
     {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     (hpub : ValidPubTable B32_37 Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 32)
@@ -349,8 +357,8 @@ theorem B32_37_suf_cma {seed : Bytes} (hseed : seed.length = 16)
   rw [hc] at h
   exact h
 
-/-- `B32_37` (`q ≤ 2^32`, `hashCalls = 426`): tighter adaptive ROM SUF-CMA advantage
-`≤ (13·Q + 3409) / 2^130` (i.e. `(3.25·Q + 852.25) / 2^128`). -/
+/-- `B32_37` (`q ≤ 2^32`, `hashCalls = 426`): tighter adaptive SUF-CMA advantage in the fixed-table
+game, for every `Y_pub` with `ValidPubTable`, `≤ (13·Q + 3409) / 2^130` (i.e. `(3.25·Q + 852.25) / 2^128`). -/
 theorem B32_37_suf_cma_tight {seed : Bytes} (hseed : seed.length = 16)
     {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     (hpub : ValidPubTable B32_37 Y_pub wctr) {Q q : Nat} (hq : q ≤ 2 ^ 32)

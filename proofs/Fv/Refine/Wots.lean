@@ -5,8 +5,9 @@ import Fv.Theorems.Wots
 /-! # Refinement: WOTS+C loops (`chain_w16`, `chain_into`, `wots_one`, `wots_word16`, `wots_layer`)
 
 Proves total correctness of every WOTS+C function of `verify/src/lib.rs` against `Fv.Spec.Wots`
-(`Fv.chain`, `Fv.chainEnds`, `Fv.digits`) for every valid parameter set (all `1 ≤ lgw ≤ 8`, both the
-unrolled `w = 16, l = 32` fast path and the generic loop). -/
+(`Fv.chain`, `Fv.chainEnds`, `Fv.digits`) under range and buffer hypotheses that the calls from `verify`
+meet (all `1 ≤ lgw ≤ 8`, both the unrolled `w = 16, l = 32` fast path and the generic loop); the proof of
+`Fv.Refine.verify_refines` discharges them. -/
 
 open Aeneas Aeneas.Std Result WP
 

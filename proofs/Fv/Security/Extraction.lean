@@ -1267,7 +1267,7 @@ theorem layers_extract {p : Params} (hp : p.valid = true) (seed skSeed : Bytes)
 
 /-! ## Main Theorem (Item 1): Deterministic SUF-CMA Forgery Extraction -/
 
-/-- **Deterministic SUF-CMA Forgery Extraction (v0.3)**: for every hash function (`HashModel`), every
+/-- **Deterministic SUF-CMA Forgery Extraction**: for every hash function (`HashModel`), every
 valid parameter set (`d = 1` or `d = 2`, mixed arity, folded tops, counter-last message digest,
 parameter-bound seed `PK.seed′ = boundSeed p seed`), every 16-byte `PK.seed`, `SK.seed`,
 deterministic WOTS+C counter function `wctr`, and valid signing transcript `qs`, if `verify` accepts

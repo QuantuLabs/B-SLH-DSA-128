@@ -4,7 +4,9 @@ import Fv.Spec.Sets
 
 /-! # In-game completeness, oracle faithfulness, replay resistance, and non-vacuity
 
-Addresses the soundness and faithfulness properties of the ROM SUF-CMA game (`sufCmaGame`):
+Soundness and faithfulness properties of the fixed-table SUF-CMA game (`sufCmaGame`, and
+`sufCmaGameFull`, which returns its whole outcome). No such statement is proved for
+`sufCmaGameRealMsgCtr` or `sufCmaGameUniformPub`:
 
 1. **In-game completeness & oracle faithfulness** (`sufCmaGame_faithful_complete`):
    with probability `1` in `sufCmaGameFull`, there is one total `Fv.HashModel`

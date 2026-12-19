@@ -2,13 +2,15 @@ import Fv.Loop.Chain
 
 /-! # Loop-shaped specification: the Merkle climb
 
-`levelFn` and `climbLoop` follow `level` and `climb` of `verify/src/lib.rs`: two 108-byte buffers `x`, `y`
-(`NB = 28 + 5·16`) with the same 23-byte prefix (`PK.seed`, then the ADRS type, layer and index). Level `t`
+`levelFn` and `climbLoop` model a Merkle climb over two 108-byte buffers `x`, `y`
+(`28 + 5·16` bytes) with the same 23-byte prefix (`PK.seed`, then the ADRS type, layer and index). Level `t`
 hashes the children region of one buffer, bytes `28 .. 28 + 16·2^b`: the node climbed so far stays at its
 slot, the siblings from the signature fill the other slots in increasing position (`fill`), ADRS byte 7
 and bytes 8..12 get the level and the parent index. The digest goes to the other buffer at the parent's
 slot for the next level; the 16 bytes it writes past that slot are overwritten by the next `fill` before
-they are read. `climbFn_eq` proves that the walk is `Fv.climb`: same node, same hash inputs in order. -/
+they are read. `climbFn_eq` proves that the walk is `Fv.climb`: same node, same hash inputs in order. The
+verifier's `climb` uses one 152-byte buffer of two halves; `Fv.Refine.Climb` proves it against `Fv.climb`
+directly, with `hold` from here. -/
 
 namespace Fv.Loop
 

@@ -2,8 +2,8 @@ import Fv.Security.Rom
 
 /-! # Eager-vs-lazy random oracle equivalence and unconditioned digest decomposition
 
-Provides two foundational probabilistic tools for bridging `sufCmaGame` to a uniformly sampled
-random oracle with real counter searches:
+Three probabilistic lemmas. The real-counter games of `Fv.Security.UniformOracle` use the third, which
+rests on the second; the first is proved for any finite query universe and is applied to no game:
 
 1. **Eager-vs-lazy uniform random oracle equivalence** (`eager_eq_lazy_oracle`,
    `prob_eager_eq_lazy_oracle`): on any finite duplicate-free query universe `U : List Bytes`,

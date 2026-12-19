@@ -8,7 +8,8 @@ import Aeneas.Data.BitVec
 `n` bits of those words from bit `off`, most significant first. `words_bits_refines`: for `1 ≤ n ≤ 64` and
 `off + n ≤ 256`, neither panics and together they return `Fv.bitsAt` of the digest (SPEC step 1).
 `words_wots_sum_refines`: when `lgw` does not divide 64, `wots_sum` returns the WOTS+C step count of
-`Fv.digits`; the SWAR path of `word_digit_sum`, taken when `lgw` divides 64, is not covered here. -/
+`Fv.digits`; `wots_sum_swar_refines` covers the SWAR path of `word_digit_sum`, taken when `lgw` divides 64,
+and `wots_sum_all_refines` and `words_wots_sum_all_refines` combine the two for every `1 ≤ lgw ≤ 8`. -/
 
 open Aeneas Aeneas.Std Result WP
 

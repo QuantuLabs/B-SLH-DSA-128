@@ -4,10 +4,11 @@ import Fv.Theorems.Merkle
 
 /-! # Loop-shaped specification: the WOTS chain
 
-`chainLoop` and `chainFn` follow `chain` of `verify/src/lib.rs`: two 60-byte buffers `u`, `v` with the
-same 24-byte prefix, the value in bytes 28..44 of one of them, one `hashTo` per step from that buffer into
-the other one, the buffer chosen by the parity of the step. `chainFn_eq` proves that the walk is
-`Fv.chain`: same value, same hash inputs in the same order. -/
+`chainLoop` and `chainFn` model a WOTS chain walk over two 60-byte buffers `u`, `v` with the same 24-byte
+prefix, the value in bytes 28..44 of one of them, one `hashTo` per step from that buffer into the other
+one, the buffer chosen by the parity of the step. `chainFn_eq` proves that the walk is `Fv.chain`: same
+value, same hash inputs in the same order. The verifier's own chain code (`chain_into`, `chain_w16`) uses
+another buffer layout; `Fv.Refine.Wots` proves it against `Fv.chain` directly, with `chainPre` from here. -/
 
 namespace Fv.Loop
 

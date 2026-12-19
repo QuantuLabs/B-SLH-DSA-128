@@ -1,7 +1,7 @@
 import Fv.Theorems.Complete
 import Fv.Theorems.Digest
 
-/-! # Parameter binding theorems (SPEC v0.3 "Parameter binding")
+/-! # Parameter binding theorems (SPEC "Parameter binding")
 
 Proves the three structural consequences of binding the parameter set into `PK.seed′ = Trunc16(SHA-256(PK.seed ∥ ADRS(9) ∥ ENC))`:
 

@@ -3,26 +3,33 @@ import Fv.Security.Concrete
 
 /-! # SUF-CMA security against a uniformly random oracle with real counter searches
 
-Extends `Fv.Security.Rom` to eliminate all pre-conditioned oracle simplifications:
+Extends `Fv.Security.Rom` to a game with uniform public values and the real counter searches:
 
 1. **Real message-digest counter search (`sufCmaGameRealMsgCtr`,
    `rom_suf_cma_security_real_msg_ctr`)**: instead of drawing pre-conditioned valid signing digests
    from `unifValidDigests` with pinned `ctr = 0`, every fresh deterministic signing query draws a
    uniform randomizer `r ← unifSecret` and runs the real bounded counter search `c = 0, …, maxCtr−1`
-   against the lazy random oracle drawing unconditioned `unifDigestVec`, recording every rejected
-   `(u_c, v_c)` (`zeroOK = false`) in the oracle so the adversary sees true rejected digests, and
-   signing with the first accepted counter `be c* 4`. Achieves the exact same security bound
-   `(3·Q + 2·p.hashCalls) / 2^128 + (Q + 1)·epsBin q p.h p.a p.k p.z` with zero extra loss.
+   against the game's oracle, which draws unconditioned `unifDigestVec` at new inputs, recording every
+   rejected `(u_c, v_c)` (`zeroOK = false`) in the oracle so the adversary sees true rejected digests,
+   and signing with the first accepted counter `be c* 4`. The public table `(Y_pub, wctr)` is still fixed
+   under `ValidPubTable`. Proves the same bound
+   `(3·Q + 2·p.hashCalls) / 2^128 + (Q + 1)·epsBin q p.h p.a p.k p.z`.
 2. **Uniform public table + real WOTS+C counter search (`sufCmaGameUniformPub`,
    `rom_suf_cma_security_uniform_pub`)**: instead of fixing `(Y_pub, wctr)` under `ValidPubTable`,
    samples every non-digest public address (`.params`, `.wotsPk`, `.tree`, `.forsTree`) uniformly
    from `unifDigestVec`, runs the real bounded WOTS+C counter search `c = 0, …, maxWotsCtr−1`
    drawing unconditioned `unifDigestVec` for every in-domain WOTS key `(j, g)`, records every
    rejected WOTS+C counter digest in the oracle (`rejWots`), and runs `sufCmaGameRealMsgCtrWithRej`.
-   Achieves the exact same security bound with no `ValidPubTable` hypothesis.
+   Proves the same bound with no `ValidPubTable` hypothesis.
 3. **Concrete parameter-set corollaries** (`B34_37C_suf_cma_uniform_pub`,
    `B34_37C_suf_cma_uniform_pub_tight`, `B32_37_suf_cma_uniform_pub`,
-   `B32_37_suf_cma_uniform_pub_tight`). -/
+   `B32_37_suf_cma_uniform_pub_tight`).
+
+What stays idealised in `sufCmaGameUniformPub`: the randomizer `R` is uniform (no HMAC-SHA-256, no
+`SK.prf`); a repeated `(ctx, msg)` request gets the cached first answer, so signing is deterministic; the
+game returns `false` (the adversary loses) when a WOTS+C counter search exhausts `maxWotsCtr`, and the
+signer refuses when the message-counter search exhausts `maxMsgCtr`; neither probability is bounded here.
+One key, classical queries. -/
 
 namespace Fv
 namespace Security
@@ -234,7 +241,7 @@ theorem validRejWots_ne_msgInput {p : Params} {Y_pub : Adrs → Vector UInt8 32}
 
 /-! ## Section 3: Real bounded message-digest counter search (`searchMsgCtr`) -/
 
-/-- Real bounded message-digest counter search against the lazy RO `(detLookup, tbl)`: tries
+/-- Real bounded message-digest counter search against the game's oracle `(detLookup, tbl)`: tries
 `c, c+1, …, c+rem−1`, drawing unconditioned `unifDigestVec` on misses and recording every freshly
 sampled `(u_c, v_c)` (both rejected and accepted) in `signed`, stopping at the first counter with
 `zeroOK p v.toList = true`. -/
@@ -439,7 +446,7 @@ def lookupCache (cache : List (Bytes × Bytes × Option SigParts)) (ctx msg : By
 def hasMsgHitInTbl (seed' root ctx msg r : Bytes) (tbl : List (Bytes × Vector UInt8 32)) : Bool :=
   tbl.any fun kv => isMsgInputFor seed' root ctx msg kv.1 && slice kv.1 28 16 == r
 
-/-- Real lazy-RO execution with real bounded message-digest counter search `0 .. maxCtr − 1`
+/-- Real execution of the adversary with the real bounded message-digest counter search `0 .. maxCtr − 1`
 (drawing only unconditioned `unifDigestVec` and `unifSecret`, never `unifValidDigest`). -/
 def runAdvRealMsgCtr (p : Params) (seed skSeed : Bytes) (Y_pub Y_sec : Adrs → Vector UInt8 32)
     (wctr : Nat → Nat → Bytes → Bytes) (maxCtr : Nat) :
@@ -477,8 +484,8 @@ def runAdvRealMsgCtr (p : Params) (seed skSeed : Bytes) (Y_pub Y_sec : Adrs → 
     else
       runAdvRealMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr (k none) entries cache signed tbl advQs
 
-/-- Complete real SUF-CMA game with real bounded message-digest counter search `0 .. maxCtr − 1`
-and initial rejected WOTS+C counter table `rejWots`. -/
+/-- Real SUF-CMA game with real bounded message-digest counter search `0 .. maxCtr − 1` and initial
+rejected WOTS+C counter table `rejWots`, for a public table `Y_pub` fixed as in `sufCmaGame`. -/
 def sufCmaGameRealMsgCtrWithRej (p : Params) (seed : Bytes) (Y_pub : Adrs → Vector UInt8 32)
     (wctr : Nat → Nat → Bytes → Bytes) (rejWots : List (Bytes × Vector UInt8 32))
     (maxCtr Q q : Nat) (A : Bytes → Adv Q q) : Dist Bool :=
@@ -2515,8 +2522,8 @@ private theorem expect_idealCtr_badSec_le {p : Params} (hv : p.Valid) {seed : By
   simp only [Nat.mul_one, Nat.one_mul]
   exact Nat.mul_le_mul_right _ (by omega)
 
-/-- **SUF-CMA security with real message-digest counter search and rejected WOTS+C counter table**:
-exact same bound as `rom_suf_cma_security`, with zero extra loss. -/
+/-- **SUF-CMA bound with real message-digest counter search and rejected WOTS+C counter table**:
+the same bound as `rom_suf_cma_security`, for every fixed public table with `ValidPubTable`. -/
 theorem rom_suf_cma_security_real_msg_ctr_with_rej {p : Params} (hv : p.Valid) {seed : Bytes}
     (hseed : seed.length = 16) {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     (hpub : ValidPubTable p Y_pub wctr) {rejWots : List (Bytes × Vector UInt8 32)}
@@ -2775,9 +2782,9 @@ def samplePubWithWotsCtr (p : Params) (maxWotsCtr : Nat) :
   .bind (sampleMap (pubNonWotsDigAdrs p)) fun Y_base =>
     sampleWotsKeys p maxWotsCtr Y_base (wotsKeyPairs p) Y_base (fun _ _ _ => be 0 4) []
 
-/-- Complete SUF-CMA game with a uniformly sampled public table, real WOTS+C counter searches,
-and real message-digest counter searches (aborts as `false` if any WOTS+C counter search exhausts
-`maxWotsCtr` attempts). -/
+/-- SUF-CMA game with a uniformly sampled public table, real WOTS+C counter searches, and real
+message-digest counter searches. It returns `false` (the adversary loses) if any WOTS+C counter search
+exhausts `maxWotsCtr` attempts; the signer refuses when a message-counter search exhausts `maxMsgCtr`. -/
 def sufCmaGameUniformPub (p : Params) (seed : Bytes) (maxWotsCtr maxMsgCtr Q q : Nat)
     (A : Bytes → Adv Q q) : Dist Bool :=
   .bind (samplePubWithWotsCtr p maxWotsCtr) fun
@@ -2985,10 +2992,11 @@ private theorem sampleWotsKeys_support {p : Params} (hv : p.Valid) {maxWotsCtr :
         · exact ⟨⟨j, g, be c0 4, hj, hg, hndK.1, be_length c0 4, by simpa [wctr_next] using hne0, hu0⟩, hdn0⟩)
       f gfn hnone hsome
 
-/-- **SUF-CMA security with a uniformly sampled public table, real WOTS+C counter searches, and
-real message-digest counter searches**: achieves the exact same bound
+/-- **SUF-CMA bound with a uniformly sampled public table, real WOTS+C counter searches, and
+real message-digest counter searches**: the same bound
 `(3·Q + 2·p.hashCalls) / 2^128 + (Q + 1)·epsBin q p.h p.a p.k p.z` with no `ValidPubTable`
-hypothesis and no pre-conditioned digests. -/
+hypothesis and no pre-conditioned digests. The game counts a failed WOTS+C search as a loss, so this
+bounds winning with no failed search; it holds for every `maxWotsCtr, maxMsgCtr ≤ 2^32`. -/
 theorem rom_suf_cma_security_uniform_pub {p : Params} (hv : p.Valid) {seed : Bytes}
     (hseed : seed.length = 16) {maxWotsCtr maxMsgCtr : Nat}
     (hmaxW : maxWotsCtr ≤ 2 ^ 32) (hmaxM : maxMsgCtr ≤ 2 ^ 32)

@@ -5,7 +5,8 @@ import Fv.Theorems.Sets
 
 /-! # Refinement: the parameter functions of the verifier
 
-The extracted `Params::is_valid`, `signature_len`, `hash_calls` and `height` against `Fv.Params`. A
+The extracted `layer_ok`, `Params::is_valid`, `signature_len`, `hash_calls`, `height` and `encode`
+against `Fv.Params`. A
 verifier parameter set stands for the specification set `toSpec rp` (its first `layers` trees); the
 encoding is `canonical` when it has at most two layers and a one-layer set leaves the second tree zero.
 Every statement `f ⦃ r => P r ⦄` says that `f` returns (no panic: every index is in bounds and no
