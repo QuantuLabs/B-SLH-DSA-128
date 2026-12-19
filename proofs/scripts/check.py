@@ -231,6 +231,9 @@ PROVED_THEOREMS = [
 ]
 
 REFINE_THEOREMS = [
+    "slh_dsa_fv.hash.sha256_spec",
+    "slh_dsa_fv.hash.sha256_to_spec",
+    "slh_dsa_fv.hash.sha256_to_fails_iff",
     "Fv.Refine.is_valid_refines",
     "Fv.Refine.signature_len_refines",
     "Fv.Refine.hash_calls_refines",

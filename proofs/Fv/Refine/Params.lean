@@ -227,7 +227,7 @@ theorem signature_len_spec (rp : slh_dsa_fv.Params) :
 
 theorem hashCalls_rust (rp : slh_dsa_fv.Params) (hv : (toSpec rp).valid = true)
     (hL : (rp.layers.val = 1 ∧ hgt rp 1 = 0 ∧ qt rp 1 = 0) ∨ rp.layers.val = 2) :
-    (toSpec rp).hashCalls = 1 + rp.fors_trees.val * (rp.fors_height.val - rp.fors_quat.val) +
+    (toSpec rp).hashCalls = 2 + rp.fors_trees.val * (rp.fors_height.val - rp.fors_quat.val) +
       rp.layers.val * (rp.wots_steps.val + 2) + (hgt rp 0 + hgt rp 1) - (qt rp 0 + qt rp 1) -
       (rp.layers.val - 1) := by
   have hv' := (Params.valid_iff _).mp hv

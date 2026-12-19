@@ -272,7 +272,7 @@ theorem bits_digest_spec (d : Array U8 32#usize) (c : Array U64 5#usize)
     slh_dsa_fv.bits c off n ⦃ r => r.val = bitsAt (slh_dsa_fv.toBytes d.val) off.val n.val ⦄ := by
   apply spec_mono (bits_spec c off n (by omega) hn1 hn)
   intro r hr
-  have hD : (digest40 d).length = 40 := by simp [digest40, toBytes_length]
+  have hD : (digest40 d).length = 40 := by simp [digest40]
   rw [hr, hc _ (by omega), hc _ (by omega), show 64 * (off.val / 64 + 1) = 64 * (off.val / 64) + 64 by ring,
     window_eq (digest40 d) (off.val / 64) (off.val % 64) (Nat.mod_lt _ (by omega)) (by rw [hD]; omega),
     Nat.div_add_mod, window_top _ _ _ hn (by rw [hD]; omega), digest40,
