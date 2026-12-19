@@ -3153,5 +3153,728 @@ theorem B32_37_suf_cma_uniform_pub {seed : Bytes} (hseed : seed.length = 16)
   have hpow : 2 ^ 130 = 4 * 2 ^ 128 := by decide
   rw [hpow]; omega
 
+/-! ## Section 7: Message-counter failure coupling and combined win-or-failure bound -/
+
+/-- Coupling between `runAdvTraceMsgCtr` (tracking `win ∨ cache.any isNone`) and `runAdvIdealMsgCtr`
+when every pre-sampled trace in `remRs` succeeded (`rTr.2 = true`) and `cache` has no `none`. -/
+private theorem runAdvTraceMsgCtr_coupled_or_fail {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+    (hseed : seed.length = 16)
+    {Y_pub Y_exp Y_hid : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
+    (hpub : ValidPubTable p Y_pub wctr) {Ds : List (Vector UInt8 32)} (maxCtr : Nat) :
+    ∀ {Q q : Nat} (A : Adv Q q)
+      (entries : List SignedEntry) (cache : List (Bytes × Bytes × Option SigParts))
+      (usedSlots : List (Option SignedEntry × Vector UInt8 32))
+      (signed : List (Bytes × Vector UInt8 32))
+      (remRs : List (List (Vector UInt8 32) × Bool)) (remDs : List (Vector UInt8 32))
+      (tbl : List (Bytes × Vector UInt8 32)) (advQs : List Bytes),
+      (∀ d ∈ remDs, d ∈ Ds) →
+      (∀ rTr ∈ remRs, rTr.2 = true) →
+      (∀ x ∈ cache, x.2.2.isNone = false) →
+      (∀ kv ∈ signed, ¬ IsHiddenInput p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr Ds kv.1) →
+      (∀ kv ∈ tbl, ¬ IsHiddenInput p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr Ds kv.1) →
+      prob (.bind (runAdvTraceMsgCtr p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr maxCtr A
+              entries cache signed remRs remDs tbl advQs) fun st =>
+            .bind (finishVerify p seed (pkRootY p Y_pub)
+              (detReal p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr st.signed)
+              st.ctx st.msg st.sig st.tbl) fun vr =>
+            .pure ((vr.ok && isFreshForgery st.entries st.ctx st.msg st.sig) ||
+              st.cache.any (fun x => x.2.2.isNone)))
+        (· = true) ≤
+      prob (.bind (runAdvIdealMsgCtr p seed Y_pub Y_exp wctr Ds A
+              entries cache usedSlots signed remRs remDs tbl advQs false) fun st =>
+            .bind (finishVerify p seed (pkRootY p Y_pub)
+              (detIdeal p seed Y_pub Y_exp wctr Ds st.signed)
+              st.ctx st.msg st.sig st.tbl) fun vr =>
+            .pure ⟨st, vr⟩)
+        (fun o => (o.vr.ok = true ∧ isFreshForgery o.st.entries o.st.ctx o.st.msg o.st.sig = true) ∨
+          EvCtrBadR o ∨ EvCtrBadSec p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr Ds o)
+  | _, _, .output ctx msg sig, entries, cache, usedSlots, signed, remRs, remDs, tbl, advQs,
+      _, _, hcache, hsigned_nh, htbl_nh => by
+    simp only [runAdvTraceMsgCtr, runAdvIdealMsgCtr]
+    have hnone_false : cache.any (fun x => x.2.2.isNone) = false := by
+      rw [List.any_eq_false]; intro x hx; rw [hcache x hx]; decide
+    change prob (.bind (finishVerify p seed (pkRootY p Y_pub)
+        (detReal p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr signed) ctx msg sig tbl)
+        fun vr => .pure ((vr.ok && isFreshForgery entries ctx msg sig) || cache.any (fun x => x.2.2.isNone)))
+        (· = true) ≤
+      prob (.bind (finishVerify p seed (pkRootY p Y_pub)
+        (detIdeal p seed Y_pub Y_exp wctr Ds signed) ctx msg sig tbl)
+        fun vr => .pure (CtrIdealOutcome.mk ⟨ctx, msg, sig, entries, cache, usedSlots, remDs, signed, tbl, advQs, false⟩ vr)) _
+    rw [hnone_false, prob_bind_pure, prob_bind_pure]
+    have hL : prob (finishVerify p seed (pkRootY p Y_pub)
+          (detReal p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr signed) ctx msg sig tbl)
+          (fun vr => ((vr.ok && isFreshForgery entries ctx msg sig) || false) = true) =
+        prob (finishVerify p seed (pkRootY p Y_pub)
+          (detReal p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr signed) ctx msg sig tbl)
+          (fun vr => vr.ok = true ∧ isFreshForgery entries ctx msg sig = true) :=
+      prob_congr _ fun vr => by simp
+    rw [hL]
+    refine le_trans (finishVerify_coupled hv hseed hpub signed ctx msg sig entries tbl hsigned_nh htbl_nh) ?_
+    refine prob_mono _ fun vr h => ?_
+    rcases h with hwin | ⟨u, hu, hhid⟩
+    · exact Or.inl hwin
+    · exact Or.inr (Or.inr ⟨u, List.mem_append_right _ hu, hhid⟩)
+  | _, _, .hashQuery u k, entries, cache, usedSlots, signed, remRs, remDs, tbl, advQs,
+      hrem, hremRs, hcache, hsigned_nh, htbl_nh => by
+    let Y_sec := mergeSec p Y_pub Ds Y_exp Y_hid
+    by_cases hhid : IsHiddenInput p seed skSeed Y_pub Y_sec wctr Ds u
+    · have hR1 : prob (.bind (runAdvIdealMsgCtr p seed Y_pub Y_exp wctr Ds (.hashQuery u k)
+              entries cache usedSlots signed remRs remDs tbl advQs false) fun st =>
+            .bind (finishVerify p seed (pkRootY p Y_pub)
+              (detIdeal p seed Y_pub Y_exp wctr Ds st.signed)
+              st.ctx st.msg st.sig st.tbl) fun vr => .pure ⟨st, vr⟩)
+          (fun o => (o.vr.ok = true ∧ isFreshForgery o.st.entries o.st.ctx o.st.msg o.st.sig = true) ∨
+            EvCtrBadR o ∨ EvCtrBadSec p seed skSeed Y_pub Y_sec wctr Ds o) = 1 := by
+        have hadv1 : prob (runAdvIdealMsgCtr p seed Y_pub Y_exp wctr Ds (.hashQuery u k)
+            entries cache usedSlots signed remRs remDs tbl advQs false) (fun st => u ∈ st.advQs) = 1 := by
+          rw [runAdvIdealMsgCtr]
+          split
+          · exact runAdvIdealMsgCtr_advQs_mono p seed Y_pub Y_exp wctr Ds u (k _) _ _ _ _ _ _ _ _ _ (List.mem_cons_self ..)
+          · rw [prob_bind, ← expect_const unifDigestVec 1]
+            exact expect_congr unifDigestVec fun v =>
+              runAdvIdealMsgCtr_advQs_mono p seed Y_pub Y_exp wctr Ds u (k v) _ _ _ _ _ _ _ _ _ (List.mem_cons_self ..)
+        have hge : prob (runAdvIdealMsgCtr p seed Y_pub Y_exp wctr Ds (.hashQuery u k)
+            entries cache usedSlots signed remRs remDs tbl advQs false) (fun st => u ∈ st.advQs) ≤
+            prob (.bind (runAdvIdealMsgCtr p seed Y_pub Y_exp wctr Ds (.hashQuery u k)
+                entries cache usedSlots signed remRs remDs tbl advQs false) fun st =>
+              .bind (finishVerify p seed (pkRootY p Y_pub)
+                (detIdeal p seed Y_pub Y_exp wctr Ds st.signed)
+                st.ctx st.msg st.sig st.tbl) fun vr => .pure ⟨st, vr⟩)
+            (fun o => (o.vr.ok = true ∧ isFreshForgery o.st.entries o.st.ctx o.st.msg o.st.sig = true) ∨
+              EvCtrBadR o ∨ EvCtrBadSec p seed skSeed Y_pub Y_sec wctr Ds o) := by
+          rw [prob_bind]; unfold prob
+          refine expect_le _ fun st => ?_
+          by_cases hm : u ∈ st.advQs
+          · rw [ite_eq_left hm]
+            have hfin1 : prob (.bind (finishVerify p seed (pkRootY p Y_pub)
+                (detIdeal p seed Y_pub Y_exp wctr Ds st.signed)
+                st.ctx st.msg st.sig st.tbl) fun vr => .pure ⟨st, vr⟩)
+              (fun o => (o.vr.ok = true ∧ isFreshForgery o.st.entries o.st.ctx o.st.msg o.st.sig = true) ∨
+                EvCtrBadR o ∨ EvCtrBadSec p seed skSeed Y_pub Y_sec wctr Ds o) = 1 := by
+              rw [prob_bind_pure]; unfold prob
+              calc expect _ _ = expect _ (fun _ => 1) := expect_congr _ fun vr =>
+                    ite_eq_left (Or.inr (Or.inr ⟨u, List.mem_append_left _ hm, hhid⟩))
+                _ = 1 := expect_const _ 1
+            unfold prob at hfin1; rw [hfin1]; exact le_refl 1
+          · rw [ite_eq_right hm]; exact zero_le _
+        rw [hadv1] at hge
+        exact nnq_le_antisymm (prob_le_one _ _) hge
+      rw [hR1]; exact prob_le_one _ _
+    · have hdet_eq : totalLookup (detReal p seed skSeed Y_pub Y_sec wctr signed) tbl u =
+          totalLookup (detIdeal p seed Y_pub Y_exp wctr Ds signed) tbl u := by
+        unfold totalLookup; dsimp only [Y_sec]; rw [detReal_eq_detIdeal hv hseed hpub signed hhid]
+      rw [runAdvTraceMsgCtr, runAdvIdealMsgCtr, hdet_eq]
+      cases totalLookup (detIdeal p seed Y_pub Y_exp wctr Ds signed) tbl u with
+      | some v =>
+        exact runAdvTraceMsgCtr_coupled_or_fail hv hseed hpub maxCtr (k v) entries cache usedSlots signed remRs remDs tbl (u :: advQs)
+          hrem hremRs hcache hsigned_nh htbl_nh
+      | none =>
+        rw [prob_bind, prob_bind]
+        refine expect_le unifDigestVec fun v => ?_
+        exact runAdvTraceMsgCtr_coupled_or_fail hv hseed hpub maxCtr (k v) entries cache usedSlots signed remRs remDs
+          ((u, v) :: tbl) (u :: advQs) hrem hremRs hcache hsigned_nh (fun kv hkv => by
+            rcases List.mem_cons.mp hkv with rfl | hrest
+            · exact hhid
+            · exact htbl_nh kv hrest)
+  | _, _, .signQuery ctx msg k, entries, cache, usedSlots, signed, remRs, remDs, tbl, advQs,
+      hrem, hremRs, hcache, hsigned_nh, htbl_nh => by
+    let Y_sec := mergeSec p Y_pub Ds Y_exp Y_hid
+    unfold runAdvTraceMsgCtr runAdvIdealMsgCtr
+    by_cases hctx : ctx.length ≤ 255
+    · simp only [hctx, ↓reduceIte]
+      cases lookupCache cache ctx msg with
+      | some res =>
+        dsimp only
+        exact runAdvTraceMsgCtr_coupled_or_fail hv hseed hpub maxCtr (k res) entries cache usedSlots signed remRs remDs tbl advQs
+          hrem hremRs hcache hsigned_nh htbl_nh
+      | none =>
+        dsimp only
+        cases remRs with
+        | nil =>
+          exact runAdvTraceMsgCtr_coupled_or_fail hv hseed hpub maxCtr (k none) entries cache usedSlots signed [] remDs tbl advQs
+            hrem hremRs hcache hsigned_nh htbl_nh
+        | cons rTr restRs =>
+          cases remDs with
+          | nil =>
+            exact runAdvTraceMsgCtr_coupled_or_fail hv hseed hpub maxCtr (k none) entries cache usedSlots signed (rTr :: restRs) [] tbl advQs
+              hrem hremRs hcache hsigned_nh htbl_nh
+          | cons d restDs =>
+            have hr2 : rTr.2 = true := hremRs rTr (List.mem_cons_self ..)
+            rw [prob_bind, expect_bind, prob_bind, expect_bind]
+            refine expect_le unifSecret fun r => ?_
+            rw [← prob_bind, ← prob_bind]
+            cases hhit : hasMsgHitInTbl (boundSeedY Y_pub) (pkRootY p Y_pub) ctx msg r tbl with
+            | true =>
+              simp only [↓reduceIte]
+              have hR1 : prob (.bind (runAdvIdealMsgCtr p seed Y_pub Y_exp wctr Ds (k none)
+                    entries cache usedSlots signed restRs restDs tbl advQs true) fun st =>
+                  .bind (finishVerify p seed (pkRootY p Y_pub)
+                    (detIdeal p seed Y_pub Y_exp wctr Ds st.signed)
+                    st.ctx st.msg st.sig st.tbl) fun vr => .pure ⟨st, vr⟩)
+                  (fun o => (o.vr.ok = true ∧ isFreshForgery o.st.entries o.st.ctx o.st.msg o.st.sig = true) ∨
+                    EvCtrBadR o ∨ EvCtrBadSec p seed skSeed Y_pub Y_sec wctr Ds o) = 1 := by
+                have hbr1 := runAdvIdealMsgCtr_badR_true p seed Y_pub Y_exp wctr Ds (k none)
+                  entries cache usedSlots signed restRs restDs tbl advQs
+                have hge : prob (runAdvIdealMsgCtr p seed Y_pub Y_exp wctr Ds (k none)
+                    entries cache usedSlots signed restRs restDs tbl advQs true) (fun st => st.badR = true) ≤
+                    prob (.bind (runAdvIdealMsgCtr p seed Y_pub Y_exp wctr Ds (k none)
+                        entries cache usedSlots signed restRs restDs tbl advQs true) fun st =>
+                      .bind (finishVerify p seed (pkRootY p Y_pub)
+                        (detIdeal p seed Y_pub Y_exp wctr Ds st.signed)
+                        st.ctx st.msg st.sig st.tbl) fun vr => .pure ⟨st, vr⟩)
+                    (fun o => (o.vr.ok = true ∧ isFreshForgery o.st.entries o.st.ctx o.st.msg o.st.sig = true) ∨
+                      EvCtrBadR o ∨ EvCtrBadSec p seed skSeed Y_pub Y_sec wctr Ds o) := by
+                  rw [prob_bind]; unfold prob
+                  refine expect_le _ fun st => ?_
+                  by_cases hb : st.badR = true
+                  · rw [ite_eq_left hb]
+                    have h1 : prob (.bind (finishVerify p seed (pkRootY p Y_pub)
+                        (detIdeal p seed Y_pub Y_exp wctr Ds st.signed)
+                        st.ctx st.msg st.sig st.tbl) fun vr => .pure ⟨st, vr⟩)
+                      (fun o => (o.vr.ok = true ∧ isFreshForgery o.st.entries o.st.ctx o.st.msg o.st.sig = true) ∨
+                        EvCtrBadR o ∨ EvCtrBadSec p seed skSeed Y_pub Y_sec wctr Ds o) = 1 := by
+                      rw [prob_bind_pure]; unfold prob
+                      calc expect _ _ = expect _ (fun _ => 1) := expect_congr _ fun vr =>
+                            ite_eq_left (Or.inr (Or.inl hb))
+                        _ = 1 := expect_const _ 1
+                    unfold prob at h1; rw [h1]; exact le_refl 1
+                  · rw [ite_eq_right hb]; exact zero_le _
+                rw [hbr1] at hge
+                exact nnq_le_antisymm (prob_le_one _ _) hge
+              rw [hR1]; exact prob_le_one _ _
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte, hr2]
+              have hsigned_nh' : ∀ kv ∈ addCtrTrace (boundSeedY Y_pub) (pkRootY p Y_pub) r ctx msg 0 rTr.1 (some d) signed,
+                  ¬ IsHiddenInput p seed skSeed Y_pub Y_sec wctr Ds kv.1 := by
+                intro kv hkv
+                rw [addCtrTrace_mem_iff] at hkv
+                rcases hkv with hs | ⟨_, _, _, hu⟩ | ⟨_, _, rfl⟩
+                · exact hsigned_nh kv hs
+                · rintro ⟨a, hdom, -, ha⟩; exact msgInput_ne_honestInputY hseed hdom (hu.symm.trans ha)
+                · rintro ⟨a, hdom, -, ha⟩; exact msgInput_ne_honestInputY hseed hdom ha
+              have hd_mem : d ∈ Ds := hrem d (List.mem_cons_self ..)
+              have hsign_eq := signY_depends_on_exp (Y_exp := Y_exp) (Y_hid := Y_hid) hv hpub hd_mem r (be rTr.1.length 4)
+              rw [hsign_eq]
+              refine runAdvTraceMsgCtr_coupled_or_fail hv hseed hpub maxCtr
+                (k (some (signY p Y_pub Y_exp wctr r (be rTr.1.length 4) d.toList)))
+                (⟨⟨ctx, msg, r, be rTr.1.length 4⟩, signY p Y_pub Y_exp wctr r (be rTr.1.length 4) d.toList, d⟩ :: entries)
+                ((ctx, msg, some (signY p Y_pub Y_exp wctr r (be rTr.1.length 4) d.toList)) :: cache)
+                ((some ⟨⟨ctx, msg, r, be rTr.1.length 4⟩, signY p Y_pub Y_exp wctr r (be rTr.1.length 4) d.toList, d⟩, d) :: usedSlots)
+                _ restRs restDs tbl advQs
+                (fun d' hd' => hrem d' (List.mem_cons_of_mem _ hd'))
+                (fun r' hr' => hremRs r' (List.mem_cons_of_mem _ hr'))
+                (fun x hx => by
+                  rcases List.mem_cons.mp hx with rfl | hrest
+                  · rfl
+                  · exact hcache x hrest)
+                hsigned_nh' htbl_nh
+    · simp only [hctx, ↓reduceIte]
+      exact runAdvTraceMsgCtr_coupled_or_fail hv hseed hpub maxCtr (k none) entries cache usedSlots signed remRs remDs tbl advQs
+        hrem hremRs hcache hsigned_nh htbl_nh
+
+/-- **Win-or-message-search-failure bound for `sufCmaGameRealMsgCtrWithRej`**: counting any failed
+message-counter search (`st.cache.any (·.2.2.isNone) = true`) alongside an adversary win adds only
+`Pr[∃ rTr ∈ sampleRejTraces p maxCtr q, rTr.2 = false]`, with zero extra `Q / 2^128` loss. -/
+theorem rom_suf_cma_security_real_msg_ctr_with_rej_or_fail {p : Params} (hv : p.Valid)
+    {seed : Bytes} (hseed : seed.length = 16) {Y_pub : Adrs → Vector UInt8 32}
+    {wctr : Nat → Nat → Bytes → Bytes} (hpub : ValidPubTable p Y_pub wctr)
+    {rejWots : List (Bytes × Vector UInt8 32)} (hrej : ValidRejWots p Y_pub wctr rejWots)
+    {maxCtr : Nat} (hmax : maxCtr ≤ 2 ^ 32) (Q q : Nat) (A : Bytes → Adv Q q) :
+    prob (.bind unifSecret fun skSeed =>
+          .bind (sampleMap (secDomainAdrs p)) fun Y_sec =>
+          .bind (runAdvRealMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr (A (seed ++ pkRootY p Y_pub))
+            [] [] rejWots [] []) fun st =>
+          .bind (finishVerify p seed (pkRootY p Y_pub)
+            (detReal p seed skSeed Y_pub Y_sec wctr st.signed) st.ctx st.msg st.sig st.tbl) fun vr =>
+          .pure ((vr.ok && isFreshForgery st.entries st.ctx st.msg st.sig) ||
+            st.cache.any (fun x => x.2.2.isNone))) (· = true) ≤
+      ofFrac (3 * Q + 2 * p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) +
+      ofNat (Q + 1) * epsBin q p.h p.a p.k p.z +
+      prob (sampleRejTraces p maxCtr q) (fun Rs => ∃ rTr ∈ Rs, rTr.2 = false) := by
+  let traceOrFail : Bytes → (Adrs → Vector UInt8 32) →
+      List (List (Vector UInt8 32) × Bool) → List (Vector UInt8 32) → Dist Bool :=
+    fun skSeed Y_sec Rs Ds =>
+    .bind (runAdvTraceMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr (A (seed ++ pkRootY p Y_pub))
+        [] [] rejWots Rs Ds [] []) fun st =>
+    .bind (finishVerify p seed (pkRootY p Y_pub)
+        (detReal p seed skSeed Y_pub Y_sec wctr st.signed) st.ctx st.msg st.sig st.tbl) fun vr =>
+    .pure ((vr.ok && isFreshForgery st.entries st.ctx st.msg st.sig) ||
+      st.cache.any (fun x => x.2.2.isNone))
+  have hstep1 : prob (.bind unifSecret fun skSeed =>
+          .bind (sampleMap (secDomainAdrs p)) fun Y_sec =>
+          .bind (runAdvRealMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr (A (seed ++ pkRootY p Y_pub))
+            [] [] rejWots [] []) fun st =>
+          .bind (finishVerify p seed (pkRootY p Y_pub)
+            (detReal p seed skSeed Y_pub Y_sec wctr st.signed) st.ctx st.msg st.sig st.tbl) fun vr =>
+          .pure ((vr.ok && isFreshForgery st.entries st.ctx st.msg st.sig) ||
+            st.cache.any (fun x => x.2.2.isNone))) (· = true) =
+      expect (sampleRejTraces p maxCtr q) fun Rs =>
+      expect (unifValidDigests p q) fun Ds =>
+      expect unifSecret fun skSeed =>
+      expect (sampleMap (secDomainAdrs p)) fun Y_sec =>
+        prob (traceOrFail skSeed Y_sec Rs Ds) (· = true) := by
+    rw [prob_bind]
+    have hinner : ∀ skSeed : Bytes,
+        prob (.bind (sampleMap (secDomainAdrs p)) fun Y_sec =>
+          .bind (runAdvRealMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr (A (seed ++ pkRootY p Y_pub))
+              [] [] rejWots [] []) fun st =>
+          .bind (finishVerify p seed (pkRootY p Y_pub)
+              (detReal p seed skSeed Y_pub Y_sec wctr st.signed) st.ctx st.msg st.sig st.tbl) fun vr =>
+          .pure ((vr.ok && isFreshForgery st.entries st.ctx st.msg st.sig) ||
+            st.cache.any (fun x => x.2.2.isNone))) (· = true) =
+        expect (sampleMap (secDomainAdrs p)) fun Y_sec =>
+        expect (sampleRejTraces p maxCtr q) fun Rs =>
+        expect (unifValidDigests p q) fun Ds =>
+          prob (traceOrFail skSeed Y_sec Rs Ds) (· = true) := fun skSeed => by
+      rw [prob_bind]
+      refine expect_congr (sampleMap (secDomainAdrs p)) fun Y_sec => ?_
+      rw [prob_bind]
+      have heq := runAdvRealMsgCtr_eq_trace (skSeed := skSeed) (Y_sec := Y_sec) hv hseed hrej hmax
+        (A (seed ++ pkRootY p Y_pub)) q (Nat.le_refl q) [] [] rejWots [] []
+        (fun st => prob (.bind (finishVerify p seed (pkRootY p Y_pub)
+            (detReal p seed skSeed Y_pub Y_sec wctr st.signed) st.ctx st.msg st.sig st.tbl)
+          fun vr => .pure ((vr.ok && isFreshForgery st.entries st.ctx st.msg st.sig) ||
+            st.cache.any (fun x => x.2.2.isNone))) (· = true))
+        (fun kv hkv => Or.inl hkv)
+      rw [heq]
+      refine expect_congr _ fun Rs => expect_congr _ fun Ds => ?_
+      exact (prob_bind ..).symm
+    rw [expect_congr unifSecret hinner]
+    have hs1 : ∀ skSeed : Bytes,
+        (expect (sampleMap (secDomainAdrs p)) fun Y_sec =>
+         expect (sampleRejTraces p maxCtr q) fun Rs =>
+         expect (unifValidDigests p q) fun Ds =>
+           prob (traceOrFail skSeed Y_sec Rs Ds) (· = true)) =
+        (expect (sampleRejTraces p maxCtr q) fun Rs =>
+         expect (unifValidDigests p q) fun Ds =>
+         expect (sampleMap (secDomainAdrs p)) fun Y_sec =>
+           prob (traceOrFail skSeed Y_sec Rs Ds) (· = true)) := fun skSeed => by
+      rw [expect_swap]
+      refine expect_congr (sampleRejTraces p maxCtr q) fun Rs => expect_swap ..
+    rw [expect_congr unifSecret hs1, expect_swap]
+    refine expect_congr (sampleRejTraces p maxCtr q) fun Rs => expect_swap ..
+  rw [hstep1]
+  have hinner_RsDs : ∀ Rs Ds,
+      (∀ rTr ∈ Rs, rTr.1.length ≤ maxCtr ∧ (rTr.2 = true → rTr.1.length < maxCtr) ∧
+        ∀ v ∈ rTr.1, zeroOK p v.toList = false) →
+      (∀ rTr ∈ Rs, rTr.2 = true) →
+      (∀ d ∈ Ds, zeroOK p d.toList = true) →
+      expect unifSecret (fun skSeed =>
+        expect (sampleMap (secDomainAdrs p)) fun Y_sec =>
+          prob (traceOrFail skSeed Y_sec Rs Ds) (· = true)) ≤
+      ofFrac (3 * Q + 2 * p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) +
+      ofNat (Q + 1) * fixedTranscriptProb p (trOpened (Ds.map (digestToPair p))) := by
+    intro Rs Ds hRs hRsOk hDs_zero
+    let expList := (secDomainAdrs p).filter (isExposedSec p Y_pub Ds)
+    let hidList := (secDomainAdrs p).filter fun a => !isExposedSec p Y_pub Ds a
+    have hsplit : expect unifSecret (fun skSeed =>
+          expect (sampleMap (secDomainAdrs p)) fun Y_sec =>
+            prob (traceOrFail skSeed Y_sec Rs Ds) (· = true)) =
+        expect (sampleMap expList) (fun Y_exp =>
+          expect unifSecret fun skSeed =>
+          expect (sampleMap hidList) fun Y_hid =>
+            prob (traceOrFail skSeed (mergeSec p Y_pub Ds Y_exp Y_hid) Rs Ds) (· = true)) := by
+      have h1 : expect unifSecret (fun skSeed =>
+            expect (sampleMap (secDomainAdrs p)) fun Y_sec =>
+              prob (traceOrFail skSeed Y_sec Rs Ds) (· = true)) =
+          expect unifSecret (fun skSeed =>
+            expect (sampleMap expList) fun Y_exp =>
+            expect (sampleMap hidList) fun Y_hid =>
+              prob (traceOrFail skSeed (mergeSec p Y_pub Ds Y_exp Y_hid) Rs Ds) (· = true)) :=
+        expect_congr unifSecret fun skSeed =>
+          sampleMap_split (isExposedSec p Y_pub Ds) (secDomainAdrs p) _
+      rw [h1, expect_swap]
+    rw [hsplit]
+    rw [← expect_const (sampleMap expList)
+      (ofFrac (3 * Q + 2 * p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) +
+       ofNat (Q + 1) * fixedTranscriptProb p (trOpened (Ds.map (digestToPair p))))]
+    refine expect_le (sampleMap expList) fun Y_exp => ?_
+    have hpt_le : ∀ skSeed Y_hid,
+        prob (traceOrFail skSeed (mergeSec p Y_pub Ds Y_exp Y_hid) Rs Ds) (· = true) ≤
+          prob (idealCtrInner p seed Y_pub Y_exp wctr rejWots A Rs Ds) EvCtrBadR +
+          prob (idealCtrInner p seed Y_pub Y_exp wctr rejWots A Rs Ds)
+            (EvCtrBadSec p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr Ds) +
+          prob (idealCtrInner p seed Y_pub Y_exp wctr rejWots A Rs Ds)
+            (EvCtrTargetCol p Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid)) +
+          prob (idealCtrInner p seed Y_pub Y_exp wctr rejWots A Rs Ds) (EvCtrForsHit p Ds) := by
+      intro skSeed Y_hid
+      let Y_sec := mergeSec p Y_pub Ds Y_exp Y_hid
+      have hc := runAdvTraceMsgCtr_coupled_or_fail (skSeed := skSeed) (Y_exp := Y_exp) (Y_hid := Y_hid)
+        hv hseed hpub maxCtr (A (seed ++ pkRootY p Y_pub)) [] [] [] rejWots Rs Ds [] []
+        (fun _ h => h) hRsOk (by simp) (fun kv hkv => validRejWots_not_hidden hv hseed hpub hrej hkv) (by simp)
+      have hinv := idealCtrInner_inv hv hseed Y_pub Y_exp wctr hrej hmax A Rs Ds hRs
+      have hmono : prob (idealCtrInner p seed Y_pub Y_exp wctr rejWots A Rs Ds)
+            (fun o => (o.vr.ok = true ∧ isFreshForgery o.st.entries o.st.ctx o.st.msg o.st.sig = true) ∨
+              EvCtrBadR o ∨ EvCtrBadSec p seed skSeed Y_pub Y_sec wctr Ds o) ≤
+          prob (idealCtrInner p seed Y_pub Y_exp wctr rejWots A Rs Ds)
+            (fun o => EvCtrBadR o ∨ EvCtrBadSec p seed skSeed Y_pub Y_sec wctr Ds o ∨
+              EvCtrTargetCol p Y_pub Y_sec o ∨ EvCtrForsHit p Ds o) := by
+        rw [prob_and_of_prob_one hinv]
+        refine prob_mono _ fun o ⟨hoi, hdisj⟩ => ?_
+        rcases hdisj with ⟨hok, hfresh⟩ | hR | hSec
+        · by_cases hbR : EvCtrBadR o
+          · exact Or.inl hbR
+          · by_cases hbSec : EvCtrBadSec p seed skSeed Y_pub Y_sec wctr Ds o
+            · exact Or.inr (Or.inl hbSec)
+            · rcases idealCtr_win_implies_col_or_fors hv hseed hpub hrej hDs_zero hoi hok hfresh hbR hbSec with hcol | hfors
+              · exact Or.inr (Or.inr (Or.inl hcol))
+              · exact Or.inr (Or.inr (Or.inr hfors))
+        · exact Or.inl hR
+        · exact Or.inr (Or.inl hSec)
+      exact le_trans hc (le_trans hmono (prob_or4_le _ _ _ _ _))
+    have hsum_le : expect unifSecret (fun skSeed =>
+          expect (sampleMap hidList) fun Y_hid =>
+            prob (traceOrFail skSeed (mergeSec p Y_pub Ds Y_exp Y_hid) Rs Ds) (· = true)) ≤
+        prob (idealCtrInner p seed Y_pub Y_exp wctr rejWots A Rs Ds) EvCtrBadR +
+        expect unifSecret (fun skSeed => expect (sampleMap hidList) fun Y_hid =>
+          prob (idealCtrInner p seed Y_pub Y_exp wctr rejWots A Rs Ds)
+            (EvCtrBadSec p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr Ds)) +
+        expect unifSecret (fun skSeed => expect (sampleMap hidList) fun Y_hid =>
+          prob (idealCtrInner p seed Y_pub Y_exp wctr rejWots A Rs Ds)
+            (EvCtrTargetCol p Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid))) +
+        prob (idealCtrInner p seed Y_pub Y_exp wctr rejWots A Rs Ds) (EvCtrForsHit p Ds) := by
+      calc expect unifSecret (fun skSeed => expect (sampleMap hidList) fun Y_hid =>
+              prob (traceOrFail skSeed (mergeSec p Y_pub Ds Y_exp Y_hid) Rs Ds) (· = true))
+          ≤ expect unifSecret (fun skSeed => expect (sampleMap hidList) fun Y_hid =>
+              prob (idealCtrInner p seed Y_pub Y_exp wctr rejWots A Rs Ds) EvCtrBadR +
+              prob (idealCtrInner p seed Y_pub Y_exp wctr rejWots A Rs Ds)
+                (EvCtrBadSec p seed skSeed Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid) wctr Ds) +
+              prob (idealCtrInner p seed Y_pub Y_exp wctr rejWots A Rs Ds)
+                (EvCtrTargetCol p Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid)) +
+              prob (idealCtrInner p seed Y_pub Y_exp wctr rejWots A Rs Ds) (EvCtrForsHit p Ds)) :=
+            expect_le unifSecret fun skSeed => expect_le (sampleMap hidList) fun Y_hid => hpt_le skSeed Y_hid
+        _ = _ := by simp only [expect_add, expect_const]
+    have hB1 := prob_idealCtr_badR_le (p := p) seed Y_pub Y_exp wctr rejWots A Rs Ds
+    have hB2 := expect_idealCtr_badSec_le hv hseed Y_pub Y_exp wctr hrej hmax A Rs Ds hRs
+    have hB3 : expect unifSecret (fun _ => expect (sampleMap hidList) fun Y_hid =>
+          prob (idealCtrInner p seed Y_pub Y_exp wctr rejWots A Rs Ds)
+            (EvCtrTargetCol p Y_pub (mergeSec p Y_pub Ds Y_exp Y_hid))) ≤
+        ofFrac (Q + p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) := by
+      rw [← expect_const unifSecret (ofFrac (Q + p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128))]
+      refine expect_le unifSecret fun _ => ?_
+      rw [← expect_const (sampleMap hidList) (ofFrac (Q + p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128))]
+      exact expect_le (sampleMap hidList) fun Y_hid => prob_idealCtr_targetCol_le hv seed Y_pub Y_exp Y_hid wctr rejWots A Rs Ds
+    have hB4 := prob_idealCtr_forsHit_le hv seed Y_pub Y_exp wctr rejWots A Rs Ds
+    refine le_trans hsum_le (le_trans (add_le_add (add_le_add (add_le_add hB1 hB2) hB3) hB4) ?_)
+    rw [add_ofFrac_same, add_ofFrac_same]
+    have hnum : Q + (Q + p.hashCalls) + (Q + p.hashCalls) = 3 * Q + 2 * p.hashCalls := by omega
+    rw [hnum]; exact le_refl _
+  let B0 := ofFrac (3 * Q + 2 * p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) +
+      ofNat (Q + 1) * epsBin q p.h p.a p.k p.z
+  have houter :
+      (expect (sampleRejTraces p maxCtr q) fun Rs =>
+       expect (unifValidDigests p q) fun Ds =>
+       expect unifSecret fun skSeed =>
+       expect (sampleMap (secDomainAdrs p)) fun Y_sec =>
+         prob (traceOrFail skSeed Y_sec Rs Ds) (· = true)) ≤
+      expect (sampleRejTraces p maxCtr q) fun Rs =>
+        B0 + @ite NNQ (∃ rTr ∈ Rs, rTr.2 = false) (Classical.propDecidable _) 1 0 := by
+    rw [expect_sampleRejTraces_support hv maxCtr q _
+      (fun Rs => if ∀ rTr ∈ Rs, rTr.1.length ≤ maxCtr ∧ (rTr.2 = true → rTr.1.length < maxCtr) ∧
+          ∀ v ∈ rTr.1, zeroOK p v.toList = false then
+        expect (unifValidDigests p q) fun Ds => expect unifSecret fun skSeed =>
+        expect (sampleMap (secDomainAdrs p)) fun Y_sec =>
+          prob (traceOrFail skSeed Y_sec Rs Ds) (· = true) else 0)
+      (fun Rs _ hRs => (ite_eq_left hRs).symm)]
+    refine expect_le (sampleRejTraces p maxCtr q) fun Rs => ?_
+    by_cases hRs : ∀ rTr ∈ Rs, rTr.1.length ≤ maxCtr ∧ (rTr.2 = true → rTr.1.length < maxCtr) ∧
+        ∀ v ∈ rTr.1, zeroOK p v.toList = false
+    · rw [ite_eq_left hRs]
+      by_cases hfail : ∃ rTr ∈ Rs, rTr.2 = false
+      · rw [ite_eq_left hfail]
+        have h1 : expect (unifValidDigests p q) (fun Ds => expect unifSecret fun skSeed =>
+            expect (sampleMap (secDomainAdrs p)) fun Y_sec =>
+              prob (traceOrFail skSeed Y_sec Rs Ds) (· = true)) ≤ 1 := by
+          rw [← expect_const (unifValidDigests p q) 1]
+          refine expect_le _ fun _ => ?_
+          rw [← expect_const unifSecret 1]
+          refine expect_le _ fun _ => ?_
+          rw [← expect_const (sampleMap (secDomainAdrs p)) 1]
+          exact expect_le _ fun _ => prob_le_one _ _
+        have := add_le_add (zero_le B0) h1
+        rwa [zero_add] at this
+      · rw [ite_eq_right hfail, add_zero]
+        have hRsOk : ∀ rTr ∈ Rs, rTr.2 = true := fun rTr hr => by
+          cases h2 : rTr.2 with
+          | true => rfl
+          | false => exact absurd ⟨rTr, hr, h2⟩ hfail
+        have hDs_le : expect (unifValidDigests p q) (fun Ds =>
+              expect unifSecret fun skSeed => expect (sampleMap (secDomainAdrs p)) fun Y_sec =>
+                prob (traceOrFail skSeed Y_sec Rs Ds) (· = true)) ≤
+            expect (unifValidDigests p q) fun Ds =>
+              ofFrac (3 * Q + 2 * p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) +
+              ofNat (Q + 1) * fixedTranscriptProb p (trOpened (Ds.map (digestToPair p))) := by
+          rw [expect_unifValidDigests_support hv q _
+            (fun Ds => if ∀ d ∈ Ds, zeroOK p d.toList = true then
+              expect unifSecret fun skSeed => expect (sampleMap (secDomainAdrs p)) fun Y_sec =>
+                prob (traceOrFail skSeed Y_sec Rs Ds) (· = true) else 0)
+            (fun Ds _ hz => (ite_eq_left hz).symm)]
+          refine expect_le (unifValidDigests p q) fun Ds => ?_
+          by_cases hz : ∀ d ∈ Ds, zeroOK p d.toList = true
+          · rw [ite_eq_left hz]; exact hinner_RsDs Rs Ds hRs hRsOk hz
+          · rw [ite_eq_right hz]; exact zero_le _
+        refine le_trans hDs_le ?_
+        rw [expect_add, expect_const, expect_mul_left, expect_unifValidDigests_fixedProb hv q]
+        exact le_refl B0
+    · rw [ite_eq_right hRs]; exact zero_le _
+  refine le_trans houter ?_
+  rw [expect_add, expect_const]
+  exact le_refl _
+
+/-- Direct `Q / 2^128` bound on `st.cache.any isNone` inside `runAdvTraceMsgCtr` when every
+pre-sampled trace in `remRs` succeeded (`rTr.2 = true`). -/
+private theorem runAdvTraceMsgCtr_msgFail_le {p : Params} {seed skSeed : Bytes}
+    (Y_pub Y_sec : Adrs → Vector UInt8 32) (wctr : Nat → Nat → Bytes → Bytes) (maxCtr : Nat) :
+    ∀ {Q q : Nat} (A : Adv Q q) (entries : List SignedEntry)
+      (cache : List (Bytes × Bytes × Option SigParts))
+      (signed : List (Bytes × Vector UInt8 32))
+      (remRs : List (List (Vector UInt8 32) × Bool)) (remDs : List (Vector UInt8 32))
+      (tbl : List (Bytes × Vector UInt8 32)) (advQs : List Bytes),
+      (∀ x ∈ cache, x.1.length ≤ 255) →
+      (∀ x ∈ cache, x.2.2.isNone = false) →
+      (∀ rTr ∈ remRs, rTr.2 = true) →
+      let seed' := boundSeedY Y_pub
+      let root := pkRootY p Y_pub
+      let remTbl := tbl.filter fun kv => cache.all fun x => !isMsgInputFor seed' root x.1 x.2.1 kv.1
+      prob (runAdvTraceMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr A entries cache signed remRs remDs tbl advQs)
+        (fun st => st.cache.any (fun x => x.2.2.isNone) = true) ≤
+      ofFrac (remTbl.length + Q) (2 ^ 128) (Nat.two_pow_pos 128)
+  | _, _, .output .., _, cache, _, _, _, _, _, _, hcache, _ => by
+    simp only [runAdvTraceMsgCtr, prob_pure]
+    have hnone_false : cache.any (fun x => x.2.2.isNone) = false := by
+      rw [List.any_eq_false]; intro x hx; rw [hcache x hx]; decide
+    rw [hnone_false, ite_eq_right (by decide)]; exact zero_le _
+  | Q + 1, _, .hashQuery u k, entries, cache, signed, remRs, remDs, tbl, advQs, hca, hcache, hremRs => by
+    let seed' := boundSeedY Y_pub
+    let root := pkRootY p Y_pub
+    let remTbl := tbl.filter fun kv => cache.all fun x => !isMsgInputFor seed' root x.1 x.2.1 kv.1
+    rw [runAdvTraceMsgCtr]
+    split
+    · refine le_trans (runAdvTraceMsgCtr_msgFail_le Y_pub Y_sec wctr maxCtr (k _) entries cache signed remRs remDs tbl (u :: advQs) hca hcache hremRs) ?_
+      rw [le_iff]; exact Nat.mul_le_mul_right _ (by omega)
+    · refine prob_bind_le unifDigestVec _ _ _ fun v => ?_
+      refine le_trans (runAdvTraceMsgCtr_msgFail_le Y_pub Y_sec wctr maxCtr (k v) entries cache signed remRs remDs ((u, v) :: tbl) (u :: advQs) hca hcache hremRs) ?_
+      have hlen : (((u, v) :: tbl).filter fun kv =>
+          cache.all fun x => !isMsgInputFor seed' root x.1 x.2.1 kv.1).length ≤ remTbl.length + 1 := by
+        simp only [List.filter_cons]; split <;> simp [remTbl]
+      dsimp only [remTbl, seed', root] at hlen
+      rw [le_iff]; exact Nat.mul_le_mul_right _ (by omega)
+  | Q, q + 1, .signQuery ctx msg k, entries, cache, signed, remRs, remDs, tbl, advQs, hca, hcache, hremRs => by
+    let seed' := boundSeedY Y_pub
+    let root := pkRootY p Y_pub
+    let remTbl := tbl.filter fun kv => cache.all fun x => !isMsgInputFor seed' root x.1 x.2.1 kv.1
+    have hseed'_len : seed'.length = 16 := boundSeedY_length Y_pub
+    have hroot_len : root.length = 16 := pkRootY_length p Y_pub
+    dsimp only
+    unfold runAdvTraceMsgCtr
+    by_cases hctx : ctx.length ≤ 255
+    · simp only [hctx, ↓reduceIte]
+      cases hl : lookupCache cache ctx msg with
+      | some res =>
+        exact runAdvTraceMsgCtr_msgFail_le Y_pub Y_sec wctr maxCtr (k res) entries cache signed remRs remDs tbl advQs hca hcache hremRs
+      | none =>
+        cases remRs with
+        | nil =>
+          exact runAdvTraceMsgCtr_msgFail_le Y_pub Y_sec wctr maxCtr (k none) entries cache signed [] remDs tbl advQs hca hcache hremRs
+        | cons rTr restRs =>
+          cases remDs with
+          | nil =>
+            exact runAdvTraceMsgCtr_msgFail_le Y_pub Y_sec wctr maxCtr (k none) entries cache signed (rTr :: restRs) [] tbl advQs hca hcache hremRs
+          | cons d restDs =>
+            have hr2 : rTr.2 = true := hremRs rTr (List.mem_cons_self ..)
+            let hitTbl := remTbl.filter fun kv => isMsgInputFor seed' root ctx msg kv.1
+            let nextRemTbl := remTbl.filter fun kv => !isMsgInputFor seed' root ctx msg kv.1
+            have hsplit_len : hitTbl.length + nextRemTbl.length = remTbl.length := by
+              have key : ∀ (xs : List (Bytes × Vector UInt8 32)) (P : Bytes × Vector UInt8 32 → Bool),
+                  (xs.filter P).length + (xs.filter fun x => !P x).length = xs.length := by
+                intro xs P
+                induction xs with
+                | nil => rfl
+                | cons x xs ih => simp only [List.filter_cons]; cases P x <;> simp <;> omega
+              exact key remTbl (fun kv => isMsgInputFor seed' root ctx msg kv.1)
+            have hnext_eq : ∀ resOpt : Option SigParts, (tbl.filter fun kv =>
+                ((ctx, msg, resOpt) :: cache).all fun x => !isMsgInputFor seed' root x.1 x.2.1 kv.1) = nextRemTbl := fun _ => by
+              simp only [nextRemTbl, remTbl, List.filter_filter]
+              refine List.filter_congr fun kv _ => by simp [List.all_cons]
+            have hhit_le : prob unifSecret (fun r => hasMsgHitInTbl seed' root ctx msg r tbl = true) ≤
+                ofFrac hitTbl.length (2 ^ 128) (Nat.two_pow_pos 128) := by
+              have hsub : prob unifSecret (fun r => hasMsgHitInTbl seed' root ctx msg r tbl = true) ≤
+                  prob unifSecret (fun r => ∃ kv ∈ hitTbl, r = slice kv.1 28 16) := by
+                refine prob_mono unifSecret fun r hhit => ?_
+                unfold hasMsgHitInTbl at hhit
+                rw [List.any_eq_true] at hhit
+                obtain ⟨kv, hkv, hpred⟩ := hhit
+                simp only [Bool.and_eq_true, beq_iff_eq] at hpred
+                have hmem_rem : kv ∈ remTbl := by
+                  rw [List.mem_filter]
+                  refine ⟨hkv, ?_⟩
+                  rw [List.all_eq_true]
+                  intro x hx
+                  simp only [Bool.not_eq_true']
+                  cases hmatch : isMsgInputFor seed' root x.1 x.2.1 kv.1 with
+                  | false => rfl
+                  | true =>
+                    obtain ⟨hc_eq, hm_eq⟩ := isMsgInputFor_disj hseed'_len hroot_len (hca x hx) hctx hmatch hpred.1
+                    unfold lookupCache at hl
+                    cases hf : cache.find? (fun y => y.1 == ctx && y.2.1 == msg) with
+                    | some _ => rw [hf] at hl; cases hl
+                    | none =>
+                      have hnone := List.find?_eq_none.mp hf x hx
+                      simp [hc_eq, hm_eq] at hnone
+                exact ⟨kv, List.mem_filter.mpr ⟨hmem_rem, hpred.1⟩, hpred.2.symm⟩
+              refine le_trans hsub ?_
+              have hub := prob_exists_list_le unifSecret hitTbl (fun kv r => r = slice kv.1 28 16)
+                (ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128)) (fun kv _ => prob_unifSecret_eq_le (slice kv.1 28 16))
+              refine le_trans hub ?_
+              change ofFrac hitTbl.length 1 _ * ofFrac 1 (2 ^ 128) _ ≤ ofFrac hitTbl.length (2 ^ 128) _
+              rw [mul_ofFrac, le_iff]; simp
+            have hstep : prob (.bind unifSecret fun r =>
+                  if hasMsgHitInTbl seed' root ctx msg r tbl then
+                    .bind (searchMsgCtr p seed' root r ctx msg (detReal p seed skSeed Y_pub Y_sec wctr) tbl 0 maxCtr signed) fun res =>
+                    match res.1 with
+                    | some (ctr, v) =>
+                      let parts := signY p Y_pub Y_sec wctr r ctr v.toList
+                      let entry : SignedEntry := ⟨⟨ctx, msg, r, ctr⟩, parts, v⟩
+                      runAdvTraceMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr (k (some parts))
+                        (entry :: entries) ((ctx, msg, some parts) :: cache) res.2 restRs restDs tbl advQs
+                    | none =>
+                      runAdvTraceMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr (k none)
+                        entries ((ctx, msg, none) :: cache) res.2 restRs restDs tbl advQs
+                  else
+                    let acc := if rTr.2 then some d else none
+                    let signed' := addCtrTrace seed' root r ctx msg 0 rTr.1 acc signed
+                    match acc with
+                    | some d' =>
+                      let ctr := be rTr.1.length 4
+                      let parts := signY p Y_pub Y_sec wctr r ctr d'.toList
+                      let entry : SignedEntry := ⟨⟨ctx, msg, r, ctr⟩, parts, d'⟩
+                      runAdvTraceMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr (k (some parts))
+                        (entry :: entries) ((ctx, msg, some parts) :: cache) signed' restRs restDs tbl advQs
+                    | none =>
+                      runAdvTraceMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr (k none)
+                        entries ((ctx, msg, none) :: cache) signed' restRs restDs tbl advQs)
+                  (fun st => st.cache.any (fun x => x.2.2.isNone) = true) ≤
+                prob unifSecret (fun r => hasMsgHitInTbl seed' root ctx msg r tbl = true) +
+                ofFrac (nextRemTbl.length + Q) (2 ^ 128) (Nat.two_pow_pos 128) := by
+              rw [prob_bind]
+              have hpt : ∀ r : Bytes,
+                  prob (if hasMsgHitInTbl seed' root ctx msg r tbl = true then
+                      .bind (searchMsgCtr p seed' root r ctx msg (detReal p seed skSeed Y_pub Y_sec wctr) tbl 0 maxCtr signed) fun res =>
+                      match res.1 with
+                      | some (ctr, v) =>
+                        let parts := signY p Y_pub Y_sec wctr r ctr v.toList
+                        let entry : SignedEntry := ⟨⟨ctx, msg, r, ctr⟩, parts, v⟩
+                        runAdvTraceMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr (k (some parts))
+                          (entry :: entries) ((ctx, msg, some parts) :: cache) res.2 restRs restDs tbl advQs
+                      | none =>
+                        runAdvTraceMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr (k none)
+                          entries ((ctx, msg, none) :: cache) res.2 restRs restDs tbl advQs
+                    else
+                      let acc := if rTr.2 then some d else none
+                      let signed' := addCtrTrace seed' root r ctx msg 0 rTr.1 acc signed
+                      match acc with
+                      | some d' =>
+                        let ctr := be rTr.1.length 4
+                        let parts := signY p Y_pub Y_sec wctr r ctr d'.toList
+                        let entry : SignedEntry := ⟨⟨ctx, msg, r, ctr⟩, parts, d'⟩
+                        runAdvTraceMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr (k (some parts))
+                          (entry :: entries) ((ctx, msg, some parts) :: cache) signed' restRs restDs tbl advQs
+                      | none =>
+                        runAdvTraceMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr (k none)
+                          entries ((ctx, msg, none) :: cache) signed' restRs restDs tbl advQs)
+                    (fun st => st.cache.any (fun x => x.2.2.isNone) = true) ≤
+                  @ite NNQ (hasMsgHitInTbl seed' root ctx msg r tbl = true) (Classical.propDecidable _) 1 0 +
+                    ofFrac (nextRemTbl.length + Q) (2 ^ 128) (Nat.two_pow_pos 128) := fun r => by
+                cases hhit : hasMsgHitInTbl seed' root ctx msg r tbl with
+                | true =>
+                  simp only [↓reduceIte]
+                  exact le_trans (prob_le_one _ _) (by
+                    have := add_le_add (le_refl (1 : NNQ)) (zero_le (ofFrac (nextRemTbl.length + Q) (2 ^ 128) (Nat.two_pow_pos 128)))
+                    rwa [add_zero] at this)
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte, hr2, zero_add]
+                  have hrec := runAdvTraceMsgCtr_msgFail_le (p := p) (seed := seed) (skSeed := skSeed) Y_pub Y_sec wctr maxCtr
+                    (k (some (signY p Y_pub Y_sec wctr r (be rTr.1.length 4) d.toList)))
+                    (⟨⟨ctx, msg, r, be rTr.1.length 4⟩, signY p Y_pub Y_sec wctr r (be rTr.1.length 4) d.toList, d⟩ :: entries)
+                    ((ctx, msg, some (signY p Y_pub Y_sec wctr r (be rTr.1.length 4) d.toList)) :: cache)
+                    (addCtrTrace seed' root r ctx msg 0 rTr.1 (some d) signed)
+                    restRs restDs tbl advQs
+                    (fun x hx => by rcases List.mem_cons.mp hx with rfl | hrest; exact hctx; exact hca x hrest)
+                    (fun x hx => by rcases List.mem_cons.mp hx with rfl | hrest; rfl; exact hcache x hrest)
+                    (fun r' hr' => hremRs r' (List.mem_cons_of_mem _ hr'))
+                  dsimp only at hrec
+                  rwa [hnext_eq] at hrec
+              calc expect unifSecret _
+                  ≤ expect unifSecret (fun r =>
+                      @ite NNQ (hasMsgHitInTbl seed' root ctx msg r tbl = true) (Classical.propDecidable _) 1 0 +
+                      ofFrac (nextRemTbl.length + Q) (2 ^ 128) (Nat.two_pow_pos 128)) := expect_le unifSecret hpt
+                _ = prob unifSecret (fun r => hasMsgHitInTbl seed' root ctx msg r tbl = true) +
+                      ofFrac (nextRemTbl.length + Q) (2 ^ 128) (Nat.two_pow_pos 128) := by
+                    rw [expect_add, expect_const]; rfl
+            refine le_trans hstep (le_trans (add_le_add hhit_le (le_refl _)) ?_)
+            rw [add_ofFrac_same, le_iff]
+            exact Nat.mul_le_mul_right _ (by change (hitTbl.length + (nextRemTbl.length + Q)) ≤ remTbl.length + Q; omega)
+    · simp only [hctx, ↓reduceIte]
+      exact runAdvTraceMsgCtr_msgFail_le Y_pub Y_sec wctr maxCtr (k none) entries cache signed remRs remDs tbl advQs hca hcache hremRs
+
+/-- Bound on the probability that any message-counter search fails below `maxCtr` inside
+`runAdvRealMsgCtr`: at most `Q / 2^128 + Pr[∃ rTr ∈ sampleRejTraces p maxCtr q, rTr.2 = false]`. -/
+theorem prob_msg_ctr_fail_real_with_rej_le {p : Params} (hv : p.Valid) {seed : Bytes}
+    (hseed : seed.length = 16) {Y_pub : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
+    {rejWots : List (Bytes × Vector UInt8 32)} (hrej : ValidRejWots p Y_pub wctr rejWots)
+    {maxCtr : Nat} (hmax : maxCtr ≤ 2 ^ 32) (Q q : Nat) (A : Bytes → Adv Q q) :
+    prob (.bind unifSecret fun skSeed =>
+          .bind (sampleMap (secDomainAdrs p)) fun Y_sec =>
+          .bind (runAdvRealMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr (A (seed ++ pkRootY p Y_pub))
+            [] [] rejWots [] []) fun st =>
+          .pure (st.cache.any (fun x => x.2.2.isNone))) (· = true) ≤
+      ofFrac Q (2 ^ 128) (Nat.two_pow_pos 128) +
+      prob (sampleRejTraces p maxCtr q) (fun Rs => ∃ rTr ∈ Rs, rTr.2 = false) := by
+  let B := ofFrac Q (2 ^ 128) (Nat.two_pow_pos 128) +
+      prob (sampleRejTraces p maxCtr q) (fun Rs => ∃ rTr ∈ Rs, rTr.2 = false)
+  change _ ≤ B
+  rw [prob_bind, ← expect_const unifSecret B]
+  refine expect_le unifSecret fun skSeed => ?_
+  rw [prob_bind, ← expect_const (sampleMap (secDomainAdrs p)) B]
+  refine expect_le (sampleMap (secDomainAdrs p)) fun Y_sec => ?_
+  rw [prob_bind_pure]
+  have heq := runAdvRealMsgCtr_eq_trace (skSeed := skSeed) (Y_sec := Y_sec) hv hseed hrej hmax
+    (A (seed ++ pkRootY p Y_pub)) q (Nat.le_refl q) [] [] rejWots [] []
+    (fun st => @ite NNQ (st.cache.any (fun x => x.2.2.isNone) = true) (Classical.propDecidable _) 1 0)
+    (fun kv hkv => Or.inl hkv)
+  change expect (runAdvRealMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr (A (seed ++ pkRootY p Y_pub))
+    [] [] rejWots [] []) _ ≤ _
+  rw [heq]
+  have houter : expect (sampleRejTraces p maxCtr q) (fun Rs =>
+        expect (unifValidDigests p q) fun Ds =>
+          prob (runAdvTraceMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr (A (seed ++ pkRootY p Y_pub))
+            [] [] rejWots Rs Ds [] []) (fun st => st.cache.any (fun x => x.2.2.isNone) = true)) ≤
+      expect (sampleRejTraces p maxCtr q) fun Rs =>
+        ofFrac Q (2 ^ 128) (Nat.two_pow_pos 128) +
+        @ite NNQ (∃ rTr ∈ Rs, rTr.2 = false) (Classical.propDecidable _) 1 0 := by
+    refine expect_le (sampleRejTraces p maxCtr q) fun Rs => ?_
+    by_cases hfail : ∃ rTr ∈ Rs, rTr.2 = false
+    · rw [ite_eq_left hfail]
+      have h1 : expect (unifValidDigests p q) (fun Ds =>
+          prob (runAdvTraceMsgCtr p seed skSeed Y_pub Y_sec wctr maxCtr (A (seed ++ pkRootY p Y_pub))
+            [] [] rejWots Rs Ds [] []) (fun st => st.cache.any (fun x => x.2.2.isNone) = true)) ≤ 1 := by
+        rw [← expect_const (unifValidDigests p q) 1]
+        exact expect_le _ fun _ => prob_le_one _ _
+      have := add_le_add (zero_le (ofFrac Q (2 ^ 128) (Nat.two_pow_pos 128))) h1
+      rwa [zero_add] at this
+    · rw [ite_eq_right hfail, add_zero]
+      have hRsOk : ∀ rTr ∈ Rs, rTr.2 = true := fun rTr hr => by
+        cases h2 : rTr.2 with
+        | true => rfl
+        | false => exact absurd ⟨rTr, hr, h2⟩ hfail
+      rw [← expect_const (unifValidDigests p q) (ofFrac Q (2 ^ 128) (Nat.two_pow_pos 128))]
+      refine expect_le _ fun Ds => ?_
+      have hle := runAdvTraceMsgCtr_msgFail_le (p := p) (seed := seed) (skSeed := skSeed) Y_pub Y_sec wctr maxCtr
+        (A (seed ++ pkRootY p Y_pub)) [] [] rejWots Rs Ds [] [] (by simp) (by simp) hRsOk
+      simpa using hle
+  refine le_trans houter ?_
+  rw [expect_add, expect_const]
+  exact le_refl _
+
 end Security
 end Fv

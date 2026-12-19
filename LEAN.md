@@ -24,8 +24,8 @@ translation computes the specification (`Fv/Refine`, `Fv/Loop`). The hash functi
    message, signature) triple with probability at most (13Q + 3441)/2^130: about 126.3 bits. B32_37: the
    same form, at 2^32 signing queries (about 4.3 billion).
 
-`proofs/scripts/check.py` rebuilds the 53 modules from scratch with warnings as errors, refuses `sorry`,
-`axiom`, `native_decide` and similar words, and checks that the 6769 declarations, among them the 271 theorems
+`proofs/scripts/check.py` rebuilds the 54 modules from scratch with warnings as errors, refuses `sorry`,
+`axiom`, `native_decide` and similar words, and checks that the 6995 declarations, among them the 318 theorems
 it lists by name (all those cited here), depend on the axioms `propext`, `Classical.choice`, `Quot.sound` only.
 
 ## Refinement of the Rust verifier
@@ -112,6 +112,38 @@ oracle matches `Fv.sign` and is accepted by `Fv.verify`. `Fv.Security.replayAdv_
 adversary receives an accepted signature with strictly positive probability whenever `1 ≤ maxWotsCtr, maxMsgCtr ≤ 2^32`,
 while `Fv.Security.replayAdv_uniformPub_loses` confirms that replaying it wins with probability 0.
 
+**Counter-search failure bounds.** `proofs/Fv/Security/CounterBounds.lean` bounds the probability that any
+WOTS+C or message-counter search fails below `2^32` (about 4.3 billion), from the exact per-trial success
+probabilities:
+
+- For every valid `p`, `Fv.Security.prob_unifDigestVec_wots_exact` proves that one WOTS+C trial succeeds with
+  probability `digitSumCount p.w p.l p.T / p.w^p.l`. Kernel evaluation (`Fv.Security.digitSumCount_16_32_136`)
+  gives `1,380,068,283,921,956,377,946,093,925,910,180 / 2^128` (at least `1/2^18`, about `2^−17.91`) for both
+  `B34_37C` and `B32_37` (`Fv.Security.B34_37C_wots_trial_exact`, `Fv.Security.B32_37_wots_trial_exact`). Over
+  all keys at `maxWotsCtr = 2^32` (about 4.3 billion), the probability that any WOTS+C search fails is at most
+  `1/2^16348` for `B34_37C` (`2^35 + 2^22` keys, `Fv.Security.B34_37C_wots_search_fail_le`) and at most
+  `1/2^16350` for `B32_37` (`2^33 + 2^21` keys, `Fv.Security.B32_37_wots_search_fail_le`).
+- For every valid `p`, `Fv.Security.prob_unifDigestVec_zeroOK` proves that one message-counter trial succeeds
+  with probability `2^−z`. At `z = 19` and `maxMsgCtr = 2^32` (about 4.3 billion), one message-counter search
+  fails with probability at most `1/2^8192` (`Fv.Security.B34_37C_msg_ctr_one_fail_le`,
+  `Fv.Security.B32_37_msg_ctr_one_fail_le`); across the whole game (single-pass refusal at `outer = 0`), a
+  message-counter search fails with probability at most `Q/2^128 + 1/2^8158` for `B34_37C` at `q ≤ 2^34`
+  (about 17.2 billion, `Fv.Security.B34_37C_msg_search_fail_le`) and at most `Q/2^128 + 1/2^8160` for `B32_37`
+  at `q ≤ 2^32` (about 4.3 billion, `Fv.Security.B32_37_msg_search_fail_le`).
+- Combined bounds on `Fv.Security.sufCmaGameUniformPubFull` at `maxWotsCtr = maxMsgCtr = 2^32` (about 4.3 billion)
+  do not count a failed search as an adversary loss:
+  - Counting any failed search as an adversary win (`Pr[win ∨ anySearchFailed]`): at most
+    `(13Q + 3441)/2^130 + 1/2^8157` for `B34_37C` (`Fv.Security.B34_37C_suf_cma_uniform_pub_or_fail_tight`)
+    and `(13Q + 3409)/2^130 + 1/2^8159` for `B32_37` (`Fv.Security.B32_37_suf_cma_uniform_pub_or_fail_tight`).
+  - Explicit sum form (`Pr[win] + Pr[anySearchFailed]`): at most `(17Q + 3441)/2^130 + 1/2^8157` for `B34_37C`
+    (`Fv.Security.B34_37C_suf_cma_uniform_pub_add_any_fail`) and `(17Q + 3409)/2^130 + 1/2^8159` for `B32_37`
+    (`Fv.Security.B32_37_suf_cma_uniform_pub_add_any_fail`), and for WOTS+C search failure alone,
+    `Fv.Security.B34_37C_suf_cma_uniform_pub_add_wots_fail` (`+ 1/2^16348`) and
+    `Fv.Security.B32_37_suf_cma_uniform_pub_add_wots_fail` (`+ 1/2^16350`).
+- Overwhelming completeness at `2^32` (about 4.3 billion): `Fv.Security.B34_37C_replayAdv_uniformPub_verifies_ge`
+  and `Fv.Security.B32_37_replayAdv_uniformPub_verifies_ge` prove that a replay adversary receives an accepting
+  signature with probability at least `1 − 1/2^8191`.
+
 **From the Rust verifier to the bound.** `Fv.Refine.sufCmaGameUniformPubRust` (`proofs/Fv/Refine/Security.lean`)
 is the same game as `Fv.Security.sufCmaGameUniformPub`, except that its win check runs the translated Rust
 verifier `slh_dsa_fv.verify` with `slh_dsa_fv.sets.B34_37C` (or `slh_dsa_fv.sets.B32_37`) on the game's
@@ -159,8 +191,6 @@ For every hash function. A collision is two different inputs whose outputs agree
   answer, which covers deterministic signing, and hedged signing when no (ctx, msg) is signed twice; a fresh
   R at every query would add about q·Q/2^128 to this proof.
 - HMAC-SHA-256: the game draws R uniformly, an ideal randomiser; `SK.prf` is not in it.
-- Failed counter searches: the game counts a failed WOTS+C search as a loss, and its signer refuses after
-  `maxMsgCtr` message counters where SPEC takes the next `outer`. Neither probability is bounded in Lean.
 - The number of hash calls the Rust verifier makes: tested with the vectors (feature `count`);
   `Fv.Refine.verify_accept_hash_calls` counts those of the specification.
 
@@ -197,7 +227,7 @@ It runs one Lean process at a time, compiles the Aeneas-dependent modules direct
 ends with:
 
     PASS 6 vectors, 14188 mutations rejected
-    Audited 6769 declarations in 53 modules; 271 listed theorems depend on propext, Classical.choice, Quot.sound only.
+    Audited 6995 declarations in 54 modules; 318 listed theorems depend on propext, Classical.choice, Quot.sound only.
     LEAN.md matches the run: its names exist, its theorems are in the lists, its counts are these.
     CHECK PASSED
 
