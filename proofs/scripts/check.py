@@ -258,6 +258,19 @@ REFINE_THEOREMS = [
     "Fv.Refine.halves_spec",
     "Fv.Refine.set_adrs2_spec",
     "Fv.Refine.set_adrs2_toBytes",
+    "Fv.Refine.bound_seed_refines",
+    "Fv.Refine.message_digest_refines",
+    "Fv.Refine.chain_step_spec",
+    "Fv.Refine.chain_step_th",
+    "Fv.Refine.bin_hash_and_load_spec",
+    "Fv.Refine.bin_level_spec",
+    "Fv.Refine.bin_pair_spec",
+    "Fv.Refine.quat_hash_spec",
+    "Fv.Refine.quat_step_spec",
+    "Fv.Refine.quat_level_spec",
+    "Fv.Refine.load_sibling_spec",
+    "Fv.Refine.bin_top_spec",
+    "Fv.Refine.bin_top_pair_spec",
 ]
 
 LOOP_THEOREMS = [
