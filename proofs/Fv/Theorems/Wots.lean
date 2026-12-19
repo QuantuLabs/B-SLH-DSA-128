@@ -1,6 +1,6 @@
 import Fv.Theorems.Basic
 
-/-! # WOTS+C (theorem group b)
+/-! # WOTS+C
 
 Codewords: two digit vectors with the same sum, one dominated by the other, are equal. The decoding:
 its interface properties, and its dependence on the first `l·lgw` digest bits only. Chains: `s` steps

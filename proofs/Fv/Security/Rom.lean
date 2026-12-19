@@ -1822,7 +1822,7 @@ private theorem ideal_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed 
       have hl := congrArg List.length heq.2.1
       simp only [dummyRec, List.length_replicate] at hl
       omega
-  -- Invoke Item 1: `Fv.Security.suf_cma_extraction`!
+  -- Invoke deterministic forgery extraction: `Fv.Security.suf_cma_extraction`.
   have hvalid : p.valid = true := by
     simp only [verifyGuard, Bool.and_eq_true] at hguard
     exact hguard.1.1.1

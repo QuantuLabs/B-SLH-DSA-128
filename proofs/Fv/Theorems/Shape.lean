@@ -1,6 +1,6 @@
 import Fv.Theorems.Basic
 
-/-! # Tree shape (theorem group d)
+/-! # Tree shape
 
 The arity schedule `sched H Q` of a tree of height `H` with `Q` quaternary levels (SPEC "Tree shape"):
 `H − Q` levels, sum `H`, an authentication path of `16·(H + Q)` bytes; its prefix sums are `s(t)`, so the

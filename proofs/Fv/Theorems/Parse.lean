@@ -1,7 +1,7 @@
 import Fv.Theorems.Fors
 import Fv.Theorems.Wots
 
-/-! # Parsing and hash count (theorem group e)
+/-! # Parsing and hash count
 
 A signature whose length is not `size` is rejected without a hash evaluation. For a signature of length
 `size`, the parsed fields have the SPEC lengths and, in order, are the signature; a list of fields with the

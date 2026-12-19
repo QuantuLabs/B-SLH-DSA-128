@@ -1,7 +1,7 @@
 import Fv.Security.Extraction
 import Fv.Security.Rat
 
-/-! # Counting bound for FORS+C subset hits (Item 2)
+/-! # Counting bound for FORS+C subset hits
 
 For a fixed signing transcript, the fraction of 32-byte digests (equivalently, `(k·a + h + z)`-bit
 digest prefixes read by `Fv.verify`) satisfying Event (d) — `zeroOK` and every FORS index `x_i` already
@@ -15,7 +15,7 @@ fraction equals the exact Binomial formula:
     epsBin(q, h, a, k, z) = 2^(−z) · Σ_{g = 0}^q C(q, g) · (2^(−h))^g · (1 − 2^(−h))^(q − g)
                                      · (1 − (1 − 2^(−a))^g)^k.
 
-The Poisson approximation of `docs/SECURITY.md` and `tools/params.py` is NOT a universal upper bound on
+The Poisson approximation of `docs/SECURITY.md` and `scripts/params.py` is NOT a universal upper bound on
 `epsBin` (proved by the counterexample `q = 2, h = 1, a = 1, k = 1, z = 0`, where `epsBin = 7/16 > 19/48 >
 1 − e^(−1/2) = epsPois`). Instead, we prove an unconditional, exact algebraic upper bound via Stirling
 numbers of the second kind `S(k, j)` (the Touchard polynomial `E_{Z ~ Pois(q/2^h)}[Z^k]`):
@@ -23,7 +23,7 @@ numbers of the second kind `S(k, j)` (the Touchard polynomial `E_{Z ~ Pois(q/2^h
     epsBin(q, h, a, k, z) ≤ epsTouchard(q, h, a, k, z)
                           = 2^(−z − k·a) · Σ_{j = 0}^k S(k, j) · (q / 2^h)^j.
 
-This bound holds for all parameters with no side conditions, agrees within 0.0007 bits on all seven
+This bound holds for all parameters with no side conditions, agrees within 0.0007 bits on both
 production parameter sets of `verify/src/sets.rs`, and is decidable in the Lean kernel. -/
 
 namespace Fv
@@ -550,7 +550,7 @@ theorem fors_fixed_transcript_count_32 {p : Params} (hv : p.Valid)
   rw [hrew2, count_base_T_tuples (2 ^ p.a) (Nat.two_pow_pos p.a) (opened ℓ) p.k]
   rfl
 
-/-- **Exact fixed-transcript probability theorem (Item 2, part 1)**:
+/-- **Exact fixed-transcript probability theorem**:
 over all `2^256` 32-byte digests, the exact fraction satisfying Event (d) equals
 `Σ_{ℓ < 2^h} 2^(−h) · (∏_{i < k} |S_{ℓ, i}| / 2^a) · 2^(−z)`. -/
 theorem fors_fixed_transcript_prob {p : Params} (hv : p.Valid)
@@ -1077,7 +1077,7 @@ theorem fors_avg_binomial_nat (M T k q : Nat) (hM : 1 ≤ M) (hT : 1 ≤ T) :
     refine natSum_congr fun g _ => by grind
   rw [natSum_congr hleaf_eq, natSum_const, Nat.mul_assoc]
 
-/-- **Exact Binomial average theorem (Item 2, part 2)** in `NNQ`:
+/-- **Exact Binomial average theorem** in `NNQ`:
 averaged uniformly over all `(2^(k·a + h))^q` transcripts of `q` independent uniform signatures,
 the fixed-transcript hit probability equals `epsBin q p.h p.a p.k p.z`. -/
 theorem fors_avg_binomial (p : Params) (q : Nat) :
@@ -1234,7 +1234,7 @@ theorem fors_binomial_le_touchard_nat (q M T k : Nat) (hM : 1 ≤ M) (hT : 1 ≤
     _ ≤ T ^ (k * q) * (M ^ q * touchardNum q M k) := Nat.mul_le_mul_left _ hmom
     _ = touchardNum q M k * (M ^ q * T ^ (k * q)) := by grind
 
-/-- **Unconditional Touchard/Stirling upper bound (Item 2, part 3)** in `NNQ`:
+/-- **Unconditional Touchard/Stirling upper bound** in `NNQ`:
 for ALL `(q, h, a, k, z)`, `epsBin q h a k z ≤ epsTouchard q h a k z`. -/
 theorem fors_binomial_le_touchard (q h a k z : Nat) :
     epsBin q h a k z ≤ epsTouchard q h a k z := by
@@ -1257,7 +1257,7 @@ theorem epsTouchard_mono {q1 q2 h a k z : Nat} (hq : q1 ≤ q2) :
 
 /-! ## Part 2D: Poisson is not a universal upper bound on the Binomial average -/
 
-/-- Counterexample showing the Poisson approximation of `docs/SECURITY.md` and `tools/params.py` is
+/-- Counterexample showing the Poisson approximation of `docs/SECURITY.md` and `scripts/params.py` is
 NOT a universal upper bound on the exact Binomial average `epsBin`:
 for `q = 2, h = 1, a = 1, k = 1, z = 0`, `epsBin = 7/16 = 0.4375`, while
 `epsPois = 1 − e^(−1/2) < 1/2 − 1/8 + 1/48 = 19/48 = 0.39583… < 7/16`. -/

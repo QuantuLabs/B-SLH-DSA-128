@@ -1265,7 +1265,7 @@ theorem layers_extract {p : Params} (hp : p.valid = true) (seed skSeed : Bytes)
                                   simp only [LayerPart.mk.injEq] at hctr0 hch0 hpath0 hctr1 hch1 hpath1 ⊢
                                   exact ⟨⟨hctr0, hch0, hpath0⟩, ⟨hctr1, hch1, hpath1⟩⟩
 
-/-! ## Main Theorem (Item 1): Deterministic SUF-CMA Forgery Extraction -/
+/-! ## Main Theorem: Deterministic SUF-CMA Forgery Extraction -/
 
 /-- **Deterministic SUF-CMA Forgery Extraction**: for every hash function (`HashModel`), every
 valid parameter set (`d = 1` or `d = 2`, mixed arity, folded tops, counter-last message digest,

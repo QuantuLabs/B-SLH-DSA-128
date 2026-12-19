@@ -5,7 +5,7 @@ import Fv.Spec.Sets
 
 Proves by kernel evaluation (`decide` on exact `Nat` Touchard/Stirling numerators) that for both
 production parameter sets in `Fv/Spec/Sets.lean` (`verify/src/sets.rs`) at their signature
-budgets (and at `2×` and `4×` budget degradation matching `tools/params.py --named`):
+budgets (and at `2×` and `4×` budget degradation matching `scripts/params.py --named`):
 
 - `B34_37C` (`q ≤ 2^34`, `h = (13, 22)`, `k = 8`, `a = 15`, `z = 19`, `hashCalls = 430`):
   - `epsBin q ≤ epsTouchard (2^34) = 75905 / 2^147 ≤ 2^(−130) < 2^(−128)` (≈ 130.788 bits; `params.py` binomial: 130.788624 bits);
@@ -193,7 +193,7 @@ theorem B34_37C_fors_cap {q : Nat} (hq : q ≤ 2 ^ 34) :
   epsBin_le_inv_two_pow_of_cap hq B34_37C_touchard_cap
 
 /-- `B34_37C` combined per-query bound at `q ≤ 2^34`:
-`2^(−128) + epsBin q ≤ 600193 / 2^147` (≈ 127.805 bits, matching `tools/params.py` 127.81 bits). -/
+`2^(−128) + epsBin q ≤ 600193 / 2^147` (≈ 127.805 bits, matching `scripts/params.py` 127.81 bits). -/
 theorem B34_37C_combined_cap {q : Nat} (hq : q ≤ 2 ^ 34) :
     ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) + epsBin q B34_37C.h B34_37C.a B34_37C.k B34_37C.z ≤
       ofFrac 600193 (2 ^ 147) (Nat.two_pow_pos 147) := by
@@ -262,7 +262,7 @@ theorem B32_37_fors_cap {q : Nat} (hq : q ≤ 2 ^ 32) :
   epsBin_le_inv_two_pow_of_cap hq B32_37_touchard_cap
 
 /-- `B32_37` combined per-query bound at `q ≤ 2^32`:
-`2^(−128) + epsBin q ≤ 600193 / 2^147` (≈ 127.805 bits, matching `tools/params.py` 127.81 bits). -/
+`2^(−128) + epsBin q ≤ 600193 / 2^147` (≈ 127.805 bits, matching `scripts/params.py` 127.81 bits). -/
 theorem B32_37_combined_cap {q : Nat} (hq : q ≤ 2 ^ 32) :
     ofFrac 1 (2 ^ 128) (Nat.two_pow_pos 128) + epsBin q B32_37.h B32_37.a B32_37.k B32_37.z ≤
       ofFrac 600193 (2 ^ 147) (Nat.two_pow_pos 147) := by

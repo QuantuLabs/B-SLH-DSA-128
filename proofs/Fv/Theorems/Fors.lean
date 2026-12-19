@@ -1,6 +1,6 @@
 import Fv.Theorems.Fold
 
-/-! # FORS+C (theorem group d)
+/-! # FORS+C
 
 The digest fields as SPEC "Verification" step 1 reads them: from bit 0, most significant bit first, `x_0 …
 x_{k−1}` (`a` bits each), `idx` (`h` bits), then `z` bits that must be zero; an accepted signature meets the
