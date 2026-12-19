@@ -248,3 +248,10 @@ protect funds with it before an external review.
 - `vectors/`: the test vectors.
 - `proofs/`: the Lean development.
 - `docs/`: the specification, the security analysis and the references.
+
+## License
+
+Copyright 2026 QuantuLabs. Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT), at your option. Unless you state otherwise, any contribution you submit for
+inclusion in this repository, as defined in the Apache-2.0 license, is dual-licensed as above, without
+any additional terms or conditions.
