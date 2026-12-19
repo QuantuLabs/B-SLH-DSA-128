@@ -242,11 +242,12 @@ the parameter binding bind their values, and that the specified signer is comple
 translated to Lean by [Charon](docs/REFERENCES.md#charon) and [Aeneas](docs/REFERENCES.md#aeneas),
 never panics, and with B34_37C or B32_37 it returns exactly the specification's result, on every input.
 In a game where SHA-256 is a random oracle, an adversary with Q hash queries and at most 2^34 (about
-17.2 billion) signing queries outputs a new accepted B34_37C (context, message, signature) triple with
-probability at most (13Q + 3441)/2^130, about 126.3 bits. [LEAN.md](LEAN.md) states each theorem, what
-the proofs trust (the Lean kernel, the translation, a model of the SHA-256 syscall) and what they leave
-out: several keys, quantum adversaries, SHA-256's own structure, HMAC-SHA-256, failed counter searches,
-and hedged signing of one message twice.
+17.2 billion) signing queries outputs a new B34_37C (context, message, signature) triple that this Rust
+verifier accepts with probability at most (13Q + 3441)/2^130, about 126.3 bits. The game's own
+signatures are accepted, and counting a failed counter search against the scheme adds at most 2^−8157.
+[LEAN.md](LEAN.md) states each theorem, what the proofs trust (the Lean kernel, the translation, a model
+of the SHA-256 syscall) and what they leave out: several keys, quantum adversaries, SHA-256's own
+structure, HMAC-SHA-256, and hedged signing of one message twice.
 
 ## Status
 

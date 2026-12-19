@@ -577,20 +577,26 @@ Machine-checked, for every hash function unless stated:
   q signing queries outputs a new accepted (context, message, signature) triple with probability at most
   (3Q + 2·hashCalls)·2^−128 + (Q + 1)·ε(q). For B34_37C at q ≤ 2^34 this is at most (13Q + 3441)·2^−130,
   about 126.3 bits per hash query proved in this model, against about 127.8 estimated for the best known
-  attack (section 1); B32_37 has 3409 in place of 3441, at q ≤ 2^32.
+  attack (section 1); B32_37 has 3409 in place of 3441, at q ≤ 2^32;
+- the same bound for the Rust verifier, one theorem per set: in the game where the translated Rust
+  verifier decides whether the adversary wins, the probability is again at most (13Q + 3441)·2^−130 for
+  B34_37C and (13Q + 3409)·2^−130 for B32_37;
+- that the game is not vacuous: with probability 1, every signature its signer returns is the specified
+  signature and is accepted;
+- the counter searches, run up to 2^32 (about 4.3 billion) attempts: a WOTS+C search fails with probability
+  at most 2^−16348, and the probability that the adversary wins or that any counter search fails is at most
+  (13Q + 3441)·2^−130 + 2^−8157 for B34_37C ((13Q + 3409)·2^−130 + 2^−8159 for B32_37). This covers the
+  game's signer, which refuses a message whose message counter runs out where SPEC moves to the next
+  `outer`.
 
 Not machine-checked:
 
 - that the Lean transcription of the specification says what SPEC says, which rests on reading and on the
   replay of the vectors; that Charon and Aeneas translate the verifier faithfully; that `sol_sha256`
   computes SHA-256 of its inputs, as the hand-written model of the two hash functions of the verifier says;
-- that the bound applies to the Rust verifier: an argument that composes the refinement, which holds for
-  every hash function, with the bound, not one theorem;
 - the number of hash calls that the Rust verifier makes, which the tests count;
 - in the bound: SHA-256 itself rather than a random oracle, several users, quantum adversaries,
-  HMAC-SHA-256 in place of a uniform R, a hedged signer that signs one (context, message) twice, and the
-  failure of a counter search (the game counts a failed WOTS+C search as a loss, and its signer refuses a
-  message when the message counter runs out instead of moving to the next `outer`);
+  HMAC-SHA-256 in place of a uniform R, and a hedged signer that signs one (context, message) twice;
 - faults and side channels, message binding, the signer, the SBF build and the program.
 
 ## 10. What is not claimed
