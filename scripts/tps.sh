@@ -7,7 +7,8 @@
 #   TPS_WALLETS   wallets of each local run (default 48), TPS_PER_WALLET transfers each (default 200), sent one nonce
 #                 level at a time, TPS_GAP_US microseconds apart (default 3000)
 #   TPS_TICKS     ticks per slot of the raised run (default 45)
-#   TPS_DEVNET    1 to send the devnet part, "local" to rehearse it on the local validator (default: skip)
+#   TPS_DEVNET    1 to send the devnet part, "local" to rehearse it on the local validator (default: skip); the devnet
+#                 part writes its landed transactions to examples/token-transfer/devnet.jsonl
 #   TPS_KEYS      throwaway keys: devnet-payer.json, devnet-program.json (default ~/.cache/slh-dsa-fv-tps/keys)
 set -euo pipefail
 
@@ -143,10 +144,27 @@ if has load; then
   load sol-raised 0 "${raised[@]}"
 fi
 
+# The landed transactions of a devnet run, one per line: id, slot, what it did, bytes, compute units on the cluster and
+# in LiteSVM, cost units, fee and error.
+landed() {
+  python3 -I - "$1" <<'EOF'
+import json, sys
+for line in open(sys.argv[1]):
+    r = json.loads(line)
+    c = next((x for x in r.get("results", []) if x["lane"] == "chain" and (x.get("extra") or {}).get("signature")), None)
+    if c:
+        l, e = next((x for x in r["results"] if x["lane"] == "litesvm"), {}), c["extra"]
+        print(json.dumps({"signature": e["signature"], "slot": e["slot"], "what": r.get("setup") or r.get("group") or r.get("negative"),
+                          "op": r.get("op"), "set": r.get("set"), "case": r.get("case"), "tx_bytes": r["tx_bytes"], "cu": c["cu"],
+                          "litesvm_cu": l.get("cu"), "cost_units": e.get("cost_units"), "fee": e.get("fee"), "err": c.get("err")}))
+EOF
+}
+
 if has devnet && [ "${TPS_DEVNET:-}" = local ]; then
   start
   "$client" devnet "$out/devnet-rehearsal.jsonl" "$url" "$work/payer.json" \
     "$("$bin/solana-keygen" pubkey "$work/program.json")" "$wallet" 2>> "$out/tps.log" | tee -a "$out/tps.log"
+  landed "$out/devnet-rehearsal.jsonl" > "$out/devnet-rehearsal-landed.jsonl"
   stop rehearsal
 elif has devnet && [ "${TPS_DEVNET:-}" = 1 ]; then
   dcli=(--url "$devnet_url" --keypair "$keys/devnet-payer.json" --config "$cache/devnet-config.yml")
@@ -155,16 +173,20 @@ elif has devnet && [ "${TPS_DEVNET:-}" = 1 ]; then
   [ "$(solana genesis-hash "${dcli[@]}")" = "$devnet_genesis" ] || { echo "not devnet" >&2; exit 1; }
   id=$(solana-keygen pubkey "$keys/devnet-program.json")
   log "devnet payer $(solana-keygen pubkey "$keys/devnet-payer.json") balance $(solana balance "${dcli[@]}"), program $id"
-  if solana program show "$id" "${dcli[@]}" > /dev/null 2>&1; then
+  if solana program dump "$id" "$out/devnet-deployed.so" "${dcli[@]}" > /dev/null 2>&1 && cmp -s "$wallet" "$out/devnet-deployed.so"; then
+    log "devnet: this wallet is already deployed"
+  elif solana program show "$id" "${dcli[@]}" > /dev/null 2>&1; then
     solana program deploy "$wallet" --program-id "$id" --buffer "$keys/devnet-buffer.json" --use-rpc "${dcli[@]}" \
       | tee -a "$out/tps.log"
   else
     solana program deploy "$wallet" --program-id "$keys/devnet-program.json" --buffer "$keys/devnet-buffer.json" --use-rpc \
       "${dcli[@]}" | tee -a "$out/tps.log"
   fi
+  solana program show "$id" "${dcli[@]}" | tee -a "$out/tps.log"
   log "devnet deployed, balance $(solana balance "${dcli[@]}")"
   "$client" devnet "$out/devnet.jsonl" "$devnet_url" "$keys/devnet-payer.json" "$id" "$wallet" \
     2>> "$out/tps.log" | tee -a "$out/tps.log"
+  landed "$out/devnet.jsonl" > "$ex/devnet.jsonl"
   log "devnet done, balance $(solana balance "${dcli[@]}")"
 fi
 

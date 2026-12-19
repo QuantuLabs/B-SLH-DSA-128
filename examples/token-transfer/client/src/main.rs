@@ -7,7 +7,7 @@
 //!   `measure` runs a wallet built with `--features measure`, which logs the compute units around the verifier.
 //! - `token-transfer-client localnet <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF> <HOOK_ID>`: lands every
 //!   transaction that fits on a local validator (127.0.0.1 only) and runs it in a LiteSVM mirror.
-//! - `token-transfer-client devnet <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF>`: about 75 spaced
+//! - `token-transfer-client devnet <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF>`: about 100 spaced
 //!   transactions on devnet (genesis checked) or a local rehearsal, each mirrored in LiteSVM.
 //! - `token-transfer-client load <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF> <WALLETS> <PER_WALLET> <OP>
 //!   <GAP_US>`: on a local validator, pre-signs PER_WALLET transfers (OP 0 SOL, 1 `Transfer`, 2 `TransferChecked`)
@@ -30,6 +30,7 @@ use solana_message::{v1, VersionedMessage};
 use solana_signer::Signer;
 use solana_transaction::versioned::VersionedTransaction;
 use std::{
+    cell::Cell,
     collections::HashMap,
     fs::File,
     io::{BufRead, BufReader, Read, Write},
@@ -129,6 +130,8 @@ struct Env {
     hook: Address,
     lanes: Vec<Lane>,
     rpc: Option<String>,
+    /// The highest slot of a landed transaction: account reads wait for the node to reach it.
+    slot: Cell<u64>,
     blockhash: Hash,
     count: u64,
     out: File,
@@ -239,14 +242,27 @@ fn elf_info(path: &str) -> Value {
 }
 
 impl Env {
+    /// A JSON-RPC call, repeated after a growing pause while the node limits the rate (429), has not reached the
+    /// context slot asked for (-32016) or gives no answer.
     fn rpc(&self, method: &str, params: Value) -> Value {
         let url = self.rpc.as_ref().expect("rpc");
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string();
-        let out = Command::new("curl")
-            .args(["-sS", "--max-time", "30", "-H", "Content-Type: application/json", "--data-binary", &body, url])
-            .output()
-            .expect("run curl");
-        serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{method}: {}", String::from_utf8_lossy(&out.stderr)))
+        let mut wait = 1;
+        loop {
+            let out = Command::new("curl")
+                .args(["-sS", "--max-time", "30", "-H", "Content-Type: application/json", "--data-binary", &body, url])
+                .output()
+                .expect("run curl");
+            let v: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+            if !v.is_null() && v["error"]["code"] != 429 && v["error"]["code"] != -32016 {
+                return v;
+            }
+            let answer = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert!(wait <= 64, "{method}: {answer}");
+            eprintln!("{method}: {}, again in {wait} s", answer.trim());
+            sleep(Duration::from_secs(wait));
+            wait *= 2;
+        }
     }
 
     fn record(&mut self, v: Value) {
@@ -349,14 +365,13 @@ impl Env {
         let r = self.rpc("sendTransaction", json!([b64, {"encoding": "base64", "skipPreflight": true}]));
         let failed = |e: Value| Res { label: "chain".into(), cu: 0, err: json!({"rpc_error": e}), logs: vec![], extra: Value::Null };
         let Some(sig) = r["result"].as_str() else { return failed(r["error"].clone()) };
-        while t.elapsed() < Duration::from_secs(30) {
+        let mut last = Value::Null;
+        while t.elapsed() < Duration::from_secs(60) {
             let params = json!([sig, {"encoding": "base64", "commitment": "confirmed", "maxSupportedTransactionVersion": 1}]);
             let r = self.rpc("getTransaction", params);
-            if !r["error"].is_null() {
-                return failed(r["error"].clone());
-            }
             let m = &r["result"]["meta"];
             if !m.is_null() {
+                self.slot.set(self.slot.get().max(u(&r["result"]["slot"])));
                 let logs = m["logMessages"].as_array().map(|a| a.iter().filter_map(|l| l.as_str().map(String::from)).collect());
                 return Res {
                     label: "chain".into(),
@@ -367,16 +382,18 @@ impl Env {
                         "cost_units": m["costUnits"], "fee": m["fee"], "confirm_ms": t.elapsed().as_millis() as u64}),
                 };
             }
+            last = r["error"].clone();
             sleep(Duration::from_millis(200));
         }
-        failed(json!(format!("{sig} not confirmed within 30 s")))
+        failed(json!(format!("{sig} not confirmed within 60 s, last error {last}")))
     }
 
     fn account(&self, a: &Address) -> Option<(u64, Vec<u8>)> {
         if self.rpc.is_none() {
             return self.lanes[0].svm.get_account(a).map(|x| (x.lamports, x.data));
         }
-        let r = self.rpc("getAccountInfo", json!([a.to_string(), {"encoding": "base64", "commitment": "confirmed"}]));
+        let config = json!({"encoding": "base64", "commitment": "confirmed", "minContextSlot": self.slot.get()});
+        let r = self.rpc("getAccountInfo", json!([a.to_string(), config]));
         let v = &r["result"]["value"];
         let data = v["data"][0].as_str()?;
         Some((u(&v["lamports"]), B64.decode(data).expect("base64")))
@@ -439,7 +456,7 @@ impl Env {
 
     fn setup(&mut self, what: &str, ixs: &[Instruction]) {
         let s = self.expect(what, ixs, &[], &Value::Null);
-        let cu: Vec<Value> = s.res.iter().map(|r| json!({"lane": r.label, "cu": r.cu, "extra": r.extra})).collect();
+        let cu: Vec<Value> = s.res.iter().map(|r| json!({"lane": r.label, "cu": r.cu, "err": r.err, "extra": r.extra})).collect();
         self.record(json!({"setup": what, "tx_bytes": s.bytes, "cu_limit": self.cu_limit, "loaded_limit": self.data_limit,
             "results": cu}));
     }
@@ -575,7 +592,8 @@ fn main() {
         }
         [cmd, out, url, payer, program, w] if cmd == "devnet" => {
             assert!(url == DEVNET || url.starts_with("http://127.0.0.1:"), "devnet, or a local rehearsal");
-            let (env, elfs) = connect(out, url, payer, program, w);
+            let (mut env, mut elfs) = connect(out, url, payer, program, w);
+            elfs.push(json!({"mirrored": [env.mirror(TOKEN_2022)]}));
             let genesis = env.rpc("getGenesisHash", json!([]))["result"].as_str().unwrap_or_default().to_string();
             assert!(url != DEVNET || genesis == DEVNET_GENESIS, "not devnet: genesis {genesis}");
             let (_, deployed) = env.fetch_elf(env.program);
@@ -616,6 +634,7 @@ impl Env {
             program,
             lanes,
             rpc,
+            slot: Cell::new(0),
             blockhash: Hash::default(),
             count: 0,
             out,
@@ -664,15 +683,19 @@ fn create_mint(env: &Env, seed: &str, token: &Address, space: u64, extensions: &
     ixs
 }
 
+/// Token-2022 `InitializeTransferFeeConfig`: 0.5 %, at most one token, no fee authorities.
+fn fee_config() -> Vec<u8> {
+    [&[26, 0, 0, 0][..], &(FEE_BPS as u16).to_le_bytes(), &MAX_FEE.to_le_bytes()].concat()
+}
+
 /// The four mints of `env.mints()`: SPL Token; Token-2022 without extension, with a 0.5 % transfer fee (no fee
 /// authorities, 278 bytes), and with the transfer hook `env.hook` (no hook authority, 234 bytes).
 fn create_mints(env: &Env) -> Vec<Instruction> {
-    let fee = [&[26, 0, 0, 0][..], &(FEE_BPS as u16).to_le_bytes(), &MAX_FEE.to_le_bytes()].concat();
     let hook = [&[36, 0][..], &[0; 32], env.hook.as_ref()].concat();
     [
         create_mint(env, "mint", &TOKEN, 82, &[]),
         create_mint(env, "mint22", &TOKEN_2022, 82, &[]),
-        create_mint(env, "mint fee", &TOKEN_2022, 278, &[fee]),
+        create_mint(env, "mint fee", &TOKEN_2022, 278, &[fee_config()]),
         create_mint(env, "mint hook", &TOKEN_2022, 234, &[hook]),
     ]
     .concat()
@@ -850,7 +873,7 @@ impl Env {
         for (case, ix, expected) in cases {
             let sent = self.expect(&format!("{} {case}", OPS[req.op]), &[ix], roles, expected);
             let res: Vec<Value> = sent.res.iter().map(|x| json!({"lane": x.label, "cu": x.cu, "err": x.err, "extra": x.extra})).collect();
-            self.record(json!({"negative": case, "op": OPS[req.op], "tx_bytes": sent.bytes, "expected": expected,
+            self.record(json!({"negative": case, "op": OPS[req.op], "set": SETS[req.w.set].0, "tx_bytes": sent.bytes, "expected": expected,
                 "cu_limit": self.cu_limit, "loaded_limit": self.data_limit, "results": res}));
         }
     }
@@ -1021,9 +1044,10 @@ fn token_ix(tag: u8, from: &Address, mint: Option<&Address>, to: &Address, owner
     Instruction { program_id: TOKEN, accounts, data }
 }
 
-/// The devnet measurement: 30 transfers, 10 transfers to a token account created just before, 2 attempts to create
-/// the account in the same transaction, 17 refused, accepted or replayed requests and 6 Ed25519 baselines, one at a
-/// time.
+/// The devnet measurement: 50 transfers (SOL, SPL Token `Transfer` and `TransferChecked`, Token-2022
+/// `TransferChecked` and `TransferCheckedWithFee`), 10 transfers to a token account created just before, 2 attempts
+/// to create the account in the same transaction, 23 refused, accepted or replayed requests and 6 Ed25519 baselines,
+/// one at a time.
 fn devnet(mut env: Env, elfs: Vec<Value>, genesis: String) -> ! {
     let payer = env.payer.pubkey();
     (env.tight, env.pause) = (true, Duration::from_millis(1500));
@@ -1031,26 +1055,39 @@ fn devnet(mut env: Env, elfs: Vec<Value>, genesis: String) -> ! {
         "elfs": elfs}));
     let w = keygen(&env, "W_B34", 0, 1);
     let ws = std::slice::from_ref(&w);
-    env.setup("create mint", &create_mint(&env, "mint", &TOKEN, 82, &[]));
+    let mints = [
+        create_mint(&env, "mint", &TOKEN, 82, &[]),
+        create_mint(&env, "mint22", &TOKEN_2022, 82, &[]),
+        create_mint(&env, "mint fee", &TOKEN_2022, 278, &[fee_config()]),
+    ];
+    env.setup("create mints", &mints.concat());
     let payer_ata = ata_of(&payer, &env.mint, &TOKEN);
     let sol_dest = Address::new_from_array(sha(&[b"devnet sol destination", env.program.as_ref()]));
     let owner = Address::new_from_array(sha(&[b"devnet token destination owner", env.program.as_ref()]));
     let token_dest = ata_of(&owner, &env.mint, &TOKEN);
-    env.setup("init wallet", &[init_ix(&env, &w), pay(&payer, &w.state, 20_000_000), ata_create(&payer, &w.state, &env.mint, &TOKEN),
-        mint_to(&env, &TOKEN, &env.mint, &w.ata, 1_000_000_000)]);
+    let mut ixs = vec![init_ix(&env, &w), pay(&payer, &w.state, 20_000_000), ata_create(&payer, &w.state, &env.mint, &TOKEN),
+        mint_to(&env, &TOKEN, &env.mint, &w.ata, 1_000_000_000)];
+    for m in [env.mint22, env.mint_fee] {
+        let ata = ata_of(&w.state, &m, &TOKEN_2022);
+        ixs.extend([ata_create(&payer, &w.state, &m, &TOKEN_2022), mint_to(&env, &TOKEN_2022, &m, &ata, 1_000_000_000)]);
+    }
+    env.setup("init wallet", &ixs);
     env.setup("fund destinations", &[pay(&payer, &sol_dest, 1_000_000), ata_create(&payer, &owner, &env.mint, &TOKEN),
-        ata_create(&payer, &payer, &env.mint, &TOKEN), mint_to(&env, &TOKEN, &env.mint, &payer_ata, 1_000_000_000)]);
-    let dests = [sol_dest, token_dest, token_dest];
-    let extra = [(sol_dest, "destination"), (token_dest, "destination token account"), (owner, "recipient owner")];
+        ata_create(&payer, &payer, &env.mint, &TOKEN), mint_to(&env, &TOKEN, &env.mint, &payer_ata, 1_000_000_000),
+        ata_create(&payer, &owner, &env.mint22, &TOKEN_2022), ata_create(&payer, &owner, &env.mint_fee, &TOKEN_2022)]);
+    let mut dests: Vec<Address> = (0..6).map(|op| ata_of(&owner, &env.mint_of(op), &token_of(op))).collect();
+    dests[0] = sol_dest;
+    let extra = [(sol_dest, "destination"), (token_dest, "destination token account"), (dests[4], "destination token account"),
+        (dests[5], "destination token account"), (owner, "recipient owner")];
 
-    for op in 0..3 {
+    for op in [0, 1, 2, 4, 5] {
         let before = env.balance(op, &dests[op]);
         let mut moved = 0;
         for case in 0..10 {
             let req = Req { w: &w, op, dest: dests[op], amount: 1_000 + case as u64 };
             let sig = w.signer.sign(b"", &req.message(&env), None).expect("sign");
             let s = env.expect(&format!("{} case {case}", OPS[op]), &[req.ix(&env, &sig)], &roles(&env, ws, &extra), &Value::Null);
-            moved += req.amount;
+            moved += req.amount - fee_of(op, req.amount);
             env.row("transfer", 0, op, case, &s, sig.len());
         }
         let after = env.balance(op, &dests[op]);
@@ -1088,7 +1125,7 @@ fn devnet(mut env: Env, elfs: Vec<Value>, genesis: String) -> ! {
         sleep(env.pause);
     }
 
-    for op in 0..3 {
+    for op in [0, 1, 2, 4] {
         let req = Req { w: &w, op, dest: dests[op], amount: 7_000 };
         let sig = w.signer.sign(b"", &req.message(&env), None).expect("sign");
         let other = Address::new_from_array(sha(&[b"devnet other destination", env.program.as_ref(), &[op as u8]]));
