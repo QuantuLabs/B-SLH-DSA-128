@@ -461,8 +461,11 @@ SK.seed and SK.prf when it releases the key ([Signer integrity](SPEC.md#signer-i
 
 - The signer crate keeps these values in `Zeroizing` buffers (crate `zeroize`) and computes HMAC-SHA-256
   itself, so that its key blocks and states can be erased.
-- Copies that the compiler keeps in registers or in the stack frames of the hash functions are outside
-  this rule; a platform that needs them erased clears them after signing.
+- The buffers of this rule are those the signer declares or allocates; a secret it receives by value,
+  such as `rand`, it keeps in one of them. Copies that the compiler makes in registers or in stack frames,
+  such as the by-value arguments themselves, returned values and spilled temporaries, are outside this
+  rule, since a language such as Rust cannot erase them; a platform that needs them erased clears them
+  after signing.
 - The signature, the public key and the top-tree cache are public.
 
 ### 8.4 Side channels

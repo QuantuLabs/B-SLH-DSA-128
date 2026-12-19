@@ -29,16 +29,23 @@ repository (`verify/`), linked into the program.
   accounts are the state, the source token account, the mint for tags 3 and 4, the destination and the token
   program; a SOL transfer takes the state and the destination only.
 - **Signed message.** `SHA-256(domain ∥ program id ∥ state ∥ nonce ∥ tag ∥ source ∥ destination ∥ [token
-  program] ∥ [mint] ∥ amount ∥ [decimals] ∥ [fee] ∥ memo)`, signed under an empty context. The program rebuilds it
-  from the accounts and the instruction data, so the signature covers the token program, the source, the
-  destination, the mint, the amount, the fee and the memo. The program accepts SPL Token and Token-2022 only, and a
-  request signed for one of them fails with the other.
+  program] ∥ [mint] ∥ amount ∥ [decimals] ∥ [fee] ∥ memo)`, signed under the context string `token-transfer
+  sample`, which keeps the requests apart from what the key signs under any other context. The program holds the
+  context, so it adds no byte to the transaction, and the SHA-256 syscall charges the same for 21 bytes as for an
+  empty context. The program rebuilds the message from the accounts and the instruction data, so the signature
+  covers the token program, the source, the destination, the mint, the amount, the fee and the memo. The program
+  accepts SPL Token and Token-2022 only, and a request signed for one of them fails with the other.
 - **Memo.** When the memo is not empty, the next account is the SPL Memo program, and the program passes it the
   memo just before the transfer: Token-2022 checks that instruction when the destination requires memos.
-- **Transfer hook.** The accounts that follow go to the token program after the wallet's authority: a transfer-hook
-  program and the accounts it uses. The signed message does not name them. Token-2022 calls the hook program that
-  the mint names, and passes it the wallet's state read-only, without its signature. `hook/` is a hook that accepts
-  every transfer and reads no account.
+- **Transfer hook.** The accounts that follow go to the token program after the wallet's authority, writable or
+  read-only as in the transaction but never as signers: a transfer-hook program and the accounts it uses. The signed
+  message does not name them. The program refuses a request that lists the state among them, or as the source or the
+  destination: the state reaches the token program only as the authority, read-only. The source and the destination
+  go writable and the mint read-only, whatever the transaction marks. Token-2022 calls the hook program that the
+  mint names, and passes it the wallet's state read-only, without its signature. The program reads the first 10
+  accounts of an instruction and ignores the others: that leaves a hook on `TransferChecked` 5 accounts, its program
+  and validation account included, and 4 with a memo. `hook/` is a hook that accepts every transfer and reads no
+  account.
 - **Replay.** A transfer increments the nonce, so the next request needs a new signature. Signing is hedged
   (`sign(ctx, msg, None)`) and gives a different signature at each call: replay protection rests on the nonce in
   the message, never on the signature bytes.
@@ -70,42 +77,43 @@ signature; the median is the higher of the two middle values.
 
 | Transfer | Bytes (of 4,096) | Left (with a priority fee) | Compute units, median (range) | Wallet and verification | Of which verification | Token program | Cost units |
 | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
-| SOL | 3,949 | 147 (139) | 55,989 (55,897 to 56,051) | 55,989 | 55,584 | – | 58,550 |
-| SPL Token `Transfer` | 4,015 | 81 (73) | 57,517 (57,451 to 57,580) | 57,441 | 55,556 | 76 | 60,402 |
-| SPL Token `TransferChecked` | 4,049 | 47 (39) | 57,639 (57,591 to 57,684) | 57,534 | 55,571 | 105 | 60,524 |
-| Token-2022 `Transfer` | 4,015 | 81 (73) | 59,247 (59,198 to 59,283) | 57,422 | 55,529 | 1,825 | 62,228 |
-| Token-2022 `TransferChecked` | 4,049 | 47 (39) | 59,473 (59,417 to 59,552) | 57,512 | 55,578 | 1,961 | 62,454 |
-| Token-2022 `TransferCheckedWithFee`, transfer-fee mint | 4,057 | 39 (31) | 60,792 (60,713 to 60,851) | 57,575 | 55,596 | 3,217 | 63,783 |
-| Token-2022 `TransferChecked`, transfer-hook mint | 4,082 | 14 (6) | 65,075 (65,038 to 65,149) | 57,660 | 55,577 | 7,415 | 68,064 |
-| Token-2022 `TransferChecked`, memo required, 6-byte memo | 4,088 | 8 (0) | 64,692 (64,644 to 64,759) | 58,585 | 55,568 | 2,518 | 67,699 |
+| SOL | 3,949 | 147 (139) | 56,021 (55,907 to 56,075) | 56,021 | 55,571 | – | 58,582 |
+| SPL Token `Transfer` | 4,015 | 81 (73) | 57,470 (57,405 to 57,532) | 57,394 | 55,542 | 76 | 60,355 |
+| SPL Token `TransferChecked` | 4,049 | 47 (39) | 57,638 (57,607 to 57,698) | 57,533 | 55,594 | 105 | 60,523 |
+| Token-2022 `Transfer` | 4,015 | 81 (73) | 59,228 (59,177 to 59,300) | 57,403 | 55,605 | 1,825 | 62,209 |
+| Token-2022 `TransferChecked` | 4,049 | 47 (39) | 59,505 (59,471 to 59,538) | 57,544 | 55,580 | 1,961 | 62,486 |
+| Token-2022 `TransferCheckedWithFee`, transfer-fee mint | 4,057 | 39 (31) | 60,760 (60,668 to 60,783) | 57,543 | 55,592 | 3,217 | 63,751 |
+| Token-2022 `TransferChecked`, transfer-hook mint | 4,082 | 14 (6) | 65,090 (64,925 to 65,155) | 57,675 | 55,560 | 7,415 | 68,079 |
+| Token-2022 `TransferChecked`, memo required, 6-byte memo | 4,088 | 8 (0) | 64,684 (64,618 to 64,713) | 58,577 | 55,595 | 2,518 | 67,691 |
 
 - Bytes: the fee payer's Ed25519 signature, the message with its compute-unit and loaded-data limits, and the
   3,692-byte signature. Left: what remains of the 4,096 bytes; in parentheses, with a priority fee (8 bytes).
 - Wallet and verification: the compute units of the transaction less those of the token program, and less those
   of the Memo program in the memo row (3,589). The wallet's own share, besides verification (request parsing,
-  hashing and the calls to the other programs), is about 1,900 to 2,100 units for a token transfer, 400 for SOL and
+  hashing and the calls to the other programs), is about 1,850 to 2,100 units for a token transfer, 450 for SOL and
   3,000 with a memo.
 - Of which verification: the verifier call alone, measured in LiteSVM with a build that logs the compute units
   around it (`--features measure`).
 - Token program: the compute units the token program reports, the transfer hook included (56 units in the hook
   itself). At each transfer, Token-2022 derives the address of the hook's validation account, about 1,500 units per
-  bump seed tried, so the hook row varies with the mint and hook addresses: 7,415 units here, 10,248 in the
+  bump seed tried, so the hook row varies with the mint and hook addresses: 7,415 units here, 7,248 in the
   LiteSVM part of the same run.
 - Cost units: what the validator counts against the block limit (`costUnits` from `getTransaction`), with the
   compute-unit and loaded-data limits of each transaction set from a simulation of it.
 - LiteSVM 0.18 bundles other builds of Token-2022 and of the Memo program than the test validator (its Memo
   program uses 274 units instead of 3,589), so the LiteSVM part of the run reports other token-program figures.
-- `B32_37`: the same bytes and about 500 fewer compute units (SOL 55,523, SPL Token `Transfer` 57,010 and
-  `TransferChecked` 57,148; Token-2022 `Transfer` 58,773, `TransferChecked` 58,993, with fee 60,223, with hook
-  64,566, with memo 64,147).
-- A refused request fails with custom error 1. Another amount, destination, wallet, token program or memo, or a
-  replay, changes the message; the verifier then rejects the signature at the 19 zero bits of the message digest,
-  which a changed message passes with probability 2^−19 (about one in 524,000): 769 to 912 compute units for the
-  whole transaction. A signature with its last byte changed costs a full verification: 55,911 to 56,140 units.
+- `B32_37`: the same bytes and about 500 fewer compute units (SOL 55,530, SPL Token `Transfer` 57,013 and
+  `TransferChecked` 57,112; Token-2022 `Transfer` 58,774, `TransferChecked` 58,944, with fee 60,264, with hook
+  64,575, with memo 64,124).
+- A refused request fails with custom error 65,536 (0x10000), a code that neither token program uses: both
+  return 1 for insufficient funds. Another amount, destination, wallet, token program or memo, or a replay, changes
+  the message; the verifier then rejects the signature at the 19 zero bits of the message digest, which a changed
+  message passes with probability 2^−19 (about one in 524,000): 769 to 912 compute units for the whole
+  transaction. A signature with its last byte changed costs a full verification: 55,989 to 56,147 units.
 - Token-2022 accepts a plain `Transfer` on a mint without extensions (fourth row). It refuses one on a mint with a
   transfer fee or a transfer hook (custom error 31, `MintRequiredForTransfer`), and a transfer without a memo to a
   destination that requires one (custom error 36, `NoMemo`). These refusals come after the signature check, and the
-  whole transaction fails, nonce included: 58,797 to 59,601 compute units.
+  whole transaction fails, nonce included: 58,794 to 59,645 compute units.
 
 [Throughput on Solana](../../README.md#throughput-on-solana) turns these figures into transfers per block and per
 second.
@@ -114,28 +122,28 @@ second.
 
 Measured on devnet on 19 December 2026, `B34_37C`, with `TPS_DEVNET=1 TPS_PARTS=devnet bash scripts/tps.sh`: the
 program, deployed at `5Lps1YY5ibGB7gqcuSQxoJkCDwZnYoheqW4daueHce3M`, received one transaction at a time, each
-transfer with a fresh hedged signature. Every transaction used exactly the compute units of the same transaction
-run locally in LiteSVM with copies of devnet's SPL Token, Token-2022 and associated token account programs.
-[devnet.jsonl](devnet.jsonl) lists the 102 transactions that landed, with their ids, slots, bytes, compute units,
-cost units and fees (5,000 lamports each).
+transfer with a fresh hedged signature. The program at that address is an upgradeable test deployment (see [What it
+is not](#what-it-is-not)) and holds test funds only. Every transaction used exactly the compute units of the same
+transaction run locally in LiteSVM with copies of devnet's SPL Token, Token-2022 and associated token account
+programs. [devnet.jsonl](devnet.jsonl) lists the 102 transactions that landed, with their ids, slots, bytes, compute
+units, cost units and fees (5,000 lamports each).
 
 | Transfer, ten of each | Bytes (of 4,096) | Compute units, median (range) | Token program | Cost units |
 | --- | ---: | --- | ---: | ---: |
-| SOL | 3,949 | 56,023 (55,955 to 56,076) | – | 58,584 |
-| SPL Token `Transfer` | 4,015 | 57,520 (57,463 to 57,576) | 76 | 60,405 |
-| SPL Token `TransferChecked` | 4,049 | 57,656 (57,559 to 57,743) | 105 | 60,541 |
-| Token-2022 `TransferChecked` | 4,049 | 59,584 (59,475 to 59,655) | 2,031 | 62,621 |
-| Token-2022 `TransferCheckedWithFee`, transfer-fee mint | 4,057 | 61,215 (61,135 to 61,280) | 3,681 | 64,254 |
+| SOL | 3,949 | 55,996 (55,916 to 56,070) | – | 58,557 |
+| SPL Token `Transfer` | 4,015 | 57,504 (57,416 to 57,596) | 76 | 60,389 |
+| SPL Token `TransferChecked` | 4,049 | 57,646 (57,568 to 57,707) | 105 | 60,531 |
+| Token-2022 `TransferChecked` | 4,049 | 59,600 (59,490 to 59,687) | 2,031 | 62,637 |
+| Token-2022 `TransferCheckedWithFee`, transfer-fee mint | 4,057 | 61,236 (61,173 to 61,303) | 3,681 | 64,275 |
 
-Besides set-up transactions, the run landed ten SPL Token transfers to an account created in the transaction
-before (57,362 to 57,666 units); four signed requests, each accepted once and refused, with custom error 1, when
+Besides set-up transactions, the run landed ten SPL Token transfers to an account created in the transaction before
+(57,495 to 57,646 units); four signed requests, each accepted once and refused, with custom error 65,536, when
 presented with another amount, destination or token program, with a changed signature, or a second time (19
 refusals), among them a signature made for SPL Token presented with Token-2022 and one made for Token-2022 presented
 with SPL Token; and six transfers signed by an ordinary Ed25519 account for comparison (228 to 292 bytes, 76 to 150
-units). The RPC refused, as too large, the two transactions that create the recipient's
-account and transfer in one (4,154 and 4,156 bytes). Devnet's Token-2022 takes 70 more units than the test
-validator's for `TransferChecked` and 464 more with the fee. The run measures the cost of each transaction, not a
-rate.
+units). The RPC refused, as too large, the two transactions that create the recipient's account and transfer in one
+(4,154 and 4,156 bytes). Devnet's Token-2022 takes 70 more units than the test validator's for `TransferChecked` and
+464 more with the fee. The run measures the cost of each transaction, not a rate.
 
 ## What fits in one transaction
 
@@ -184,6 +192,13 @@ A non-transferable mint, for example, refuses every transfer.
 
 An example, not a wallet, and nobody outside this project has reviewed it. It leaves out what a wallet must add:
 
+- **Upgrade authority.** The scripts deploy the program upgradeable, with an ordinary Ed25519 key as its upgrade
+  authority. Whoever holds that key can replace the program and move every wallet's funds, which the post-quantum
+  signature does not protect. A wallet deploys its program immutable, or puts the upgrade authority under the same
+  protection as the funds.
+- **Account types.** The program recognises the state by its owner and its length, 42 bytes, and the signed message
+  names the state's address. A program with more than one account type adds a discriminator to each, or derives
+  the state's address again from its seeds at each transfer.
 - **Cluster binding.** The message names the program and the state, not the cluster. Where the same program
   address and key exist on two clusters, a request signed for one can be replayed on the other. A wallet binds the
   cluster in the message: a constant compiled into each deployment, or a recent slot hash that the program checks

@@ -123,9 +123,9 @@ tokens on one `B34_37C` signature in one version-1 transaction:
 
 | Transfer | Bytes | Compute units | Cost units | Per block, 50M | Per second | Per block, 100M | Per second |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| SOL | 3,949 | 55,989 | 58,550 | 853 | 4,265 / 3,931 | 1,707 | 8,535 / 7,866 |
-| SPL Token `Transfer` | 4,015 | 57,517 | 60,402 | 827 | 4,135 / 3,811 | 1,655 | 8,275 / 7,627 |
-| SPL Token `TransferChecked` | 4,049 | 57,639 | 60,524 | 826 | 4,130 / 3,806 | 1,652 | 8,260 / 7,613 |
+| SOL | 3,949 | 56,021 | 58,582 | 853 | 4,265 / 3,931 | 1,707 | 8,535 / 7,866 |
+| SPL Token `Transfer` | 4,015 | 57,470 | 60,355 | 828 | 4,140 / 3,816 | 1,656 | 8,280 / 7,631 |
+| SPL Token `TransferChecked` | 4,049 | 57,638 | 60,523 | 826 | 4,130 / 3,806 | 1,652 | 8,260 / 7,613 |
 
 - Bytes, compute units (median of eight transfers) and cost units: measured locally on an Agave
   4.5.0-rc.1 test validator, which reports the same compute units as LiteSVM (`bash scripts/sample.sh`).
@@ -140,8 +140,8 @@ tokens on one `B34_37C` signature in one version-1 transaction:
 On devnet, on 19 December 2026, the same program (`5Lps1YY5ibGB7gqcuSQxoJkCDwZnYoheqW4daueHce3M`)
 landed ten transfers of each kind above and ten each of Token-2022 `TransferChecked` and
 `TransferCheckedWithFee`, one at a time. Bytes and median compute units, measured on devnet: SOL 3,949
-and 56,023; SPL Token `Transfer` 4,015 and 57,520, `TransferChecked` 4,049 and 57,656; Token-2022
-`TransferChecked` 4,049 and 59,584, `TransferCheckedWithFee` 4,057 and 61,215. Every transaction used
+and 55,996; SPL Token `Transfer` 4,015 and 57,504, `TransferChecked` 4,049 and 57,646; Token-2022
+`TransferChecked` 4,049 and 59,600, `TransferCheckedWithFee` 4,057 and 61,236. Every transaction used
 exactly the compute units of the same transaction run locally in LiteSVM with copies of devnet's token
 programs. The transaction ids are in
 [examples/token-transfer/devnet.jsonl](examples/token-transfer/devnet.jsonl)
@@ -171,8 +171,9 @@ let sig = signer.sign(ctx, msg, None)?; // hedged, checked before release
 assert!(verify(&B34_37C, &pk, ctx, msg, &sig));
 ```
 
-The verifier crate (`verify/`, package `slh-dsa-fv`) is `no_std`, allocates nothing and makes a fixed
-number of SHA-256 calls per set. The program (`program/`) verifies one signature per instruction
+The verifier crate (`verify/`, package `slh-dsa-fv`) is `no_std` and allocates nothing. For an accepted
+signature it makes the fixed number of SHA-256 calls of its set; a rejected one may stop earlier. The
+program (`program/`) verifies one signature per instruction
 ([Solana program](docs/SPEC.md#solana-program-informative)). A program that stores keys records the set
 with each key and checks it. Hedged signing gives a new signature at each call, so replay protection
 belongs in the signed message (a nonce), never in the signature bytes.
@@ -182,7 +183,7 @@ belongs in the signed message (a nonce), never in the signature bytes.
 Rust, Python 3 (with numpy for `tools/params.py`), for the program the Solana platform tools v1.57
 (`cargo-build-sbf`), and for `localnet.sh` the Agave command-line tools. The scripts run cargo offline:
 fetch the pinned crates first with `cargo fetch --manifest-path program/Cargo.toml`, and the same for
-`bench/` and `localnet/`.
+`bench/`, `localnet/` and, in `examples/token-transfer/`, `program/`, `hook/`, `client/` and `speed/`.
 
 ```sh
 cargo test                                           # verifier and signer: small sets, vectors, signer checks
