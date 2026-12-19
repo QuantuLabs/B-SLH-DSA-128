@@ -24,8 +24,8 @@ translation computes the specification (`Fv/Refine`, `Fv/Loop`). The hash functi
    message, signature) triple with probability at most (13Q + 3441)/2^130: about 126.3 bits. B32_37: the
    same form, at 2^32 signing queries (about 4.3 billion).
 
-`proofs/scripts/check.py` rebuilds the 51 modules from scratch with warnings as errors, refuses `sorry`,
-`axiom`, `native_decide` and similar words, and checks that the 6591 declarations, among them the 246 theorems
+`proofs/scripts/check.py` rebuilds the 52 modules from scratch with warnings as errors, refuses `sorry`,
+`axiom`, `native_decide` and similar words, and checks that the 6660 declarations, among them the 256 theorems
 it lists by name (all those cited here), depend on the axioms `propext`, `Classical.choice`, `Quot.sound` only.
 
 ## Refinement of the Rust verifier
@@ -102,9 +102,16 @@ SPEC estimates that the best known attack needs about 2^127.8 queries, a differe
 The fixed-table game `Fv.Security.sufCmaGame` fixes the oracle's public outputs in advance and programs the
 signer's digests: its bound `Fv.Security.rom_suf_cma_security` has the same form but is not a random-oracle bound.
 
-**From the Rust verifier to the bound.** `Fv.Refine.verify_refines_B34_37C` holds for every hash function,
-so in every run of the game the Rust verifier, with the game's oracle as its hash, accepts exactly what
-`Fv.verify` accepts, and the bound covers it. This composes two checked theorems; no Lean theorem states it.
+**From the Rust verifier to the bound.** `Fv.Refine.sufCmaGameUniformPubRust` (`proofs/Fv/Refine/Security.lean`)
+is the same game as `Fv.Security.sufCmaGameUniformPub`, except that its win check runs the translated Rust
+verifier `slh_dsa_fv.verify` with `slh_dsa_fv.sets.B34_37C` (or `slh_dsa_fv.sets.B32_37`) on the game's
+realised oracle. `Fv.Refine.B34_37C_rust_suf_cma_uniform_pub_tight` and
+`Fv.Refine.B32_37_rust_suf_cma_uniform_pub_tight` prove the exact same bounds directly for the Rust verifier:
+(13Q + 3441)/2^130 for B34_37C at q ≤ 2^34 (about 17.2 billion) and (13Q + 3409)/2^130 for B32_37 at
+q ≤ 2^32 (about 4.3 billion). For every adversary whose output message fits in a Rust slice (`≤ Usize.max`),
+`Fv.Refine.sufCmaGameUniformPubRust_eq` proves that the winning probability equals that of
+`Fv.Security.sufCmaGameUniformPub` (and `Fv.Refine.runRustVerify_B34_37C`, `Fv.Refine.runRustVerify_B32_37`
+show the translated verifier never panics).
 
 ## Specification theorems
 
@@ -146,7 +153,6 @@ For every hash function. A collision is two different inputs whose outputs agree
   `maxMsgCtr` message counters where SPEC takes the next `outer`. Neither probability is bounded in Lean.
 - The number of hash calls the Rust verifier makes: tested with the vectors (feature `count`);
   `Fv.Refine.verify_accept_hash_calls` counts those of the specification.
-- One Lean theorem linking the Rust verifier to the bound: the [argument above](#security-bound) composes two.
 - That the game's signer answers verify: proved for the fixed-table game only
   (`Fv.Security.sufCmaGame_faithful_complete`).
 
@@ -183,7 +189,7 @@ It runs one Lean process at a time, compiles the Aeneas-dependent modules direct
 ends with:
 
     PASS 6 vectors, 14188 mutations rejected
-    Audited 6591 declarations in 51 modules; 246 listed theorems depend on propext, Classical.choice, Quot.sound only.
+    Audited 6660 declarations in 52 modules; 256 listed theorems depend on propext, Classical.choice, Quot.sound only.
     LEAN.md matches the run: its names exist, its theorems are in the lists, its counts are these.
     CHECK PASSED
 

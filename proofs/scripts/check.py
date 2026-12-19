@@ -173,6 +173,7 @@ REQUIRED_MODULES = (
     "Fv.Security.EagerLazy",
     "Fv.Security.UniformOracle",
     "Fv.Security.Statements",
+    "Fv.Refine.Security",
 )
 
 PROVED_THEOREMS = [
@@ -323,6 +324,16 @@ REFINE_THEOREMS = [
     "Fv.Refine.sets_TOYS_spec",
     "Fv.Refine.verify_refines_B34_37C",
     "Fv.Refine.verify_refines_B32_37",
+    "Fv.Refine.runRustVerify_spec",
+    "Fv.Refine.runRustVerify_eq_of_msg_le",
+    "Fv.Refine.runRustVerify_B34_37C",
+    "Fv.Refine.runRustVerify_B32_37",
+    "Fv.Refine.sufCmaGameUniformPubRust_le",
+    "Fv.Refine.sufCmaGameUniformPubRust_eq",
+    "Fv.Refine.B34_37C_rust_suf_cma_uniform_pub_eq",
+    "Fv.Refine.B32_37_rust_suf_cma_uniform_pub_eq",
+    "Fv.Refine.B34_37C_rust_suf_cma_uniform_pub_tight",
+    "Fv.Refine.B32_37_rust_suf_cma_uniform_pub_tight",
 ]
 
 LOOP_THEOREMS = [
