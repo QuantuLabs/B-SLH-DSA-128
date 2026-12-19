@@ -123,15 +123,15 @@ tokens on one `B34_37C` signature in one version-1 transaction:
 
 | Transfer | Bytes | Compute units | Cost units | Per block, 50M | Per second | Per block, 100M | Per second |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| SOL | 3,949 | 56,025 | 58,586 | 853 | 4,265 / 3,931 | 1,706 | 8,530 / 7,862 |
-| SPL Token `Transfer` | 4,015 | 57,321 | 60,206 | 830 | 4,150 / 3,825 | 1,660 | 8,300 / 7,650 |
-| SPL Token `TransferChecked` | 4,049 | 57,466 | 60,351 | 828 | 4,140 / 3,816 | 1,656 | 8,280 / 7,631 |
+| SOL | 3,949 | 55,989 | 58,550 | 853 | 4,265 / 3,931 | 1,707 | 8,535 / 7,866 |
+| SPL Token `Transfer` | 4,015 | 57,517 | 60,402 | 827 | 4,135 / 3,811 | 1,655 | 8,275 / 7,627 |
+| SPL Token `TransferChecked` | 4,049 | 57,639 | 60,524 | 826 | 4,130 / 3,806 | 1,652 | 8,260 / 7,613 |
 
 - Bytes, compute units (median of eight transfers) and cost units: measured locally on an Agave
   4.5.0-rc.1 test validator, which reports the same compute units as LiteSVM (`bash scripts/sample.sh`).
 - Per block: computed, 50 million cost units (the mainnet block limit) or 100 million (twice that)
   divided by the cost units of one transfer. Measured locally by filling the blocks of a local
-  validator (`bash scripts/tps.sh`): full blocks held 853 SOL or 830 `Transfer` transfers under
+  validator (`bash scripts/tps.sh`): full blocks held 853 SOL or 828 `Transfer` transfers under
   50 million, and 1,707 SOL transfers under 100 million (cost units vary by a few tens with the
   signature).
 - Per second: computed, transfers per block divided by the slot time, 200 ms (nominal) / 217 ms (the
