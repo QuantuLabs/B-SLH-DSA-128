@@ -9,8 +9,8 @@ url=http://127.0.0.1:18899
 ports=(-iTCP:18001-18100 -iUDP:18001-18100 -iTCP:18899-18900 -iUDP:18899-18900 -iTCP:19900 -iUDP:19900)
 
 elf=$(bash "$repo/scripts/build-sbf.sh" | sed -n 1p)
-cargo build --release --offline --locked --manifest-path "$repo/localnet/Cargo.toml"
-client=(cargo run -q --release --offline --locked --manifest-path "$repo/localnet/Cargo.toml" --)
+cargo build --release --offline --locked --manifest-path "$repo/bench/Cargo.toml" --bin localnet
+client=(cargo run -q --release --offline --locked --manifest-path "$repo/bench/Cargo.toml" --bin localnet --)
 
 mkdir -p "$HOME/.cache/slh-dsa-fv-localnet"
 work=$(mktemp -d "$HOME/.cache/slh-dsa-fv-localnet/run.XXXXXX")
@@ -45,7 +45,7 @@ fi
 printf 'json_rpc_url: "%s"\nwebsocket_url: ""\nkeypair_path: %s\naddress_labels: {}\ncommitment: confirmed\n' \
   "$url" "$work/payer.json" > "$work/config.yml"
 cli=(--url "$url" --keypair "$work/payer.json" --config "$work/config.yml")
-cc -O2 -Wall -dynamiclib -o "$work/loopback.dylib" "$repo/localnet/loopback.c"
+cc -O2 -Wall -dynamiclib -o "$work/loopback.dylib" "$repo/scripts/loopback.c"
 
 env -u SOLANA_METRICS_CONFIG DYLD_INSERT_LIBRARIES="$work/loopback.dylib" "$bin/solana-test-validator" \
   --config "$work/config.yml" --ledger "$work/ledger" --mint "$("$bin/solana-keygen" pubkey "$work/payer.json")" \

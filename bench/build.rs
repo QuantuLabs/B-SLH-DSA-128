@@ -1,4 +1,4 @@
-//! Builds the PQClean lanes when `PQCLEAN` names a PQClean tree (`common/`, `crypto_sign/`).
+//! Builds the PQClean lanes of `src/bin/speed.rs` when `PQCLEAN` names a PQClean tree (`common/`, `crypto_sign/`).
 use std::{env, fs, path::PathBuf};
 
 fn main() {

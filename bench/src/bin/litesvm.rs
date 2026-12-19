@@ -141,7 +141,7 @@ fn cpu_s() -> f64 {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let elf_path = args.get(1).expect("usage: slh-dsa-fv-bench <ELF> [COUNT [SET ...]]");
+    let elf_path = args.get(1).expect("usage: litesvm <ELF> [COUNT [SET ...]]");
     let count: usize = args.get(2).map_or(16, |c| c.parse().expect("COUNT"));
     let names = &args[args.len().min(3)..];
     for n in names {
@@ -164,7 +164,7 @@ fn main() {
     let payer = Keypair::new();
     svm.airdrop(&payer.pubkey(), 1_000_000_000_000).expect("airdrop");
     let mut b = Bench { svm, payer };
-    let out_path = concat!(env!("CARGO_MANIFEST_DIR"), "/measurements.jsonl");
+    let out_path = concat!(env!("CARGO_MANIFEST_DIR"), "/litesvm.jsonl");
     let mut out = File::create(out_path).expect("measurements");
     let mut failures = 0;
     let mut rows = Vec::new();

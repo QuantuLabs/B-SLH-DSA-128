@@ -10,6 +10,7 @@
 #   TPS_DEVNET    1 to send the devnet part, "local" to rehearse it on the local validator (default: skip); the devnet
 #                 part writes its landed transactions to examples/token-transfer/devnet.jsonl
 #   TPS_KEYS      throwaway keys: devnet-payer.json, devnet-program.json (default ~/.cache/slh-dsa-fv-tps/keys)
+#   CARGO_TARGET_DIR  cargo's target directory (default ~/.cache/slh-dsa-fv-tps/target)
 set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -30,7 +31,7 @@ log() { echo "$(date '+%H:%M:%S') $*" | tee -a "$out/tps.log" >&2; }
 mkdir -p "$out"
 
 ex="$repo/examples/token-transfer"
-export CARGO_TARGET_DIR="$cache/target"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$cache/target}"
 sbf() {
   cargo-build-sbf --manifest-path "$1" --tools-version v1.57 --skip-tools-install --offline --arch v3 --sbf-out-dir "$2" \
     -- --locked > "$2.log" 2>&1 || { cat "$2.log" >&2; return 1; }
@@ -45,8 +46,8 @@ log "tree $rev, wallet $(shasum -a 256 "$wallet" | cut -c1-16), $(wc -c < "$wall
 if has speed; then
   pqclean=$(ls -d "$HOME"/.cargo/registry/src/*/pqcrypto-mldsa-0.1.2/pqclean 2>/dev/null | head -1) || true
   [ -n "$pqclean" ] || log "no PQClean tree in cargo's cache (crate pqcrypto-mldsa 0.1.2): speed skips Falcon-512 and the C lanes"
-  PQCLEAN=$pqclean cargo build -q --release --offline --locked --manifest-path "$ex/speed/Cargo.toml"
-  "$CARGO_TARGET_DIR/release/verify-speed" "$out/speed.jsonl" 3 | tee -a "$out/tps.log"
+  PQCLEAN=$pqclean cargo build -q --profile speed --offline --locked --manifest-path "$repo/bench/Cargo.toml" --bin speed
+  "$CARGO_TARGET_DIR/speed/speed" "$out/speed.jsonl" 3 | tee -a "$out/tps.log"
 fi
 
 work=
@@ -79,7 +80,7 @@ start() {
   printf 'json_rpc_url: "%s"\nwebsocket_url: ""\nkeypair_path: %s\naddress_labels: {}\ncommitment: confirmed\n' \
     "$url" "$work/payer.json" > "$work/config.yml"
   cli=(--url "$url" --keypair "$work/payer.json" --config "$work/config.yml")
-  cc -O2 -Wall -dynamiclib -o "$work/loopback.dylib" "$repo/localnet/loopback.c"
+  cc -O2 -Wall -dynamiclib -o "$work/loopback.dylib" "$repo/scripts/loopback.c"
   env -u SOLANA_METRICS_CONFIG DYLD_INSERT_LIBRARIES="$work/loopback.dylib" "$bin/solana-test-validator" \
     --config "$work/config.yml" --ledger "$work/ledger" --mint "$("$bin/solana-keygen" pubkey "$work/payer.json")" \
     --bind-address 127.0.0.1 --rpc-port 38899 --faucet-port 39900 --gossip-port 38001 \

@@ -4,16 +4,6 @@ target/
 __pycache__/
 *.pyc
 
-# Internal working notes, never published
-HANDOFF.md
-audit.md
-*audit*.md
-result.md
-PROGRESS.md
-*_PROGRESS.md
-.work/
-.claude/
-
 # Keys and local secrets
 *.pem
 *.key
@@ -23,6 +13,5 @@ PROGRESS.md
 # OS
 .DS_Store
 
-# Local build settings and worktrees
+# Local build settings
 .cargo/
-_worktrees/

@@ -1,6 +1,13 @@
 [workspace]
-members = ["verify", "sign"]
+members = ["verify", "sign", "bench", "examples/token-transfer/client"]
+default-members = ["verify", "sign"]
+exclude = ["program", "examples/token-transfer/program", "examples/token-transfer/hook"]
 resolver = "2"
 
 [profile.dev]
 opt-level = 3
+
+[profile.speed]
+inherits = "release"
+codegen-units = 1
+lto = "fat"

@@ -31,7 +31,7 @@ proofs), not a wallet.
   `cargo run --release -p slh-dsa-fv-sign --example keytime -- B34_37C 12,8,4 100`. The checks take
   about 90% more CPU time per signature. The signer keeps 24 MB (`B34_37C`) or 11 MB (`B32_37`) of
   public top-tree nodes.
-- Security, computed with `python3 tools/params.py --named`. SLH-DSA-SHA2-128s sits at 2^127.97 at
+- Security, computed with `python3 scripts/params.py --named`. SLH-DSA-SHA2-128s sits at 2^127.97 at
   2^64 signatures (about 18 billion billion) under the same accounting.
   [docs/SECURITY.md](docs/SECURITY.md) explains both.
 
@@ -123,12 +123,14 @@ tokens on one `B34_37C` signature in one version-1 transaction:
 
 | Transfer | Bytes | Compute units | Cost units | Per block, 50M | Per second | Per block, 100M | Per second |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| SOL | 3,949 | 56,021 | 58,582 | 853 | 4,265 / 3,931 | 1,707 | 8,535 / 7,866 |
-| SPL Token `Transfer` | 4,015 | 57,470 | 60,355 | 828 | 4,140 / 3,816 | 1,656 | 8,280 / 7,631 |
-| SPL Token `TransferChecked` | 4,049 | 57,638 | 60,523 | 826 | 4,130 / 3,806 | 1,652 | 8,260 / 7,613 |
+| SOL | 3,949 | 56,039 | 58,600 | 853 | 4,265 / 3,931 | 1,706 | 8,530 / 7,862 |
+| SPL Token `Transfer` | 4,015 | 57,491 | 60,376 | 828 | 4,140 / 3,816 | 1,656 | 8,280 / 7,631 |
+| SPL Token `TransferChecked` | 4,049 | 57,617 | 60,502 | 826 | 4,130 / 3,806 | 1,652 | 8,260 / 7,613 |
 
 - Bytes, compute units (median of eight transfers) and cost units: measured locally on an Agave
-  4.5.0-rc.1 test validator, which reports the same compute units as LiteSVM (`bash scripts/sample.sh`).
+  4.5.0-rc.1 test validator, which reports the same compute units as LiteSVM (`bash scripts/sample.sh`;
+  every transaction is in
+  [examples/token-transfer/localnet.jsonl](examples/token-transfer/localnet.jsonl)).
 - Per block: computed, 50 million cost units (the mainnet block limit) or 100 million (twice that)
   divided by the cost units of one transfer. Measured locally by filling the blocks of a local
   validator (`bash scripts/tps.sh`): full blocks held 853 SOL or 828 `Transfer` transfers under
@@ -158,6 +160,23 @@ block data ([Anza blog, 3 December 2026](https://www.anza.xyz/blog/solanas-post-
 these figures are Anza's, not reproduced here
 ([REFERENCES](docs/REFERENCES.md#anzas-post-quantum-prototype-cluster)).
 
+`bash scripts/tps.sh` runs the throughput measurements, and `TPS_PARTS` selects among them, for
+example `TPS_PARTS=speed,model bash scripts/tps.sh`. Each part writes its records to the run directory
+(`TPS_OUT`):
+
+- `speed`: native verification speed on the machine at hand, one core and all cores, of `B34_37C`
+  and of the signatures Anza ran natively: ML-DSA-44 and SLH-DSA-SHA2-128s (Rust crates `fips204` and
+  `fips205`), and Falcon-512 with C builds of the other two, from PQClean. The PQClean rows need the
+  optional PQClean sources, which the script takes from cargo's cache (crate `pqcrypto-mldsa` 0.1.2);
+  without them the run has the three Rust rows. The program is `bench/src/bin/speed.rs`, built with
+  the `speed` profile (fat LTO, one codegen unit).
+- `slots` and `load`: the slot times of a throwaway local validator, then its full blocks under a
+  sustained rate of transfers: SOL and `Transfer` at 50 million cost units per block, SOL at 100 million.
+- `devnet`: the devnet run above, sent only with `TPS_DEVNET=1`.
+- `model`: `scripts/tps_model.py` reads the records of the other parts and prints the computed figures
+  with their inputs: the per-block and per-second limits by compute and by bytes, the full blocks of
+  the load runs, and the scaling of Anza's figures by bytes per transfer.
+
 ## Use
 
 ```rust
@@ -180,20 +199,31 @@ belongs in the signed message (a nonce), never in the signature bytes.
 
 ## Build, test, measure
 
-Rust, Python 3 (with numpy for `tools/params.py`), for the program the Solana platform tools v1.57
-(`cargo-build-sbf`), and for `localnet.sh` the Agave command-line tools. The scripts run cargo offline:
-fetch the pinned crates first with `cargo fetch --manifest-path program/Cargo.toml`, and the same for
-`bench/`, `localnet/` and, in `examples/token-transfer/`, `program/`, `hook/`, `client/` and `speed/`.
+Rust, Python 3 (with numpy for `scripts/params.py`), for the programs the Solana platform tools v1.57
+(`cargo-build-sbf`), and for `localnet.sh`, `sample.sh` and `tps.sh` the Agave command-line tools on
+macOS.
+
+The root workspace holds the verifier, the signer, `bench/` and the example's client, with one
+lockfile. `cargo build` and `cargo test` cover the verifier and the signer; `--workspace` adds the
+other two. The three Solana programs, `program/` and the example's `program/` and `hook/`, are crates
+of their own, each with its lockfile and its release profile. The scripts run cargo offline: fetch the
+pinned crates first with `cargo fetch` for the workspace, and `cargo fetch --manifest-path` with
+`program/Cargo.toml`, `examples/token-transfer/program/Cargo.toml` and
+`examples/token-transfer/hook/Cargo.toml`.
 
 ```sh
 cargo test                                           # verifier and signer: small sets, vectors, signer checks
 cargo test -- --include-ignored                      # adds the two full sets
-python3 -I tools/ref_verify.py vectors/vectors.jsonl # independent verifier written from the specification
+cargo test --workspace                               # also builds bench/ and the example's client
+python3 -I scripts/ref_verify.py vectors/vectors.jsonl  # independent verifier written from the specification
 cargo run --release -p slh-dsa-fv-sign --example vectors > vectors/vectors.jsonl  # regenerate the vectors
-bash scripts/bench.sh                                # SBF build and LiteSVM, writes bench/measurements.jsonl
-bash scripts/localnet.sh                             # macOS: the same transactions on a local validator
+bash scripts/bench.sh                                # SBF build and LiteSVM, writes bench/litesvm.jsonl
+bash scripts/localnet.sh                             # local validator, writes bench/localnet.jsonl
 cargo run --release -p slh-dsa-fv-sign --example keytime -- B34_37C 12,8,4 100   # signing, key generation
-python3 tools/params.py --named                      # sizes, hash calls, security figures
+python3 scripts/params.py --named                    # sizes, hash calls, security figures
+python3 scripts/security_checks.py                   # sanity checks behind docs/SECURITY.md
+bash scripts/sample.sh                               # token-transfer example, writes its records
+bash scripts/tps.sh                                  # throughput measurements (Throughput on Solana)
 ```
 
 The reference verifier uses the Python standard library only. It accepts the six vectors with the
@@ -209,13 +239,14 @@ only from the same paths with the same toolchain; its size and compute units do 
 transcribes verification as an executable specification, replayed on the test vectors, and proves for
 every hash function that hash inputs never repeat within a key, that chains, trees, FORS openings and
 the parameter binding bind their values, and that the specified signer is complete. The Rust verifier,
-translated to Lean by Charon and Aeneas, never panics, and with B34_37C or B32_37 it returns exactly the
-specification's result, on every input. In a game where SHA-256 is a random oracle, an adversary with
-Q hash queries and at most 2^34 signing queries outputs a new accepted B34_37C (context, message,
-signature) triple with probability at most (13Q + 3441)/2^130, about 126.3 bits. [LEAN.md](LEAN.md)
-states each theorem, what the proofs trust (the Lean kernel, the translation, a model of the SHA-256
-syscall) and what they leave out: several keys, quantum adversaries, SHA-256's own structure,
-HMAC-SHA-256, and hedged signing of one message twice.
+translated to Lean by [Charon](docs/REFERENCES.md#charon) and [Aeneas](docs/REFERENCES.md#aeneas),
+never panics, and with B34_37C or B32_37 it returns exactly the specification's result, on every input.
+In a game where SHA-256 is a random oracle, an adversary with Q hash queries and at most 2^34 (about
+17.2 billion) signing queries outputs a new accepted B34_37C (context, message, signature) triple with
+probability at most (13Q + 3441)/2^130, about 126.3 bits. [LEAN.md](LEAN.md) states each theorem, what
+the proofs trust (the Lean kernel, the translation, a model of the SHA-256 syscall) and what they leave
+out: several keys, quantum adversaries, SHA-256's own structure, HMAC-SHA-256, failed counter searches,
+and hedged signing of one message twice.
 
 ## Status
 
@@ -238,13 +269,16 @@ protect funds with it before an external review.
 - `verify/`: the `no_std` verifier (package `slh-dsa-fv`).
 - `sign/`: the signer, its tests, and the `vectors` and `keytime` examples.
 - `program/`: the Solana program (Pinocchio), one signature per instruction.
-- `bench/`: the LiteSVM benchmark and its measurements.
-- `localnet/`: the same transactions on a local validator, and their measurements.
+- `bench/`: three host programs and their records: `litesvm`, the LiteSVM benchmark
+  (`litesvm.jsonl`); `localnet`, the same transactions on a local validator (`localnet.jsonl`); and
+  `speed`, the native verification speed of `B34_37C` beside ML-DSA-44, SLH-DSA-SHA2-128s and
+  Falcon-512.
 - `examples/token-transfer/`: a program that moves SOL, SPL Token and Token-2022 tokens on one
-  signature, a transfer-hook program for its Token-2022 tests, its client, and a native
-  verification-speed comparison.
-- `scripts/`: the SBF build, the benchmark, the local-validator run, the example and the throughput runs.
-- `tools/`: the reference verifier, the parameter and security calculations.
+  signature, a transfer-hook program for its Token-2022 tests, its client, and the records of its runs
+  (`litesvm.jsonl`, `localnet.jsonl`, `devnet.jsonl`).
+- `scripts/`: the SBF build, the benchmark, the local-validator run, the example and the throughput
+  runs, the reference verifier, the parameter and security calculations, and `loopback.c`, which keeps
+  the local validators on 127.0.0.1.
 - `vectors/`: the test vectors.
 - `proofs/`: the Lean development.
 - `docs/`: the specification, the security analysis and the references.

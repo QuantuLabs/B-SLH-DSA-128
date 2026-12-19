@@ -2,7 +2,7 @@
 //! transaction signatures (ML-DSA-44, SLH-DSA-SHA2-128s, Falcon-512), all timed the same way: thread CPU time on one
 //! core, then all cores together (wall time and summed thread CPU time).
 //!
-//! Usage: `verify-speed OUT [SECONDS]`. The PQClean lanes (Falcon-512, and C cross-checks of the two others) are
+//! Usage: `speed OUT [SECONDS]`. The PQClean lanes (Falcon-512, and C cross-checks of the two others) are
 //! built when the `PQCLEAN` environment variable names a PQClean tree at build time.
 
 use fips204::{ml_dsa_44, traits::Signer as _, traits::Verifier as _};
@@ -185,7 +185,7 @@ fn pqclean_lanes() -> Vec<Lane> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let out = args.get(1).expect("usage: verify-speed OUT [SECONDS]");
+    let out = args.get(1).expect("usage: speed OUT [SECONDS]");
     let secs: f64 = args.get(2).map_or(3.0, |s| s.parse().expect("seconds"));
     let threads = thread::available_parallelism().map_or(1, |n| n.get());
     let mut f = File::create(out).expect("output file");

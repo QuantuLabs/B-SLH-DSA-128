@@ -1,8 +1,8 @@
 //! Verifies B-SLH-DSA-128 signatures on a local validator over JSON-RPC and runs the same
 //! transaction bytes in LiteSVM 0.18.1 for comparison.
 //!
-//! Usage: `slh-dsa-fv-localnet sign <FILE> [SET...]`, then, with the validator up,
-//! `slh-dsa-fv-localnet send <RPC_URL> <PAYER_KEYPAIR> <PROGRAM_ID> <ELF> <FILE>`, RPC on 127.0.0.1 only.
+//! Usage: `localnet sign <FILE> [SET...]`, then, with the validator up,
+//! `localnet send <RPC_URL> <PAYER_KEYPAIR> <PROGRAM_ID> <ELF> <FILE>`, RPC on 127.0.0.1 only.
 //! `sign` also writes, in `staged/` next to FILE, one account per set holding a signature under a 255-byte
 //! context, for the validator's `--account-dir`; `send` verifies it from that account.
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -149,7 +149,7 @@ fn main() {
     match &args[1..] {
         [cmd, file, names @ ..] if cmd == "sign" => sign(file, names),
         [cmd, url, payer, program, elf, file] if cmd == "send" => send(url, payer, program, elf, file),
-        _ => panic!("usage: slh-dsa-fv-localnet sign <FILE> [SET...] | send <RPC_URL> <PAYER_KEYPAIR> <PROGRAM_ID> <ELF> <FILE>"),
+        _ => panic!("usage: localnet sign <FILE> [SET...] | send <RPC_URL> <PAYER_KEYPAIR> <PROGRAM_ID> <ELF> <FILE>"),
     }
 }
 
@@ -196,13 +196,13 @@ fn send(url: &str, payer: &str, program: &str, elf_path: &str, file: &str) {
     svm.airdrop(&payer.pubkey(), 1_000_000_000_000).expect("airdrop");
     let mut l = Local { url: url.to_string(), payer, program, svm };
     let version = l.rpc("getVersion", json!([]))["result"].clone();
-    let bench: Vec<Value> = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../bench/measurements.jsonl"))
+    let bench: Vec<Value> = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/litesvm.jsonl"))
         .unwrap_or_default()
         .lines()
         .filter_map(|s| serde_json::from_str::<Value>(s).ok())
         .filter(|r| r["elf_sha256"] == json!(elf_sha256))
         .collect();
-    let mut out = File::create(concat!(env!("CARGO_MANIFEST_DIR"), "/measurements.jsonl")).expect("measurements");
+    let mut out = File::create(concat!(env!("CARGO_MANIFEST_DIR"), "/localnet.jsonl")).expect("measurements");
     let mut record = |v: &Value| writeln!(out, "{v}").expect("write");
     let mut failures = 0;
     let (mut summary, mut extra, mut staged) = (Vec::new(), Vec::new(), Vec::new());

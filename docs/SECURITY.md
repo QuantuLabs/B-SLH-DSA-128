@@ -2,7 +2,7 @@
 
 This document states what B-SLH-DSA-128 claims, the analysis behind the claim, the protections of the
 signer, the assurance of the implementation, and what is not claimed. [SPEC.md](SPEC.md) is normative.
-Figures labelled "computed" come from `tools/params.py` unless another method is named; "measured" figures
+Figures labelled "computed" come from `scripts/params.py` unless another method is named; "measured" figures
 name the command that reproduces them.
 
 ## 1. Security goal and claim
@@ -26,7 +26,7 @@ success per query:
 - a generic preimage or second preimage of one 16-byte hash output: 2^−128;
 - the FORS+C route of section 3: ε(Q) after Q signing operations.
 
-The figure is −log2(2^−128 + ε(Q)), computed with `python3 tools/params.py --named`:
+The figure is −log2(2^−128 + ε(Q)), computed with `python3 scripts/params.py --named`:
 
 | | B34_37C | B32_37 | SLH-DSA-SHA2-128s |
 | --- | --- | --- | --- |
@@ -121,7 +121,7 @@ Q / 2^h, k, a and z are equal, so the two sets have the same terms (computed, lo
   five times.
 - z = 19 puts the FORS+C route 2.79 bits above 128. Each further zero bit would add one bit and double the
   signer's digest search, with no change to the signature size or to the verifier's hash calls.
-- `tools/params.py` evaluates the binomial sum and its Poisson form; at both budgets they agree to 10^−6
+- `scripts/params.py` evaluates the binomial sum and its Poisson form; at both budgets they agree to 10^−6
   bit (130.788624). The Poisson form is not an upper bound in general, so the figures use the binomial
   sum.
 
@@ -153,10 +153,10 @@ The figure falls gradually past the budget (computed, combined bits):
 | 16 Q | 111.52 | 111.52 | 94.78 |
 
 Q is 2^34 (about 17.2 billion) for B34_37C, 2^32 (about 4.3 billion) for B32_37 and 2^64 (about 18
-billion billion) for SLH-DSA-SHA2-128s. `python3 tools/params.py --named` prints the first rows; every row
+billion billion) for SLH-DSA-SHA2-128s. `python3 scripts/params.py --named` prints the first rows; every row
 comes from
 
-    python3 -c "import sys; sys.path.insert(0, 'tools'); from params import log2_eps_binomial as e, combined as c; print([round(c(e(34 + m, 35, 15, 8, 19)), 2) for m in range(5)])"
+    python3 -c "import sys; sys.path.insert(0, 'scripts'); from params import log2_eps_binomial as e, combined as c; print([round(c(e(34 + m, 35, 15, 8, 19)), 2) for m in range(5)])"
 
 with `e(32 + m, 33, 15, 8, 19)` for B32_37 and `e(64 + m, 63, 12, 14, 0)` for SLH-DSA-SHA2-128s.
 
@@ -340,7 +340,7 @@ and `every_field_changes_the_encoding` in `verify/tests/encode.rs`, and the Lean
   add no targets to each other.
 
 The costs above are computed from 1,000 random digit vectors (300 for T = 114 and for w = 64), with the
-counting functions of `tools/security_checks.py`.
+counting functions of `scripts/security_checks.py`.
 
 With binding, a key's signatures are rejected under any other set, and a forgery under another set needs
 a preimage of PK.root, unless the two seed-derivation inputs PK.seed ∥ ADRS(9) ∥ ENC collide under the
@@ -419,7 +419,7 @@ P_j ([Signer integrity](SPEC.md#signer-integrity)). Three cases:
 In each case a WOTS key has revealed two digit vectors, and a forger learns the lower position on every
 chain. A forgery on that key then costs about 2^53.4 evaluations at the median, 2^49.3 or less for 10% of
 pairs, and 2^41.8 at the lowest of 1,000 pairs (computed with the counting functions of
-`tools/security_checks.py`). A forged top-layer WOTS signature grafts a lower tree that signs any message.
+`scripts/security_checks.py`). A forged top-layer WOTS signature grafts a lower tree that signs any message.
 
 The exposure is large. At the budget each top-layer WOTS key signs its value about 4,096 times for
 B34_37C (2^34 operations, about 17.2 billion, over 2^22 keys; 2,048 times for B32_37), so one fault in
@@ -489,9 +489,9 @@ beyond section 8.2. No side-channel evaluation of the signer on hardware has bee
 
 ### 9.1 Reference verifier
 
-`tools/ref_verify.py` implements verification from the text of SPEC, not from the Rust code, with the
+`scripts/ref_verify.py` implements verification from the text of SPEC, not from the Rust code, with the
 Python standard library only. It accepts the six vectors with exactly the number of hash calls each states,
-and rejects 1,063 changed inputs (measured: `python3 -I tools/ref_verify.py vectors/vectors.jsonl`).
+and rejects 1,063 changed inputs (measured: `python3 -I scripts/ref_verify.py vectors/vectors.jsonl`).
 Copies of it with one planted error each (no binding, index 0 in ADRS(9), T read little-endian) reject
 every vector.
 
@@ -540,8 +540,9 @@ panic.
   100,000 random byte strings and 99,961 random invalid parameter sets.
 - The program is built with overflow checks and aborts on panic, so a panic fails the transaction and
   never accepts it. It checks the length of its instruction data before slicing it.
-- Clippy with warnings denied passes on the workspace, the program, the benchmark and the local-validator
-  client.
+- Clippy with warnings denied passes on the workspace (the verifier, the signer, the benchmark, the
+  local-validator and speed programs of `bench/`, and the example's client), on the program, and on the
+  example's wallet and transfer hook.
 
 ### 9.6 Lean proofs
 
@@ -566,10 +567,10 @@ Machine-checked, for every hash function unless stated:
   with a key-determined hash input, a preimage of a WOTS or FORS value, or the FORS+C event; the average
   probability of that event over uniform transcripts is exactly ε(q) of section 3, with a closed-form
   upper bound;
-- the Rust verifier, translated by Charon and Aeneas: on every input it terminates without panic or
-  integer overflow and returns the result of the specification's verification for the parameter set it is
-  given (false for a parameter encoding that is not canonical); with B34_37C or B32_37 it returns exactly
-  the specification's result;
+- the Rust verifier, translated by [Charon](REFERENCES.md#charon) and [Aeneas](REFERENCES.md#aeneas): on
+  every input it terminates without panic or integer overflow and returns the result of the
+  specification's verification for the parameter set it is given (false for a parameter encoding that
+  is not canonical); with B34_37C or B32_37 it returns exactly the specification's result;
 - a random-oracle bound, for one key and a classical adversary: in a game where SHA-256 is a random
   oracle, the public key comes from the real WOTS+C counter searches and the signer draws a uniform R per
   new (context, message) and runs the real message-counter search, an adversary with Q hash queries and

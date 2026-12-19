@@ -18,4 +18,4 @@ fi
 elf="$CARGO_TARGET_DIR/slh_dsa_fv_program.so"
 echo "$elf"
 wc -c < "$elf" | tr -d ' '
-shasum -a 256 "$elf" | cut -d' ' -f1
+if command -v shasum > /dev/null; then shasum -a 256 "$elf"; else sha256sum "$elf"; fi | cut -d' ' -f1
