@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Token-transfer example: builds the wallet of examples/token-transfer, measures it in LiteSVM, then on a throwaway
-# local validator (127.0.0.1 only, ports 28001-28100, 28899-28900, 29900).
+# Token-transfer example: builds the wallet and the transfer hook of examples/token-transfer, measures them in LiteSVM,
+# then on a throwaway local validator (127.0.0.1 only, ports 28001-28100, 28899-28900, 29900).
 # Usage: bash scripts/sample.sh. Scratch files go under SAMPLE_CACHE (default ~/.cache).
 set -euo pipefail
 
@@ -28,10 +28,13 @@ sbf() {
 
 sbf "$ex/program/Cargo.toml" "$CARGO_TARGET_DIR/sample"
 sbf "$ex/program/Cargo.toml" "$CARGO_TARGET_DIR/sample-measure" --features measure
+sbf "$ex/hook/Cargo.toml" "$CARGO_TARGET_DIR/sample-hook"
 wallet="$CARGO_TARGET_DIR/sample/token_transfer_sample.so"
+hook="$CARGO_TARGET_DIR/sample-hook/token_transfer_hook.so"
 cargo build --release --offline --locked --manifest-path "$ex/client/Cargo.toml"
 client="$CARGO_TARGET_DIR/release/token-transfer-client"
-"$client" litesvm "$ex/litesvm.jsonl" "litesvm=$wallet" "measure=$CARGO_TARGET_DIR/sample-measure/token_transfer_sample.so"
+"$client" litesvm "$ex/litesvm.jsonl" "$hook" "litesvm=$wallet" \
+  "measure=$CARGO_TARGET_DIR/sample-measure/token_transfer_sample.so"
 
 mkdir -p "$cache/slh-dsa-fv-localnet"
 work=$(mktemp -d "$cache/slh-dsa-fv-localnet/sample.XXXXXX")
@@ -66,6 +69,8 @@ fi
 "$bin/solana-keygen" new --no-bip39-passphrase --silent -o "$work/payer.json" >/dev/null
 "$bin/solana-keygen" new --no-bip39-passphrase --silent -o "$work/program.json" >/dev/null
 "$bin/solana-keygen" new --no-bip39-passphrase --silent -o "$work/buffer.json" >/dev/null
+"$bin/solana-keygen" new --no-bip39-passphrase --silent -o "$work/hook.json" >/dev/null
+"$bin/solana-keygen" new --no-bip39-passphrase --silent -o "$work/hook-buffer.json" >/dev/null
 printf 'json_rpc_url: "%s"\nwebsocket_url: ""\nkeypair_path: %s\naddress_labels: {}\ncommitment: confirmed\n' \
   "$url" "$work/payer.json" > "$work/config.yml"
 cli=(--url "$url" --keypair "$work/payer.json" --config "$work/config.yml")
@@ -95,5 +100,6 @@ echo "local validator pid $pid, genesis $genesis, $("$bin/solana-test-validator"
   ptokFjwyJtrwCa9Kgo9xoDS59V4QccBGEaRFnRPnSdP >&2
 
 "$bin/solana" program deploy "$wallet" --program-id "$work/program.json" --buffer "$work/buffer.json" --use-rpc "${cli[@]}" >&2
+"$bin/solana" program deploy "$hook" --program-id "$work/hook.json" --buffer "$work/hook-buffer.json" --use-rpc "${cli[@]}" >&2
 "$client" localnet "$ex/localnet.jsonl" "$url" "$work/payer.json" "$("$bin/solana-keygen" pubkey "$work/program.json")" \
-  "$wallet"
+  "$wallet" "$("$bin/solana-keygen" pubkey "$work/hook.json")"
