@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Digest of the verifier sources that proofs/Fv/Extracted is generated from: the SHA-256 of the list of
+"""Digest of the verifier sources that proofs/BSlhDsa128/Extracted is generated from: the SHA-256 of the list of
 `sha256  path` lines of verify/Cargo.toml and every file under verify/src, in path order. Prints it."""
 from hashlib import sha256
 from pathlib import Path
