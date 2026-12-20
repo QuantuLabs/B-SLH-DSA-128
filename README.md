@@ -16,7 +16,7 @@ covered by the security claim.
 | Signature (bytes) | 3,692 | 7,856 | 53% smaller |
 | Public key (bytes) | 32 | 32 | Same size |
 | SHA-256 calls per verification | 430 | About 2,100 | About 80% fewer |
-| Compute units per verification | 55,644 | 334,000 to 544,000 | 83% to 90% fewer |
+| Compute units per verification | 55,640 | 334,000 to 544,000 | 83% to 90% fewer |
 | Transactions | 1 | 3 to 12 | 67% to 92% fewer |
 | Signing operations per key | 2^34 (about 17.2 billion) | 2^64 (about 18 billion billion) | Reduced by a factor of 2^30 |
 | Best known attack (SHA-256 evaluations) | 2^127.8 | 2^127.97 | About 11% less work |
@@ -30,17 +30,17 @@ not interoperate with FIPS 205 or SP 800-230 libraries or hardware.
 ### How verification was measured
 
 [LiteSVM](bench/litesvm.jsonl), a local Solana execution environment, measured 16 signatures
-in separate version-1 transactions. Verification took 55,527 to 55,681 compute units, with a
-median of 55,644. All reported medians use the higher middle observation for even samples.
+on 20 December 2026 in separate version-1 transactions. Verification took 55,523 to 55,677
+compute units, with a median of 55,640. All reported medians use the higher middle observation
+for even samples.
 
 A context is an application label of up to 255 bytes signed with the message. Reading the
-signature from an account with a 255-byte context took 55,767 compute units. In a separate
+signature from an account with a 255-byte context took 55,765 compute units. In a separate
 [local validator sample](bench/localnet.jsonl) on Agave 4.5.0-rc.1, each transaction used
 exactly as many compute units as its LiteSVM replay.
 
-The public key, 32-byte message and signature traveled in a 3,940-byte transaction within the
-4,096-byte limit. All measured transaction sizes on this page include one selector byte omitted
-from the current format. An otherwise identical transaction is one byte shorter today.
+The public key, 32-byte message and signature traveled in a 3,939-byte transaction within the
+4,096-byte limit.
 
 ## Compared with other post-quantum signatures verified on Solana
 
@@ -49,13 +49,13 @@ occupy 3,724 bytes for B-SLH-DSA-128 and 3,732 bytes for ML-DSA-44.
 
 | Scheme | Compute units | Units saved by B-SLH-DSA-128 | Signature (bytes) | Public key (bytes) | Transactions | Security basis |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| B-SLH-DSA-128 | 55,644 | — | 3,692 | 32 | 1 | SHA-256 |
+| B-SLH-DSA-128 | 55,640 | — | 3,692 | 32 | 1 | SHA-256 |
 | SLH-DSA-SHA2-128s | 334,000 to 544,000 | 83% to 90% | 7,856 | 32 | 3 to 12 | SHA-256 |
 | ML-DSA-44 | 260,000 | 79% | 2,420 | 1,312 | 1 | Module lattices and SHAKE |
 | Falcon-512 | 165,000 to 175,000 | 66% to 68% | 666 | 897 | 1 | NTRU lattices and SHAKE |
 
 Each project measures its own instruction, which can include a transfer or a state update.
-Savings in both tables use the measured median of 55,644 units.
+Savings in both tables use the measured median of 55,640 units.
 
 - [Four SLH-DSA implementations](docs/REFERENCES.md#slh-dsa-sha2-128s) report results on a local
   validator, LiteSVM or devnet. Basalt, qvault-solana, quantum-seal-wallet and solana-pqzk-fullchain
@@ -152,16 +152,16 @@ how much of a block’s capacity a transaction consumes, including execution and
 
 | Transfer kind | Transaction (bytes) | Compute units | Cost units |
 | --- | ---: | ---: | ---: |
-| SOL | 3,949 | 56,039 | 58,600 |
-| SPL Token Transfer | 4,015 | 57,491 | 60,376 |
-| SPL Token TransferChecked | 4,049 | 57,617 | 60,502 |
+| SOL | 3,949 | 55,989 | 58,550 |
+| SPL Token Transfer | 4,015 | 57,470 | 60,355 |
+| SPL Token TransferChecked | 4,049 | 57,635 | 60,520 |
 
 | Transfer kind | Block limit (million cost units) | Transfers per block | Transfers per second at 200 ms | Transfers per second at 217 ms |
 | --- | ---: | ---: | ---: | ---: |
 | SOL | 50 | 853 | 4,265 | 3,931 |
 | SPL Token Transfer | 50 | 828 | 4,140 | 3,816 |
 | SPL Token TransferChecked | 50 | 826 | 4,130 | 3,806 |
-| SOL | 100 | 1,706 | 8,530 | 7,862 |
+| SOL | 100 | 1,707 | 8,535 | 7,866 |
 | SPL Token Transfer | 100 | 1,656 | 8,280 | 7,631 |
 | SPL Token TransferChecked | 100 | 1,652 | 8,260 | 7,613 |
 
@@ -175,23 +175,25 @@ how much of a block’s capacity a transaction consumes, including execution and
   The nominal slot lasts 200 ms. Mainnet performance samples averaged 217 ms on December 18, 2026
   (`getRecentPerformanceSamples`).
 
-In local load tests, full blocks held 853 SOL transfers or 828 SPL Token transfers at 50 million
-cost units. At 100 million, a block held 1,707 SOL transfers. The cost varies by a few tens of
-units with the signature, accounting for the difference from the model.
+In local load tests, full blocks held 854 SOL transfers or 828 SPL Token transfers at 50 million
+cost units. At 100 million, a block held 1,708 SOL transfers. The cost varies by a few tens of
+units with the signature, accounting for the difference from the model. In the 100 million run,
+the validator executed four of the 9,600 transfers before the previous request of the same
+wallet, and the nonce check refused them.
 
 ### Devnet measurements
 
-On December 19, 2026, the example program completed ten transfers of each kind, one at a
+On December 20, 2026, the example program completed ten transfers of each kind, one at a
 time. This run measured individual transaction costs. Every LiteSVM replay with copies of
 devnet’s token programs matched the compute count exactly.
 
 | Transfer | Transaction (bytes) | Median compute units |
 | --- | ---: | ---: |
-| SOL | 3,949 | 55,996 |
-| SPL Token Transfer | 4,015 | 57,504 |
-| SPL Token TransferChecked | 4,049 | 57,646 |
-| Token-2022 TransferChecked | 4,049 | 59,600 |
-| Token-2022 TransferCheckedWithFee | 4,057 | 61,236 |
+| SOL | 3,949 | 55,956 |
+| SPL Token Transfer | 4,015 | 57,458 |
+| SPL Token TransferChecked | 4,049 | 57,629 |
+| Token-2022 TransferChecked | 4,049 | 59,686 |
+| Token-2022 TransferCheckedWithFee | 4,057 | 61,186 |
 
 The [devnet records](examples/token-transfer/devnet.jsonl) list transaction IDs for program
 `5Lps1YY5ibGB7gqcuSQxoJkCDwZnYoheqW4daueHce3M`.
@@ -305,12 +307,12 @@ python3 scripts/params.py --named
 python3 scripts/security_checks.py
 ```
 
-The verification measurements used LiteSVM 0.18 and a 26,280-byte program binary (ELF).
+The verification measurements used LiteSVM 0.18 and an 18,832-byte program binary (ELF).
 The [benchmark records](bench/litesvm.jsonl) identify that binary by its SHA-256 hash.
 Checkout and Cargo home paths can affect function order, binary size and hash.
 
 ```text
-elf_sha256 = f3079e20951d88b8c861a3f39f5a6247bba00e4b6b93e7e451c889ddefbf7d60
+elf_sha256 = 515ae890b8af991b937b53a3fec22832fc50c6ad7202f75d94500fd340f60303
 ```
 
 ## Lean proofs
