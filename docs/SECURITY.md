@@ -587,7 +587,7 @@ Machine-checked, for every hash function unless stated:
   B34_37C and (13Q + 3409)·2^−130 for B32_37;
 - with probability 1, every signature returned in the full specification game matches the specified
   signer's output and is accepted by `Fv.verify`. For both named sets the translated Rust verifier also
-  accepts it when the signed message fits its slice model;
+  accepts it when the signed message fits in a Rust slice;
 - with both search limits set to 2^32 (about 4.3 billion) attempts in the full specification game,
   the probability that any WOTS+C search fails is at most 2^−16348. The probability of a win or any
   search failure is at most (13Q + 3441)·2^−130 + 2^−8157 for B34_37C and (13Q + 3409)·2^−130 + 2^−8159

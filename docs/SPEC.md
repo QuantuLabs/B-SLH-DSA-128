@@ -346,7 +346,7 @@ from parameter validity and the verifier does not check it.
 
 - **Hedged signing.** The signer requests 16 fresh bytes for `rand` from an
   approved random bit generator on each call. Repeated messages normally
-  give different signatures, but the bytes can repeat. The signer never
+  give different signatures, but not always. The signer never
   stores or releases `rand` and SHOULD sign hedged by default.
 - **Deterministic signing.** `rand = PK.seed`, as in FIPS 205. A signer MAY
   offer it for known-answer tests and for devices without a random source.

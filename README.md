@@ -105,15 +105,15 @@ the choices not taken with their reasons.
 
 ## Signature budget
 
-The deployment counts every computation of the randomiser `R` across all copies of the key, including
-repeats and failed or unpublished operations. A single call can compute `R` more than once, so counting
-completed calls is insufficient. 2^34 (about 17.2 billion) is 136 signing operations per
-second for 4 years; 2^32 (about 4.3 billion) is 34 per second for 4 years. Neither a verifier nor a
-program can see the count, and a forgery made after overuse looks like a genuine signature. Past the
-budget security falls gradually: about 126.4 bits at twice the budget, 122.5 at four times and 111.5 at
-sixteen times (computed). A durable reservation before each `R` counts even if a crash leaves it unused.
-Alternatively, sum each holder's maximum rate of computing `R` times its holding time. Move authority to
-a new key before the count or bound reaches the budget. See
+The budget counts every computation of the randomiser `R` with a key, on every device: published
+signatures, repeats, signatures never published and failed operations. 2^34 (about 17.2 billion) is 136
+signing operations per second for 4 years; 2^32 (about 4.3 billion) is 34 per second for 4 years.
+Neither a verifier nor a program can see the count, and a forgery made after overuse looks like a
+genuine signature. Past the budget security falls gradually: about 126.4 bits at twice the budget, 122.5
+at four times and 111.5 at sixteen times (computed). A deployment records each computation of `R`
+durably before making it (a unit a crash leaves unused still counts), or bounds the count by each
+holder's highest signing rate times the time it holds the key, and moves the key's authority to a new
+key before the count or the bound reaches the budget. The rule is in
 [Signature budget](docs/SPEC.md#signature-budget).
 
 ## Throughput on Solana
@@ -195,9 +195,9 @@ The verifier crate (`verify/`, package `slh-dsa-fv`) is `no_std` and allocates n
 signature it makes the fixed number of SHA-256 calls of its set; a rejected one may stop earlier. The
 program (`program/`) verifies one signature per instruction
 ([Solana program](docs/SPEC.md#solana-program-informative)). A program that stores keys records the set
-with each key and checks it. Hedged signing requests fresh randomness on each call. Signing the same
-message normally gives different bytes, but they can repeat. Use a nonce in the signed message for
-replay protection.
+with each key and checks it. Hedged signing of one message twice normally gives two different
+signatures, but not always, so replay protection belongs in the signed message (a nonce), never in the
+signature bytes.
 
 ## Build, test, measure
 
@@ -249,7 +249,7 @@ In a game where SHA-256 is a random oracle, an adversary with Q hash queries and
 verifier accepts with probability at most (13Q + 3441)/2^130, about 126.3 bits.
 
 The specification verifier accepts every signature the game's signer returns. The translated Rust
-verifier does too when the signed message fits its slice model. In the full specification game with
+verifier does too when the signed message fits in a Rust slice. In the full specification game with
 both search limits set to 2^32 (about 4.3 billion) attempts, the probability of a win or any search
 failure is at most (13Q + 3441)/2^130 + 2^−8157.
 [LEAN.md](LEAN.md) states each theorem, what the proofs trust (the Lean kernel, the translation, a model
