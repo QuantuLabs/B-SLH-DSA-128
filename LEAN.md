@@ -124,13 +124,15 @@ For B-SLH-DSA-128, with at most 2^34 signing queries per key (about 17.2 billion
 | Base game, win checked by the translated Rust verifier | (13Q + 3441) / 2^130 | `BSlhDsa128.Refine.B_SLH_DSA_128_rust_suf_cma_uniform_pub_tight` |
 | Full game, win or any failed search (limits 2^32) | (13Q + 3441) / 2^130 + 1 / 2^8157 | `BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_uniform_pub_or_fail_tight` |
 | Fresh uniform R at every signing query, no cache | (9Q + 3441) / 2^130 + q·Q / 2^128 + q·(q − 1) / 2^129 | `BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_uniform_pub_hedged_tight` |
+| Fresh uniform R, each (ctx, msg) signed once | (13Q + 3441) / 2^130 | `BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_uniform_pub_hedged_distinctSign_tight` |
 | SPEC randomiser, deterministic | (17Q + 3441) / 2^130 + q·(q − 1) / 2^257 | `BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_uniform_pub_hmac_det_tight` |
 | SPEC randomiser, hedged | (13Q + 3441) / 2^130 + q·Q / 2^128 + q·(q − 1) / 2^128 + q·(q − 1) / 2^257 | `BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_uniform_pub_hmac_hedged_tight` |
+| SPEC randomiser, hedged, each (ctx, msg) signed once | (17Q + 3441) / 2^130 + q·(q − 1) / 2^257 | `BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_uniform_pub_hmac_hedged_distinctSign_tight` |
 | U keys with independent key tables, base signer | U · (13Q + 3441) / 2^130 + U·(U − 1) / 2^128 | `BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_multi_user_tight` |
 
 - The coefficient of Q in the base game is 13/2^130, about 2^−126.3. At Q = 2^64 the bound is about 2^−62.3.
 - q·Q / 2^128 bounds a fresh R meeting an earlier adversary query when one message is signed again with a new
-  R. At q = 2^34 and Q = 2^64 it is 2^−30, the largest term of the two hedged rows.
+  R. At q = 2^34 and Q = 2^64 it is 2^−30, the largest term of the two unrestricted hedged rows.
 - q·(q − 1) / 2^129 and q·(q − 1) / 2^128 bound repeated randomisers, Q / 2^128 inside 17Q bounds guessing
   SK.prf, and q·(q − 1) / 2^257 bounds colliding inner HMAC digests.
 - U·(U − 1) / 2^128 bounds two keys sharing a seed. At U = 2^20 keys (about 1.05 million) and Q = 2^64, the
@@ -149,6 +151,14 @@ as a stuck random source. The hedged game (`BSlhDsa128.Security.sufCmaGameUnifor
 16-byte rand at every query. Both games fix outer = 0 and refuse when that message-counter search fails, where
 SPEC and the Rust signer move to the next outer.
 
+**Signing each message once.** `BSlhDsa128.Security.Adv.DistinctSign` restricts the adaptive query tree so
+that no (ctx, msg) pair is asked of the signer twice along any path
+(`proofs/BSlhDsa128/Security/DistinctSign.lean`). For any adversary in this class, the no-cache game equals
+the base game (`BSlhDsa128.Security.sufCmaGameUniformPubHedged_eq_uniformPub_of_distinctSign`), and the hedged
+SPEC-randomiser game meets the deterministic-mode bound
+(`BSlhDsa128.Security.rom_suf_cma_security_uniform_pub_hmac_hedged_distinctSign`), still with outer = 0 and
+refusal on the first failed message-counter search.
+
 **U keys.** `BSlhDsa128.Security.sufCmaGameMultiUser` draws U keys with independent uniform PK.seed and
 SK.seed and samples each key’s hash outputs in its own table; during the attack these tables and a shared
 lazy oracle answer the queries. The adversary sees every public key, makes Q shared hash queries and at most
@@ -165,15 +175,21 @@ runs the translated Rust verifier has the same winning probability as the specif
 message the adversary can output fits in a Rust slice.
 
 **The games are not empty.** With both limits at 2^32, one signing query yields an accepted signature with
-probability at least 1 − 1/2^8191 in the base game, both SPEC-randomiser games and the U-key game at U = 1
-(`BSlhDsa128.Security.B_SLH_DSA_128_replayAdv_uniformPub_verifies_ge`,
+probability at least 1 − 1/2^8191 in the base game, the no-cache game, both SPEC-randomiser games and the
+U-key game at U = 1 (`BSlhDsa128.Security.B_SLH_DSA_128_replayAdv_uniformPub_verifies_ge`,
+`BSlhDsa128.Security.B_SLH_DSA_128_hedged_replay_verifies_ge`,
 `BSlhDsa128.Security.B_SLH_DSA_128_hmacDet_replay_verifies_ge`,
 `BSlhDsa128.Security.B_SLH_DSA_128_hmacHedged_replay_verifies_ge`,
 `BSlhDsa128.Security.B_SLH_DSA_128_multiUser_one_replay_verifies_ge`), and replaying it wins with probability 0
-(`BSlhDsa128.Security.replayAdv_uniformPub_loses`, `BSlhDsa128.Security.multiUser_replay_loses`). In the
-no-cache game, signing one message twice gives two different R and signature bytes with probability at least
-1 − 1/2^127 (`BSlhDsa128.Security.B_SLH_DSA_128_hedged_sign_twice_distinct_ge`); that theorem does not state
-that both are accepted.
+(`BSlhDsa128.Security.replayAdv_uniformPub_loses`, `BSlhDsa128.Security.replayAdv_hedged_loses`,
+`BSlhDsa128.Security.replayAdv_hmacHedged_loses`, `BSlhDsa128.Security.multiUser_replay_loses`). That
+one-query adversary and an adversary asking q pairwise distinct messages satisfy
+`BSlhDsa128.Security.Adv.DistinctSign` (`BSlhDsa128.Security.replayAdv_distinctSign`,
+`BSlhDsa128.Security.distinctSignAdv_distinctSign`), while the two-query same-message adversary does not
+(`BSlhDsa128.Security.not_signTwiceAdv_distinctSign`). In the no-cache game, signing one message twice gives
+two different R and signature bytes with probability at least 1 − 1/2^127
+(`BSlhDsa128.Security.B_SLH_DSA_128_hedged_sign_twice_distinct_ge`); that theorem does not state that both are
+accepted.
 
 **Counter searches.** With limits of 2^32 attempts, a WOTS+C search fails with probability at most 1/2^16348
 over all keys (`BSlhDsa128.Security.B_SLH_DSA_128_wots_search_fail_le`), one message-counter search at most
@@ -262,8 +278,8 @@ It ends with:
     CHECK PASSED
 
 The check also compares the `BSlhDsa128/Extracted` digests with the current `verify/`, `program/` and `sign/`
-sources, and `BSlhDsa128/Spec/Sets.lean` with `verify/src/sets.rs`. `BSlhDsa128/Security/Statements.lean` pins 22
-definitions and 45 theorem types by definitional equality. `scripts/Audit.lean.in` pins the Rust security
+sources, and `BSlhDsa128/Spec/Sets.lean` with `verify/src/sets.rs`. `BSlhDsa128/Security/Statements.lean` pins 26
+definition equations and 58 theorem types by definitional equality. `scripts/Audit.lean.in` pins the Rust security
 theorem types named above, the program theorems `BSlhDsa128.Refine.process_refines_rust_verify` and
 `BSlhDsa128.Refine.process_ok_iff`, and the signer theorems `BSlhDsa128.Refine.signer_randomizer_spec`,
 `BSlhDsa128.Refine.signer_wots_search_spec`, `BSlhDsa128.Refine.signer_fors_sk_spec`,
