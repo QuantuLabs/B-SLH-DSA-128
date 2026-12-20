@@ -151,13 +151,12 @@ as a stuck random source. The hedged game (`BSlhDsa128.Security.sufCmaGameUnifor
 16-byte rand at every query. Both games fix outer = 0 and refuse when that message-counter search fails, where
 SPEC and the Rust signer move to the next outer.
 
-**Signing each message once.** `BSlhDsa128.Security.Adv.DistinctSign` restricts the adaptive query tree so
-that no (ctx, msg) pair is asked of the signer twice along any path
-(`proofs/BSlhDsa128/Security/DistinctSign.lean`). For any adversary in this class, the no-cache game equals
-the base game (`BSlhDsa128.Security.sufCmaGameUniformPubHedged_eq_uniformPub_of_distinctSign`), and the hedged
-SPEC-randomiser game meets the deterministic-mode bound
-(`BSlhDsa128.Security.rom_suf_cma_security_uniform_pub_hmac_hedged_distinctSign`), still with outer = 0 and
-refusal on the first failed message-counter search.
+**Signing each message once.** `BSlhDsa128.Security.Adv.DistinctSign` holds when no (ctx, msg) pair is asked
+of the signer twice along any path of the query tree (`proofs/BSlhDsa128/Security/DistinctSign.lean`). For
+such adversaries the no-cache game has the same winning probability as the base game
+(`BSlhDsa128.Security.sufCmaGameUniformPubHedged_eq_uniformPub_of_distinctSign`), and the hedged
+SPEC-randomiser game meets the deterministic bound
+(`BSlhDsa128.Security.rom_suf_cma_security_uniform_pub_hmac_hedged_distinctSign`).
 
 **U keys.** `BSlhDsa128.Security.sufCmaGameMultiUser` draws U keys with independent uniform PK.seed and
 SK.seed and samples each key’s hash outputs in its own table; during the attack these tables and a shared

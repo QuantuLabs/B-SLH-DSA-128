@@ -248,11 +248,13 @@ Lean 4 checks the following ([LEAN.md](LEAN.md) gives the theorems, the models a
 | --- | --- | --- |
 | Ideal, one per message | (13Q + 3,441) / 2^130 | about 126.3 bits |
 | HMAC-SHA-256, deterministic | (17Q + 3,441) / 2^130 + q(q − 1) / 2^257 | about 125.9 bits |
-| HMAC-SHA-256, hedged | (13Q + 3,441) / 2^130 + qQ / 2^128 + q(q − 1) / 2^128 + q(q − 1) / 2^257 | about 94 bits at q = 2^34 |
+| HMAC-SHA-256, hedged, each message signed once | (17Q + 3,441) / 2^130 + q(q − 1) / 2^257 | about 125.9 bits |
+| HMAC-SHA-256, hedged, a message signed several times | (13Q + 3,441) / 2^130 + qQ / 2^128 + q(q − 1) / 2^128 + q(q − 1) / 2^257 | about 94 bits at q = 2^34 |
 
-q counts signing queries. The qQ term bounds a fresh randomizer meeting one of the adversary’s
-earlier queries, which matters when one message is signed many times; it does not correspond to a
-known attack. At q = 2^34 the hedged bound is about Q / 2^94 + 2^−60. The proofs stop at the first
+q counts signing queries. “Each message signed once” means the adversary never asks the signer twice
+for the same (context, message). When it does, the qQ term bounds a fresh randomizer meeting one of
+its earlier queries; it does not correspond to a known attack. At q = 2^34 that bound is about
+Q / 2^94 + 2^−60. The proofs stop at the first
 message-counter search, where the signer would retry; that search fails with probability below
 2^−8,192. For U keys, a model that draws each key’s hash outputs independently gives
 U(13Q + 3,441) / 2^130 + U(U − 1) / 2^128 with the ideal randomizer.

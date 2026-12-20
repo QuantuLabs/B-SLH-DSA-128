@@ -332,7 +332,8 @@ A context is an application-supplied byte string that separates signature uses. 
   with about 15,000 such messages signed, a forgery costs about 2^68 evaluations in all, against 2^75 for SLH-DSA-SHA2-128s (computed with the formula of section 3). With hedged signing, a
   leaked SK.prf predicts nothing while `rand` stays secret.
 - A random source that fails, even to a constant value, leaves hedged signing as strong as deterministic
-  signing. Section 9.6 proves the deterministic bound for any fixed `rand`.
+  signing. Section 9.6 proves the deterministic bound for any fixed `rand`, and for hedged signing when
+  no message is signed twice.
 - Signing the same message twice in hedged mode normally produces different signature bytes (section 10).
 
 ### 8.2 Fault checks
@@ -522,12 +523,14 @@ Machine-checked, for every hash function unless stated:
 - with probability 1, every signature returned by the full specification game matches the signer output and is accepted by the specification verifier and, when the message fits a Rust slice, by the translated Rust verifier;
 - with both search limits at 2^32 attempts, WOTS+C search failure has probability at most 2^−16348. The probability of a win or search failure is at most (13Q + 3441)·2^−130 + 2^−8157. The game signer refuses a message when its counter runs out; SPEC moves to the next `outer`;
 - with a fresh uniform R on every signing query, repeats included, the bound at q ≤ 2^34 is
-  (9Q + 3441)·2^−130 + qQ·2^−128 + q(q − 1)·2^−129;
+  (9Q + 3441)·2^−130 + qQ·2^−128 + q(q − 1)·2^−129. When the adversary never asks twice for the same
+  (context, message), on any path of its queries, the winning probability is that of the base game, at
+  most (13Q + 3441)·2^−130;
 - with the randomiser of SPEC, HMAC-SHA-256 keyed by a uniform and independent SK.prf whose two hash
   calls go to the oracle, at `outer` = 0 and q ≤ 2^34: (17Q + 3441)·2^−130 + q(q − 1)·2^−257 for
-  deterministic signing and for any fixed `rand`, and (13Q + 3441)·2^−130 + qQ·2^−128 +
-  q(q − 1)·2^−128 + q(q − 1)·2^−257 for hedged signing. The qQ term bounds a fresh randomiser meeting
-  an earlier adversary query, which matters when one message is signed many times; at q = 2^34 it
+  deterministic signing, for any fixed `rand`, and for hedged signing when no (context, message) is
+  asked twice; (13Q + 3441)·2^−130 + qQ·2^−128 + q(q − 1)·2^−128 + q(q − 1)·2^−257 for hedged signing
+  with repeats. The qQ term bounds a fresh randomiser meeting an earlier adversary query; at q = 2^34 it
   brings the coefficient of Q to about 2^−94;
 - for U keys, in a model that draws each key's hash outputs independently and shares the oracle
   during the attack, with the cached uniform R above and at most 2^34 signing queries per key:
