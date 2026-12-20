@@ -10,7 +10,7 @@ use litesvm::LiteSVM;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use b_slh_dsa_128::sets::ALL;
-use b_slh_dsa_128_sign::Signer as FvSigner;
+use b_slh_dsa_128_sign::Signer as BSlhSigner;
 use solana_account::Account;
 use solana_address::Address;
 use solana_hash::Hash;
@@ -30,7 +30,7 @@ use std::{
 
 const MAX_WIRE: u64 = 4096;
 const CASES: usize = 8;
-const CTX: &[u8; 16] = b"b-slh-dsa-128-local";
+const CTX: &[u8; 16] = b"b-slh-dsa-128-vm";
 /// Context of the signature verified from an account, as in the bench.
 const CTX255: [u8; 255] = [0xc5; 255];
 const STAGED_LAMPORTS: u64 = 1_000_000_000;
@@ -130,8 +130,8 @@ fn message(i: usize) -> [u8; 32] {
     Sha256::digest((i as u64).to_le_bytes()).into()
 }
 
-fn ix_data(set: u8, ctx: &[u8], pk: &[u8; 32], msg: &[u8; 32], sig: &[u8]) -> Vec<u8> {
-    [&[set, ctx.len() as u8][..], ctx, pk, msg, sig].concat()
+fn ix_data(ctx: &[u8], pk: &[u8; 32], msg: &[u8; 32], sig: &[u8]) -> Vec<u8> {
+    [&[ctx.len() as u8][..], ctx, pk, msg, sig].concat()
 }
 
 fn median(mut v: Vec<u64>) -> u64 {
@@ -163,7 +163,7 @@ fn sign(file: &str, names: &[String]) {
         .filter(|(_, (n, _))| names.is_empty() || names.iter().any(|x| x == n))
         .map(|(id, &(name, p))| {
             let id = id as u8;
-            let signer = FvSigner::new(p, [id + 1; 16], [id + 0x11; 16], [id + 0x21; 16]);
+            let signer = BSlhSigner::new(p, [id + 1; 16], [id + 0x11; 16], [id + 0x21; 16]);
             let seed: [u8; 16] = signer.public_key()[..16].try_into().expect("seed");
             let cases: Vec<Value> = (0..CASES)
                 .map(|i| {
@@ -177,7 +177,7 @@ fn sign(file: &str, names: &[String]) {
                 "owner": Address::default().to_string(), "executable": false, "rentEpoch": 0, "space": sig.len()}});
             std::fs::write(dir.join(format!("{name}.json")), dump.to_string()).expect("write staged account");
             let staged = json!({"ctx": CTX255.to_vec(), "msg": message(0), "sig": sig, "account": account.to_string()});
-            json!({"set": name, "id": id, "pk": signer.public_key(), "cases": cases, "staged": staged})
+            json!({"set": name, "pk": signer.public_key(), "cases": cases, "staged": staged})
         })
         .collect();
     std::fs::write(file, Value::from(sets).to_string()).expect("write signatures");
@@ -207,19 +207,17 @@ fn send(url: &str, payer: &str, program: &str, elf_path: &str, file: &str) {
     let mut failures = 0;
     let (mut summary, mut extra, mut staged) = (Vec::new(), Vec::new(), Vec::new());
     let custom1 = json!(TransactionError::InstructionError(0, InstructionError::Custom(1)));
-    let bad_data = json!(TransactionError::InstructionError(0, InstructionError::InvalidInstructionData));
     record(&json!({"validator": version, "rpc": url, "program": program.to_string(), "elf_bytes": elf.len(), "elf_sha256": elf_sha256}));
 
     for set in &sets {
         let name = set["set"].as_str().expect("set name");
-        let id = u(&set["id"]) as u8;
         let pk: [u8; 32] = serde_json::from_value(set["pk"].clone()).expect("public key");
         let mut rows = Vec::new();
         for (i, case) in set["cases"].as_array().expect("cases").iter().enumerate() {
             let ctx: Vec<u8> = serde_json::from_value(case["ctx"].clone()).expect("context");
             let msg: [u8; 32] = serde_json::from_value(case["msg"].clone()).expect("message");
             let sig: Vec<u8> = serde_json::from_value(case["sig"].clone()).expect("signature");
-            let mut row = l.run(&ix_data(id, &ctx, &pk, &msg, &sig), vec![], config);
+            let mut row = l.run(&ix_data(&ctx, &pk, &msg, &sig), vec![], config);
             let fits = u(&row["tx_bytes"]) <= MAX_WIRE;
             let bench_cu = bench.iter().find(|r| ctx.is_empty() && r["set"] == json!(name) && r["case"] == json!(i)).map(|r| r["cu"].clone());
             let ok = if fits {
@@ -246,7 +244,7 @@ fn send(url: &str, payer: &str, program: &str, elf_path: &str, file: &str) {
         let account: Address = st["account"].as_str().expect("account").parse().expect("account address");
         let stage = Account { lamports: STAGED_LAMPORTS, data: sig.clone(), owner: Address::default(), executable: false, rent_epoch: 0 };
         l.svm.set_account(account, stage).expect("stage");
-        let r = l.run(&ix_data(id, &ctx, &pk, &msg, &[]), vec![AccountMeta::new_readonly(account, false)], config);
+        let r = l.run(&ix_data(&ctx, &pk, &msg, &[]), vec![AccountMeta::new_readonly(account, false)], config);
         let bench_cu = bench.iter().find(|b| b["set"] == json!(name) && b["case"] == json!("staged_ctx255")).map(|b| b["cu"].clone());
         let c = &r["chain"];
         let ok = confirmed(c) && r["litesvm"]["err"].is_null() && c["cu"] == r["litesvm"]["cu"]
@@ -267,13 +265,12 @@ fn send(url: &str, payer: &str, program: &str, elf_path: &str, file: &str) {
         flipped[sig.len() / 2] ^= 1;
         let mut wrong_pk = pk;
         wrong_pk[31] ^= 1;
-        let good = ix_data(id, b"", &pk, msg, sig);
+        let good = ix_data(b"", &pk, msg, sig);
         let negatives = [
-            ("flipped_byte", ix_data(id, b"", &pk, msg, &flipped), &custom1),
-            ("wrong_message", ix_data(id, b"", &pk, &message(CASES), sig), &custom1),
-            ("wrong_public_key", ix_data(id, b"", &wrong_pk, msg, sig), &custom1),
-            ("unknown_set", ix_data(ALL.len() as u8, b"", &pk, msg, sig), &bad_data),
-            ("truncated_signature", ix_data(id, b"", &pk, msg, &sig[..sig.len() - 16]), &custom1),
+            ("flipped_byte", ix_data(b"", &pk, msg, &flipped), &custom1),
+            ("wrong_message", ix_data(b"", &pk, &message(CASES), sig), &custom1),
+            ("wrong_public_key", ix_data(b"", &wrong_pk, msg, sig), &custom1),
+            ("truncated_signature", ix_data(b"", &pk, msg, &sig[..sig.len() - 16]), &custom1),
         ];
         for (case, data, expected) in negatives {
             let r = l.run(&data, vec![], config);

@@ -22,7 +22,7 @@ SIGNERS = {  # SIMD-0759 typed signer: scheme (1) + bump (1) + public key + sign
     "ML-DSA-44": 1 + 1 + 1312 + 2420,
     "SLH-DSA-128s": 1 + 1 + 32 + 7856,
     "Falcon-512": 1 + 1 + 897 + 666,
-    "B34_37C": 1 + 1 + 32 + 3692,
+    "B_SLH_DSA_128": 1 + 1 + 32 + 3692,
 }
 ANZA = {"ML-DSA-44": 21_000, "SLH-DSA-128s": 11_000, "Falcon-512": 18_400}
 
@@ -48,7 +48,7 @@ def anza_model():
         tps = DATA_SHREDS * payload / b / SLOT_S
         a = ANZA.get(name)
         print(f"| {name} | {b:,} | {tps:,.0f} | {a:,} | {tps / a:.3f} |" if a else f"| {name} | {b:,} | {tps:,.0f} | | |")
-    b, ml = SIGNERS["B34_37C"] + V1_TRANSFER_MESSAGE, SIGNERS["ML-DSA-44"] + V1_TRANSFER_MESSAGE
+    b, ml = SIGNERS["B_SLH_DSA_128"] + V1_TRANSFER_MESSAGE, SIGNERS["ML-DSA-44"] + V1_TRANSFER_MESSAGE
     print(f"\nFalcon-512: the run of 2026-12-01 also signed shreds with Falcon-512; the row assumes each data shred carried"
           f" a 666-B signature instead of 64 B, leaving {SHRED_PAYLOAD - 602} B of entries per shred.")
     print(f"Scaled from Anza's ML-DSA-44 ceiling by bytes: {ANZA['ML-DSA-44']:,} x {ml:,} / {b:,} = "
@@ -86,7 +86,7 @@ def published_local(rs):
     ops = ("sol", "transfer", "transfer_checked", "t22_transfer", "t22_transfer_checked", "t22_fee", "t22_hook", "t22_memo")
     local = []
     for op in ops:
-        sample = [r for r in rs if r.get("set") == "B34_37C" and r.get("op") == op]
+        sample = [r for r in rs if r.get("set") == "B_SLH_DSA_128" and r.get("op") == op]
         summaries = [r for r in sample if r.get("summary") == "transfer"]
         if len(summaries) != 1 or not positive(summaries[0].get("cases")):
             raise ValueError(f"transfer {op}: missing or empty summary")
@@ -102,7 +102,7 @@ def published_local(rs):
                 or med([c.get("cu") for c in cases]) != summary.get("cu_median") or rows_b != {summary.get("tx_bytes")}):
             raise ValueError(f"transfer {op}: summary disagrees with its cases")
         local.append(summary)
-    print("## B34_37C, localnet.jsonl (upper medians, independent writable accounts)\n")
+    print("## B_SLH_DSA_128, localnet.jsonl (upper medians, independent writable accounts)\n")
     print("| Transfer | Bytes | Compute units | Cost units | Per block, 50M | Per second | Per block, 100M | Per second |")
     print("| --- | --- | --- | --- | --- | --- | --- | --- |")
     names = {"sol": "SOL", "transfer": "SPL Token `Transfer`", "transfer_checked": "SPL Token `TransferChecked`"}
@@ -123,13 +123,13 @@ def published_devnet(rs):
     required["ata_2tx", "transfer_checked"] = [1, 3, 5, 7, 9]
     samples = {}
     for (group, op), cases in required.items():
-        sample = [r for r in rs if r.get("what") == group and r.get("op") == op and r.get("set") == "B34_37C"]
+        sample = [r for r in rs if r.get("what") == group and r.get("op") == op and r.get("set") == "B_SLH_DSA_128"]
         if sorted(r.get("case", -1) for r in sample) != cases or any(r.get("err", True) is not None for r in sample):
             raise ValueError(f"{group} {op}: missing, duplicate or failed cases")
         if not all(positive(r.get("cost_units")) for r in sample):
             raise ValueError(f"{group} {op}: expected positive cost units")
         samples[group, op] = sample
-    print("\nB34_37C, devnet.jsonl (upper medians by sample and operation):")
+    print("\nB_SLH_DSA_128, devnet.jsonl (upper medians by sample and operation):")
     for r in rs:
         if "oversized" in r:
             print(f"{r['oversized']} + account creation: {rpc_outcome(r['rpc'])}")
@@ -152,7 +152,7 @@ def published():
                     raise ValueError(f"failed capture: {reason}")
             show(rs)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-            print(f"{path}: B34_37C published results unavailable: {e}", file=sys.stderr)
+            print(f"{path}: B_SLH_DSA_128 published results unavailable: {e}", file=sys.stderr)
             ok = False
     return ok
 
