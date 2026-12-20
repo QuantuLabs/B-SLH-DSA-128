@@ -80,20 +80,21 @@ the following properties.
 
 ## 3. The bound, term by term
 
-After q signing operations under one key, a forgery through the FORS+C layer succeeds per evaluation with
-probability ([Security](SPEC.md#security))
+For one key, draw a FORS instance and its k leaf indices independently and uniformly q times. Averaged
+over these draws, the probability of the [FORS+C event](SPEC.md#security) per evaluation is
 
     ε(q) = 2^−z · Σ_{g ≥ 1} Bin(g; q, 2^−h) · (1 − (1 − 2^−a)^g)^k
 
-- `Bin(g; q, 2^−h)` is the chance that exactly g of the q signatures used the FORS instance that the forged
+- `Bin(g; q, 2^−h)` is the chance that exactly g of the q draws used the FORS instance that the forged
   digest selects, one of 2^h;
 - `(1 − (1 − 2^−a)^g)^k` is the chance that each of the k indices of the forged digest, one per FORS tree of
-  2^a leaves, was revealed by one of those g signatures;
+  2^a leaves, was revealed by one of those g draws;
 - `2^−z` is the chance that the z designated bits of the forged digest are zero, as the verifier requires.
 
 The sum is the formula of the SPHINCS+ specification (§9.3.3), multiplied by the factor 2^−z of FORS+C
 ([REFERENCES](REFERENCES.md#the-sphincs-signature-framework)). The Lean development proves that it is the
-exact average probability of the event over uniform transcripts (section 9.6).
+exact average probability of the event over uniform transcripts (section 9.6). The estimate uses the
+full budget Q for q. A deployment counts every computation of R, even when it reveals no new indices.
 
 | | B34_37C | B32_37 |
 | --- | --- | --- |
@@ -103,7 +104,8 @@ exact average probability of the event over uniform transcripts (section 9.6).
 | k, a | 8, 15 | 8, 15 |
 | z | 19 | 19 |
 
-Q / 2^h, k, a and z are equal, so the two sets have the same terms (computed, log2 of each factor):
+The two sets have the same Q / 2^h, k, a and z, so their Poisson terms coincide. Their binomial terms
+agree to the precision shown below (computed, log2 of each factor).
 
 | g | Bin(g; Q, 2^−h) | (1 − (1 − 2^−a)^g)^k | Term, with 2^−19 |
 | --- | ---: | ---: | ---: |
@@ -135,10 +137,10 @@ The other routes each succeed with probability at most 2^−128 per evaluation:
 - a forgery on a folded top (section 5.6), which needs a second preimage of the WOTS+C digest or inside a
   tree.
 
-The WOTS+C target T = 136 makes the 32 base-16 digits of a digest sum to 344. Of the 2^128 digit vectors,
-2^110.09 are accepted (computed), so the signer's counter search takes 2^17.91 attempts on average, and
-the 2^32 counters of each WOTS key hold about 17,400 valid ones, above the 2^8 that SPEC requires
-([Signing](SPEC.md#signing)).
+At T = 136 remaining chain steps, the 32 base-16 digits sum to 344. About 2^110.09 of the 2^128 digit
+vectors are accepted (computed). Without a limit the search would take about 2^17.91 attempts on
+average. Among the 2^32 counters per WOTS key the expected number of valid counters is about 17,400,
+above the required minimum of 2^8 ([Signing](SPEC.md#signing)).
 
 ## 4. Past the budget
 
@@ -170,12 +172,13 @@ gives ε(2q) ≤ 2^k · ε(q). Near the budget the loss is smaller: 3.8 bits for
    device, process and copy. Repeated requests, signatures never published, operations stopped by a failed
    check, cancelled or crashed, and test signatures all count. Restoring or copying a key does not reset
    the count.
-2. Where an exact count is impossible, count an upper bound: for each holder, its highest signing rate
-   times the time it holds the key, summed over the holders.
+2. Where an exact count is impossible, use an upper bound. For each holder, multiply its maximum rate of
+   computing R by the time it holds the key and sum over all holders.
 3. Retire the key before the count or the bound reaches Q: generate a new key and move the authority of the
    old one to it.
 
-One way to count exactly across crashes is to store the incremented count durably before computing R.
+Another upper bound is to reserve one unit durably before each computation of R, including each new
+`outer` within a call. A crash can leave a reservation unused. It still counts.
 
 A verifier cannot see the count. A forgery made after overuse looks like a genuine signature, and no
 signature reveals how many came before it ([REFERENCES](REFERENCES.md#overuse-of-the-cap)). An onchain
@@ -391,9 +394,9 @@ No proof covers several users: the Lean bound is for one user (section 9.6).
 `R = Trunc16(HMAC-SHA-256(SK.prf, rand ∥ outer ∥ 0x00 ∥ len(ctx) ∥ ctx ∥ M))`
 ([Randomiser](SPEC.md#randomiser)).
 
-- Hedged signing is the default. The signer crate draws a fresh 16-byte `rand` from the operating system
-  for each operation (`sign(ctx, msg, None)`), and returns an error, with no signature, if the source
-  fails. `rand` is never stored or released.
+- Hedged signing is the default. On each call to `sign(ctx, msg, None)` the signer requests 16 fresh bytes
+  for `rand` from the operating system. If the source fails, it returns an error and no signature.
+  `rand` is never stored or released.
 - Deterministic signing, `rand = PK.seed` passed explicitly, exists for known-answer tests and for devices
   without a random source.
 - SK.prf must be protected like SK.seed. With deterministic signing, SK.prf alone predicts the FORS
@@ -404,7 +407,7 @@ No proof covers several users: the Lean bound is for one user (section 9.6).
   leaked SK.prf predicts nothing while `rand` stays secret.
 - A random source that fails, even to a constant value, leaves hedged signing as strong as deterministic
   signing.
-- Hedged signing gives a new valid signature each time a message is signed (section 10).
+- Signing the same message twice in hedged mode normally produces different signature bytes (section 10).
 
 ### 8.2 Fault checks
 
@@ -432,7 +435,7 @@ For every signature, the signer must:
 
 1. compute P_0 a second time from SK.seed, sharing no intermediate value with the first computation, and
    compare;
-2. compute P_1 a second time in the same way, and compare;
+2. when d = 2, repeat the same check for P_1;
 3. after each counter search, recompute the WOTS+C digest for every counter from 0 to the one found, and
    check that it is the first that meets the sum;
 4. verify the finished signature;
@@ -558,9 +561,10 @@ Machine-checked, for every hash function unless stated:
   valid set yields a collision of the two binding inputs or a second preimage of PK.root (a deterministic
   statement, with no probability);
 - WOTS+C: two accepted digit vectors, one at most the other on every digit, are equal;
-- trees: two different nodes or paths that climb to the same node or folded top contain a hash collision,
-  for any schedule of arities; two different FORS signatures of one digest and instance that give the same
-  P_0 contain a collision;
+- two different well-formed openings at the same position in the same tree, with correctly sized paths
+  for the same arity schedule, contain a hash collision if they reach the same node or folded top.
+  Two different well-formed FORS signatures for one digest and one instance that give the same P_0
+  also contain a collision;
 - the number of hash calls of an accepting verification, the signature size, and completeness of the
   specified signer given the outcome of its counter searches;
 - forgery extraction: an accepted signature not produced by the signer yields a same-address collision
@@ -575,19 +579,20 @@ Machine-checked, for every hash function unless stated:
   oracle, the public key comes from the real WOTS+C counter searches and the signer draws a uniform R per
   new (context, message) and runs the real message-counter search, an adversary with Q hash queries and
   q signing queries outputs a new accepted (context, message, signature) triple with probability at most
-  (3Q + 2·hashCalls)·2^−128 + (Q + 1)·ε(q). For B34_37C at q ≤ 2^34 this is at most (13Q + 3441)·2^−130,
-  about 126.3 bits per hash query proved in this model, against about 127.8 estimated for the best known
-  attack (section 1); B32_37 has 3409 in place of 3441, at q ≤ 2^32;
+  (3Q + 2·hashCalls)·2^−128 + (Q + 1)·ε(q). For B34_37C at q ≤ 2^34 (about 17.2 billion), this is at most
+  (13Q + 3441)·2^−130, about 126.3 bits per hash query proved in this model, against about 127.8 estimated
+  for the best known attack (section 1). B32_37 has 3409 in place of 3441 at q ≤ 2^32 (about 4.3 billion);
 - the same bound for the Rust verifier, one theorem per set: in the game where the translated Rust
   verifier decides whether the adversary wins, the probability is again at most (13Q + 3441)·2^−130 for
   B34_37C and (13Q + 3409)·2^−130 for B32_37;
-- that the game is not vacuous: with probability 1, every signature its signer returns is the specified
-  signature and is accepted;
-- the counter searches, run up to 2^32 (about 4.3 billion) attempts: a WOTS+C search fails with probability
-  at most 2^−16348, and the probability that the adversary wins or that any counter search fails is at most
-  (13Q + 3441)·2^−130 + 2^−8157 for B34_37C ((13Q + 3409)·2^−130 + 2^−8159 for B32_37). This covers the
-  game's signer, which refuses a message whose message counter runs out where SPEC moves to the next
-  `outer`.
+- with probability 1, every signature returned in the full specification game matches the specified
+  signer's output and is accepted by `Fv.verify`. For both named sets the translated Rust verifier also
+  accepts it when the signed message fits in a Rust slice;
+- with both search limits set to 2^32 (about 4.3 billion) attempts in the full specification game,
+  the probability that any WOTS+C search fails is at most 2^−16348. The probability of a win or any
+  search failure is at most (13Q + 3441)·2^−130 + 2^−8157 for B34_37C and (13Q + 3409)·2^−130 + 2^−8159
+  for B32_37. The game's signer refuses a message when its counter runs out, where SPEC moves to the
+  next `outer`.
 
 Not machine-checked:
 
@@ -607,9 +612,9 @@ Not machine-checked:
   for the parameters of SLH-DSA. No reduction covers this scheme; the Lean bound (section 9.6) holds in the
   random-oracle model, for one key, with an ideal randomiser.
 - No proof in the quantum random-oracle model, and none for several users.
-- No unique signatures. Hedged signing gives a new valid signature each time a message is signed, so
-  replay protection must rest on a nonce or a sequence number in the signed message, never on the
-  signature bytes. Against anyone without the key, unforgeability is strong: the bound of section 9.6
+- No unique signatures. Hedged signatures on the same message can differ or repeat. Replay protection
+  must rest on a nonce or a sequence number in the signed message, never on the signature bytes.
+  Against anyone without the key, unforgeability is strong: the bound of section 9.6
   counts a new signature of an already signed message as a forgery.
 - No message binding beyond about 2^64 hash calls: the owner of a key can make one signature valid for two
   messages through a collision on a 16-byte node, as with SLH-DSA-SHA2-128s (FIPS 205 §11,

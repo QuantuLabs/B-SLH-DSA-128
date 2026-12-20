@@ -105,14 +105,15 @@ the choices not taken with their reasons.
 
 ## Signature budget
 
-The budget counts every signing operation of a key on every device: published signatures, repeats,
-signatures never published and failed operations. 2^34 (about 17.2 billion) is 136 signatures per
-second for 4 years; 2^32 (about 4.3 billion) is 34 per second for 4 years. Neither a verifier nor a
-program can see the count, and a forgery made after overuse looks like a genuine signature. Past the
-budget security falls gradually: about 126.4 bits at twice the budget, 122.5 at four times and 111.5 at
-sixteen times (computed). A deployment counts signing operations, or bounds them by the highest signing
-rate times the time it holds the key, and retires the key before the count reaches the budget: it
-generates a new key and moves its authority to it. The rule is in
+The budget counts every computation of the randomiser `R` with a key, on every device: published
+signatures, repeats, signatures never published and failed operations. 2^34 (about 17.2 billion) is 136
+signing operations per second for 4 years; 2^32 (about 4.3 billion) is 34 per second for 4 years.
+Neither a verifier nor a program can see the count, and a forgery made after overuse looks like a
+genuine signature. Past the budget security falls gradually: about 126.4 bits at twice the budget, 122.5
+at four times and 111.5 at sixteen times (computed). A deployment records each computation of `R`
+durably before making it (a unit a crash leaves unused still counts), or bounds the count by each
+holder's highest signing rate times the time it holds the key, and moves the key's authority to a new
+key before the count or the bound reaches the budget. The rule is in
 [Signature budget](docs/SPEC.md#signature-budget).
 
 ## Throughput on Solana
@@ -194,8 +195,9 @@ The verifier crate (`verify/`, package `slh-dsa-fv`) is `no_std` and allocates n
 signature it makes the fixed number of SHA-256 calls of its set; a rejected one may stop earlier. The
 program (`program/`) verifies one signature per instruction
 ([Solana program](docs/SPEC.md#solana-program-informative)). A program that stores keys records the set
-with each key and checks it. Hedged signing gives a new signature at each call, so replay protection
-belongs in the signed message (a nonce), never in the signature bytes.
+with each key and checks it. Hedged signing of one message twice normally gives two different
+signatures, but not always, so replay protection belongs in the signed message (a nonce), never in the
+signature bytes.
 
 ## Build, test, measure
 
@@ -236,15 +238,20 @@ only from the same paths with the same toolchain; its size and compute units do 
 ## Lean proofs
 
 `proofs/` holds a Lean 4 development, rebuilt and checked by `python3 proofs/scripts/check.py`. It
-transcribes verification as an executable specification, replayed on the test vectors, and proves for
-every hash function that hash inputs never repeat within a key, that chains, trees, FORS openings and
-the parameter binding bind their values, and that the specified signer is complete. The Rust verifier,
+transcribes verification as an executable specification and replays it on the test vectors. For a fixed
+seed and a valid parameter set, distinct in-domain (address, payload) pairs give distinct hash inputs.
+For every hash function, the proofs establish binding for chains, trees, FORS openings and parameter
+sets, and completeness of the specified signer given successful counter searches. The Rust verifier,
 translated to Lean by [Charon](docs/REFERENCES.md#charon) and [Aeneas](docs/REFERENCES.md#aeneas),
 never panics, and with B34_37C or B32_37 it returns exactly the specification's result, on every input.
 In a game where SHA-256 is a random oracle, an adversary with Q hash queries and at most 2^34 (about
 17.2 billion) signing queries outputs a new B34_37C (context, message, signature) triple that this Rust
-verifier accepts with probability at most (13Q + 3441)/2^130, about 126.3 bits. The game's own
-signatures are accepted, and counting a failed counter search against the scheme adds at most 2^−8157.
+verifier accepts with probability at most (13Q + 3441)/2^130, about 126.3 bits.
+
+The specification verifier accepts every signature the game's signer returns. The translated Rust
+verifier does too when the signed message fits in a Rust slice. In the full specification game with
+both search limits set to 2^32 (about 4.3 billion) attempts, the probability of a win or any search
+failure is at most (13Q + 3441)/2^130 + 2^−8157.
 [LEAN.md](LEAN.md) states each theorem, what the proofs trust (the Lean kernel, the translation, a model
 of the SHA-256 syscall) and what they leave out: several keys, quantum adversaries, SHA-256's own
 structure, HMAC-SHA-256, and hedged signing of one message twice.
