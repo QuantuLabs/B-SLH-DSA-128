@@ -19,17 +19,17 @@ verification:
    (about 18 billion billion). The budget is 2^34 (about 17.2 billion) or
    2^32 (about 4.3 billion). The hypertree has 1 or 2 layers instead of 7.
 2. **WOTS+C** (SPHINCS+C, ePrint 2022/778). There are no checksum chains. The
-   signer searches a counter until the digits of the signed digest sum to a
-   fixed target T, which sets how many chain steps the verifier walks. Every
-   verification makes the same number of hash calls.
+   signer searches for a counter that leaves T chain steps for the verifier.
+   The digest digits sum to l·(w − 1) − T, or 344 for both named sets. Every
+   accepting verification for a given set makes the same number of hash calls.
 3. **FORS+C** (same paper, generalised). The signer searches a counter until z
    bits of the message digest are zero. This proof of work replaces part of the
    few-time security and removes FORS trees from the signature.
 4. **Compact hash inputs and mixed-arity trees.** A hash input carries a
    12-byte address and no padding block. The lower levels of a Merkle tree may
    group four children instead of two. On Solana a hash call costs 85 compute
-   units plus half a unit per byte, so one call over four children costs less
-   than two calls over two, for 16 more signature bytes per quaternary level.
+   units plus `max(10, ⌊bytes/2⌋)` per input slice. One call over four children
+   costs less than two calls over two, for 16 more signature bytes per level.
 5. **Folded tree tops.** The roots of the FORS trees and of the lower
    hypertree layer are never computed. The WOTS key above signs the two
    children of each of those roots.
@@ -61,8 +61,9 @@ capitals.
 - Bit strings are read most significant bit first: bit 0 of a byte string is
   the top bit of its first byte. `bits(x, o, m)` is the integer whose binary
   digits, most significant first, are bits o to o + m − 1 of x.
-- SHA-256 is the hash function of FIPS 180-4. HMAC-SHA-256 is HMAC (FIPS 198-1)
-  with SHA-256.
+- SHA-256 is the hash function of FIPS 180-4. Each complete SHA-256 input
+  MUST be shorter than 2^64 bits, including all prefixes and suffixes. This
+  also applies to the inner and outer hashes of HMAC-SHA-256 (FIPS 198-1).
 - `PK.seed′` is the bound seed of a key and `ENC` the encoding of its parameter
   set (see "Parameter binding").
 
@@ -129,10 +130,11 @@ binary.
 
 ## Hashing
 
-Every hash is one SHA-256 call over
+After parameter binding, each hash is one SHA-256 call over
 
     PK.seed′ (16) ∥ ADRS (12) ∥ payload
 
+The prefix is a logical concatenation and may span several input slices.
 `PK.seed′` is the bound seed of the key (see "Parameter binding"). `PK.seed`
 itself enters only that derivation, the public key and, with deterministic
 signing, the randomiser (see "Randomiser"). There is no 64-byte padding block:
@@ -194,7 +196,8 @@ ADRS(9) is the type-9 address with index 1, the format number of this
 specification, and every other field zero. In hexadecimal:
 `09 00 00 00 00 00 01 00 00 00 00 00`.
 
-ENC is 13 bytes and encodes every parameter, one byte each, in this order:
+ENC is 13 bytes. In the order below, each field takes one byte except T,
+which takes two.
 
 | Byte | Field |
 | --- | --- |
@@ -213,8 +216,9 @@ ENC is 13 bytes and encodes every parameter, one byte each, in this order:
 
 - Under the limits of "Parameters", every field fits its bytes, and two valid
   parameter sets that differ in any field have different encodings.
-- A key therefore shares no hash input with the same seeds under another set,
-  except the randomiser input of deterministic signing (see "Randomiser").
+- For the same `PK.seed` under two distinct valid sets, the bound seeds differ
+  unless the binding inputs collide under the truncated hash. When the bound
+  seeds differ, the two sets share no verification hash input.
 - A signature valid under one set is not valid under another, except with the
   probability of a preimage of `PK.root` or of a collision of the two sets'
   inputs `PK.seed ∥ ADRS(9) ∥ ENC` under the truncated hash.
@@ -238,9 +242,9 @@ key: `SK.seed (16) ∥ SK.prf (16) ∥ PK.seed (16)`, plus the parameter set.
   `hash(type 7, SK.seed)` and ends after w − 1 chain steps, at positions
   `0 … w − 2`, and the leaf is `hash(type 1, the l chain ends)`. Its nodes are
   type-2 hashes.
-- The same three values used under two sets give two unrelated keys. Only
-  deterministic signing computes the same `R` under both for the same `ctx`
-  and `M` (see "Randomiser").
+- Even with the same three seeds, each set derives its own `PK.seed′` as in
+  "Parameter binding". Deterministic signing gives the same `R` for the same
+  `outer`, `ctx` and `M` under both sets (see "Randomiser").
 
 ## Signature
 
@@ -308,10 +312,10 @@ of the key.
    which form `P_0`. Output the secret value at `x_i` with its siblings.
 3. For each layer j: chain i of key `g_j` starts at `hash(type 7, SK.seed)`,
    and the leaves of the tree `tree_j` are computed as for `PK.root`. Find the
-   **smallest** counter, from 0, whose WOTS+C digest of `P_j` meets the sum.
-   Output it, then the chain values at positions `c_i`, then the siblings of
-   `leaf_j`. When j < d − 1, build the tree `tree_j` up to the two children of
-   its root, which form `P_{j+1}`.
+   **smallest** counter from 0 whose WOTS+C digest of `P_j` satisfies
+   `Σ_i (w − 1 − c_i) = T` as in Verification step 3. Output the counter, the
+   chain values at positions `c_i` and the siblings of `leaf_j`. When j < d − 1,
+   build `tree_j` up to the two children of its root, which form `P_{j+1}`.
 
 Before it releases the signature, the signer performs the checks of "Signer
 integrity".
@@ -329,28 +333,27 @@ over `ctr` fails for one `R` with probability below 2^−369; the signer then
 changes `R`, which opens no secret. The WOTS+C counter has no such escape: a
 signer that finds no counter in 0 … 2^32 − 1 fails.
 
-A parameter set chosen for signing MUST make that failure negligible: its
-expected number of valid WOTS+C counters per key, 2^32 divided by the expected
-cost of the search, is at least 2^8, which bounds the search of a set at 2^24
-attempts. This is a condition on the choice of a set, separate from
-validity: a valid set can fail it, and a verifier does not check it. B34_37C
-expects about 2^17.9 attempts per counter and B32_37 the same.
+Let p be the probability that a uniform WOTS+C digest meets the sum. A set
+chosen for signing MUST have at least 2^8 valid counters per WOTS key in
+expectation (`2^32 · p ≥ 2^8`). Equivalently, the mean number of attempts
+without a search limit is `1/p ≤ 2^24`. The actual limit is 2^32 attempts.
+For both named sets the mean is about 2^17.9. This condition is separate
+from parameter validity and the verifier does not check it.
 
 ### Randomiser
 
     R = Trunc16(HMAC-SHA-256(SK.prf, rand (16) ∥ outer (4) ∥ 0x00 ∥ len(ctx) (1) ∥ ctx ∥ M))
 
-- **Hedged signing.** `rand` is 16 bytes drawn from an approved random bit
-  generator for each signing operation. It is never stored or released. A
-  signer SHOULD sign hedged by default.
+- **Hedged signing.** The signer requests 16 fresh bytes for `rand` from an
+  approved random bit generator on each call. Repeated messages normally
+  give different signatures, but the bytes can repeat. The signer never
+  stores or releases `rand` and SHOULD sign hedged by default.
 - **Deterministic signing.** `rand = PK.seed`, as in FIPS 205. A signer MAY
   offer it for known-answer tests and for devices without a random source.
-  The randomiser input then holds the raw `PK.seed` and nothing that depends
-  on the parameter set, so keys that share the three seeds under two sets
-  compute the same `R` for the same `ctx` and `M`. This is harmless: `R` is
-  public and only randomises the message digest, whose input starts with the
-  set's `PK.seed′` and holds `PK.root`, so the two digests and every later
-  hash still differ. Keys generated as "Keys" requires share no seeds anyway.
+  The randomiser input contains no parameter of the set. With the same three
+  seeds, `outer`, `ctx` and `M`, two sets therefore give the same `R`. When
+  their bound seeds differ, the `PK.seed′` prefix distinguishes the message
+  digest inputs and all subsequent hash inputs.
 - `SK.prf` MUST be protected like `SK.seed`. With deterministic signing,
   `SK.prf` alone predicts the FORS instance and the FORS indices of any
   message, so its holder can choose messages that reuse one FORS instance, and
@@ -437,7 +440,8 @@ number of signing operations of a key stays at or below Q.
 
 - The count is the number of randomisers `R` computed with the key's `SK.prf`
   (Signing, step 1). It covers every device, process and copy holding the key.
-  Restoring or copying a key does not reset it.
+  Each new `outer` in the same call counts separately. Restoring or copying
+  a key does not reset the count.
 - Every computed `R` counts, whatever follows:
   - a returned signature;
   - a repeat of an earlier request (same message, hedged or deterministic);
@@ -446,9 +450,10 @@ number of signing operations of a key stays at or below Q.
   - a test signature made with the key.
 - Not counted: verifications, key generation, and requests rejected before
   step 1 (a context longer than 255 bytes).
-- A deployment that cannot count exactly MUST count an upper bound: for each
-  holder, its highest signing rate times the time it holds the key, summed over
-  the holders.
+- A deployment that cannot count exactly MUST count an upper bound. It can
+  reserve a unit durably before each computation of `R` and charge unused
+  reservations even after a crash. It can also sum, over all holders, each
+  holder's maximum rate of computing `R` times the time it holds the key.
 - A key MUST be retired before its count, or its bound, reaches Q.
 
 (informative) At 10 signing operations per second a key reaches 2^32 (about

@@ -105,14 +105,15 @@ the choices not taken with their reasons.
 
 ## Signature budget
 
-The budget counts every signing operation of a key on every device: published signatures, repeats,
-signatures never published and failed operations. 2^34 (about 17.2 billion) is 136 signatures per
+The deployment counts every computation of the randomiser `R` across all copies of the key, including
+repeats and failed or unpublished operations. A single call can compute `R` more than once, so counting
+completed calls is insufficient. 2^34 (about 17.2 billion) is 136 signing operations per
 second for 4 years; 2^32 (about 4.3 billion) is 34 per second for 4 years. Neither a verifier nor a
 program can see the count, and a forgery made after overuse looks like a genuine signature. Past the
 budget security falls gradually: about 126.4 bits at twice the budget, 122.5 at four times and 111.5 at
-sixteen times (computed). A deployment counts signing operations, or bounds them by the highest signing
-rate times the time it holds the key, and retires the key before the count reaches the budget: it
-generates a new key and moves its authority to it. The rule is in
+sixteen times (computed). A durable reservation before each `R` counts even if a crash leaves it unused.
+Alternatively, sum each holder's maximum rate of computing `R` times its holding time. Move authority to
+a new key before the count or bound reaches the budget. See
 [Signature budget](docs/SPEC.md#signature-budget).
 
 ## Throughput on Solana
@@ -194,8 +195,9 @@ The verifier crate (`verify/`, package `slh-dsa-fv`) is `no_std` and allocates n
 signature it makes the fixed number of SHA-256 calls of its set; a rejected one may stop earlier. The
 program (`program/`) verifies one signature per instruction
 ([Solana program](docs/SPEC.md#solana-program-informative)). A program that stores keys records the set
-with each key and checks it. Hedged signing gives a new signature at each call, so replay protection
-belongs in the signed message (a nonce), never in the signature bytes.
+with each key and checks it. Hedged signing requests fresh randomness on each call. Signing the same
+message normally gives different bytes, but they can repeat. Use a nonce in the signed message for
+replay protection.
 
 ## Build, test, measure
 

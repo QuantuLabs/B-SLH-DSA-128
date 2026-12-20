@@ -135,10 +135,10 @@ The other routes each succeed with probability at most 2^−128 per evaluation:
 - a forgery on a folded top (section 5.6), which needs a second preimage of the WOTS+C digest or inside a
   tree.
 
-The WOTS+C target T = 136 makes the 32 base-16 digits of a digest sum to 344. Of the 2^128 digit vectors,
-2^110.09 are accepted (computed), so the signer's counter search takes 2^17.91 attempts on average, and
-the 2^32 counters of each WOTS key hold about 17,400 valid ones, above the 2^8 that SPEC requires
-([Signing](SPEC.md#signing)).
+At T = 136 remaining chain steps, the 32 base-16 digits sum to 344. About 2^110.09 of the 2^128 digit
+vectors are accepted (computed). Without a limit the search would take about 2^17.91 attempts on
+average. Among the 2^32 counters per WOTS key the expected number of valid counters is about 17,400,
+above the required minimum of 2^8 ([Signing](SPEC.md#signing)).
 
 ## 4. Past the budget
 
@@ -170,12 +170,13 @@ gives ε(2q) ≤ 2^k · ε(q). Near the budget the loss is smaller: 3.8 bits for
    device, process and copy. Repeated requests, signatures never published, operations stopped by a failed
    check, cancelled or crashed, and test signatures all count. Restoring or copying a key does not reset
    the count.
-2. Where an exact count is impossible, count an upper bound: for each holder, its highest signing rate
-   times the time it holds the key, summed over the holders.
+2. Where an exact count is impossible, use an upper bound. For each holder, multiply its maximum rate of
+   computing R by the time it holds the key and sum over all holders.
 3. Retire the key before the count or the bound reaches Q: generate a new key and move the authority of the
    old one to it.
 
-One way to count exactly across crashes is to store the incremented count durably before computing R.
+Another upper bound is to reserve one unit durably before each computation of R, including each new
+`outer` within a call. A crash can leave a reservation unused. It still counts.
 
 A verifier cannot see the count. A forgery made after overuse looks like a genuine signature, and no
 signature reveals how many came before it ([REFERENCES](REFERENCES.md#overuse-of-the-cap)). An onchain
@@ -391,9 +392,9 @@ No proof covers several users: the Lean bound is for one user (section 9.6).
 `R = Trunc16(HMAC-SHA-256(SK.prf, rand ∥ outer ∥ 0x00 ∥ len(ctx) ∥ ctx ∥ M))`
 ([Randomiser](SPEC.md#randomiser)).
 
-- Hedged signing is the default. The signer crate draws a fresh 16-byte `rand` from the operating system
-  for each operation (`sign(ctx, msg, None)`), and returns an error, with no signature, if the source
-  fails. `rand` is never stored or released.
+- Hedged signing is the default. On each call to `sign(ctx, msg, None)` the signer requests 16 fresh bytes
+  for `rand` from the operating system. If the source fails, it returns an error and no signature.
+  `rand` is never stored or released.
 - Deterministic signing, `rand = PK.seed` passed explicitly, exists for known-answer tests and for devices
   without a random source.
 - SK.prf must be protected like SK.seed. With deterministic signing, SK.prf alone predicts the FORS
@@ -404,7 +405,7 @@ No proof covers several users: the Lean bound is for one user (section 9.6).
   leaked SK.prf predicts nothing while `rand` stays secret.
 - A random source that fails, even to a constant value, leaves hedged signing as strong as deterministic
   signing.
-- Hedged signing gives a new valid signature each time a message is signed (section 10).
+- Signing the same message twice in hedged mode normally produces different signature bytes (section 10).
 
 ### 8.2 Fault checks
 
@@ -432,7 +433,7 @@ For every signature, the signer must:
 
 1. compute P_0 a second time from SK.seed, sharing no intermediate value with the first computation, and
    compare;
-2. compute P_1 a second time in the same way, and compare;
+2. when d = 2, repeat the same check for P_1;
 3. after each counter search, recompute the WOTS+C digest for every counter from 0 to the one found, and
    check that it is the first that meets the sum;
 4. verify the finished signature;
@@ -607,9 +608,9 @@ Not machine-checked:
   for the parameters of SLH-DSA. No reduction covers this scheme; the Lean bound (section 9.6) holds in the
   random-oracle model, for one key, with an ideal randomiser.
 - No proof in the quantum random-oracle model, and none for several users.
-- No unique signatures. Hedged signing gives a new valid signature each time a message is signed, so
-  replay protection must rest on a nonce or a sequence number in the signed message, never on the
-  signature bytes. Against anyone without the key, unforgeability is strong: the bound of section 9.6
+- No unique signatures. Hedged signatures on the same message can differ or repeat. Replay protection
+  must rest on a nonce or a sequence number in the signed message, never on the signature bytes.
+  Against anyone without the key, unforgeability is strong: the bound of section 9.6
   counts a new signature of an already signed message as a forgery.
 - No message binding beyond about 2^64 hash calls: the owner of a key can make one signature valid for two
   messages through a collision on a 16-byte node, as with SLH-DSA-SHA2-128s (FIPS 205 §11,
