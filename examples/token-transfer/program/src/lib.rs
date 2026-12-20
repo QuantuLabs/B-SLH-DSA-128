@@ -8,9 +8,10 @@
 //! - 1 SOL: amount (u64 LE) ∥ memo ∥ signature. Accounts: state (writable), destination (writable).
 //! - 2 `Transfer`: amount ∥ memo ∥ signature. Accounts: state (writable), source (writable), destination (writable),
 //!   token program.
-//! - 3 SPL Token `TransferChecked`, or Token-2022 `TransferCheckedWithFee` with expected fee 0 so the destination receives exactly the amount: amount ∥ decimals ∥ memo ∥ signature. Accounts: state (writable), source (writable), mint,
-//!   destination (writable), token program.
-//! - 4 Token-2022 `TransferCheckedWithFee` with the signed fee: amount ∥ decimals ∥ fee (u64 LE) ∥ memo ∥ signature. Accounts as for 3.
+//! - 3 `TransferChecked`: amount ∥ decimals ∥ memo ∥ signature. Accounts: state (writable), source (writable), mint,
+//!   destination (writable), token program. With Token-2022 the wallet calls `TransferCheckedWithFee` with an expected
+//!   fee of 0, so the destination receives exactly the amount or the transfer fails.
+//! - 4 Token-2022 `TransferCheckedWithFee`: amount ∥ decimals ∥ fee (u64 LE) ∥ memo ∥ signature. Accounts as for 3.
 //!
 //! The token program is SPL Token or Token-2022. The memo may be empty. When it is not, the next account is the SPL Memo
 //! program, which receives the memo just before the transfer, as Token-2022 requires for a destination that requires
@@ -18,10 +19,9 @@
 //! transfer-hook program and the accounts it reads. The state goes to the token program only as the authority,
 //! read-only.
 //!
-//! The signature ends the instruction data. Under the context `CONTEXT`, it is over
-//! the 32-byte message `SHA-256(DOMAIN ∥ program id ∥ state ∥ nonce ∥ tag ∥ source ∥ destination ∥ [token program] ∥
-//! [mint] ∥ amount ∥ [decimals] ∥ [fee] ∥ memo)`, the source of a SOL transfer being the state. A success increments
-//! the nonce.
+//! The signature ends the instruction data. Under the context `CONTEXT`, it is over the 32-byte message
+//! `SHA-256(DOMAIN ∥ program id ∥ state ∥ nonce ∥ tag ∥ source ∥ destination ∥ [token program] ∥ [mint] ∥ amount ∥
+//! [decimals] ∥ [fee] ∥ memo)`, the source of a SOL transfer being the state. A success increments the nonce.
 #![cfg_attr(target_os = "solana", no_std)]
 
 use pinocchio::{
