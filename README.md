@@ -15,7 +15,7 @@ the signer keeps no record of used tree leaves.
 | Compute units per verification | 55,640 | 334,000 to 544,000 | 83% to 90% fewer |
 | Transactions | 1 | 3 to 12 | 67% to 92% fewer |
 | Signing operations per key | 2^34 (about 17.2 billion) | 2^64 (about 18 billion billion) | Reduced by a factor of 2^30 |
-| Best known attack (SHA-256 evaluations) | 2^127.8 | 2^127.97 | About 11% less work |
+| Estimated best attack (hash evaluations) | 2^127.8 | 2^127.97 | About 11% less work |
 | Standardization | Independent scheme | FIPS 205 | Separate key and signature formats |
 
 Both schemes target NIST security category 1. B-SLH-DSA-128 has no FIPS validation, and its keys
@@ -24,9 +24,10 @@ and signatures do not interoperate with FIPS 205 or SP 800-230 libraries or hard
 the attack costs.
 
 [LiteSVM](bench/litesvm.jsonl) measured 16 signatures on 20 December 2026: 55,523 to 55,677 CU,
-median 55,640 (the higher middle value). On a [local validator](bench/localnet.jsonl) with Agave
-4.5.0-rc.1, each transaction used exactly the CU of its LiteSVM replay. Public key, 32-byte message
-and signature fit in a 3,939-byte transaction, under the 4,096-byte limit. With the signature read from an account and a 255-byte context, verification took 55,765 CU.
+median 55,640 (the higher middle value). In a separate [local validator sample](bench/localnet.jsonl)
+on Agave 4.5.0-rc.1, each transaction used exactly the CU of its LiteSVM replay. Public key, 32-byte
+message and signature fit in a 3,939-byte transaction, under the 4,096-byte limit. With the
+signature read from an account and a 255-byte context, verification took 55,765 CU.
 
 ## Compared with other post-quantum signatures verified on Solana
 
@@ -40,9 +41,8 @@ and signature fit in a 3,939-byte transaction, under the 4,096-byte limit. With 
 Signature and public key together take 3,724 bytes for B-SLH-DSA-128 and 3,732 for ML-DSA-44.
 Each project measures its own instruction, which can include a transfer or a state update. The
 SLH-DSA figures come from [four implementations](docs/REFERENCES.md#slh-dsa-sha2-128s), those for
-ML-DSA-44 and Falcon-512 from [Vector by Blueshift](docs/REFERENCES.md#vector-blueshift-and-other-schemes).
-Their single-transaction counts are estimated from byte sizes.
-With the vector registers proposed in SIMD-0714, Vector’s authors measured about 21,000 CU for
+ML-DSA-44 and Falcon-512 from [Vector by Blueshift](docs/REFERENCES.md#vector-blueshift-and-other-schemes),
+measured in Mollusk; their single-transaction counts are estimated from byte sizes. With the vector registers proposed in SIMD-0714, Vector’s authors measured about 21,000 CU for
 Falcon-512. The proposal leaves SHA-256 pricing unchanged.
 
 ## Differences from FIPS 205
@@ -60,9 +60,9 @@ exactly 430 SHA-256 calls. Invalid signatures can fail earlier.
   leaves exactly 136 chain steps across 32 base-16 chains, which removes the checksum chains.
 - **Folded tree tops.** The next key signs the two root children of a FORS tree or lower
   layer directly, saving the hash that would produce the root.
-- **Parameter binding.** The public seed is bound to every scheme parameter. The
-  [hash input](docs/SPEC.md#hashing) is that 16-byte seed, a 12-byte address and the payload,
-  without FIPS 205’s 64-byte padding block.
+- **Parameter binding.** The public seed is bound to every scheme parameter. Each addressed
+  [hash input](docs/SPEC.md#hashing) is then the 16-byte bound seed, a 12-byte address and the
+  payload, without FIPS 205’s 64-byte padding block.
 - **Hedged signing.** Fresh randomness is mixed with a secret and the message. Before releasing
   a signature, the signer repeats key computations, checks the counters and
   [verifies the result](docs/SPEC.md#signer-integrity).
@@ -81,14 +81,14 @@ signature.
 
 A deployment moves to a fresh key before reaching the [budget](docs/SPEC.md#signature-budget).
 To count usage, it records each reservation durably before computing the randomizer (a reservation
-lost in a crash still counts), or adds up each holder’s maximum attempt rate multiplied by its
-holding time. Beyond the budget, estimated security declines gradually: about 126.4 bits at twice
+lost in a crash still counts), or adds up each holder’s maximum rate of randomizer computations
+multiplied by its holding time. Beyond the budget, estimated security declines gradually: about 126.4 bits at twice
 the budget, 122.5 at four times and 111.5 at sixteen times.
 
 ## Signing and key generation
 
 Best of three runs of 100 hedged signatures, with all signer checks, on an idle Apple M3 Pro
-(six performance and six efficiency cores):
+(six performance and six efficiency cores). Signing medians use the lower middle value.
 
 | Threads | Key generation (s) | Median signing (ms) | 95th percentile signing (ms) |
 | ---: | ---: | ---: | ---: |
@@ -103,9 +103,9 @@ top-tree nodes. Estimated from per-core SHA-256 rates, a recent flagship Android
 
 ## Throughput on Solana
 
-The [transfer example](examples/token-transfer/README.md) moves SOL or tokens with one signature
-in one version-1 transaction. Throughput is limited by **cost units**, the share of a block’s
-capacity a transaction uses.
+The [transfer example](examples/token-transfer/README.md) moves SOL or tokens in one version-1
+transaction, authorized by one B-SLH-DSA-128 signature, with a classical fee payer. Throughput is
+limited by **cost units**, the share of a block’s capacity a transaction uses.
 
 | Transfer | Bytes | CU | Cost units | Per block | Per second |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -113,9 +113,9 @@ capacity a transaction uses.
 | SPL Token `Transfer` | 4,015 | 57,470 | 60,355 | 828 | 3,816 |
 | SPL Token `TransferChecked` | 4,049 | 57,635 | 60,520 | 826 | 3,806 |
 
-Estimated for transfers between independent accounts, from the medians of
+Estimated for independent writable accounts, fee payers included, from the medians of
 [local runs](examples/token-transfer/localnet.jsonl) on Agave 4.5.0-rc.1. Per block divides the
-mainnet limit of 50 million cost units by the median cost. Per second uses the
+mainnet limit of 50 million cost units by the median cost, rounded down. Per second uses the
 mainnet slot average of 217 ms (`getRecentPerformanceSamples`, 18 December 2026). A 100-million
 limit roughly doubles both, to 1,707 SOL transfers per block. Local load tests filled blocks with
 854 SOL or 828 SPL Token transfers at 50 million, and 1,708 SOL transfers at 100 million. One
@@ -124,11 +124,11 @@ writable account is capped at 20 million cost units per block.
 ### If validators verified signatures directly
 
 [Typed transaction signers](docs/REFERENCES.md#simd-0759-typed-transaction-signers) would move
-verification into validators, leaving bytes as the limit. On its
+verification into validators. On its
 [prototype cluster](docs/REFERENCES.md#anzas-post-quantum-prototype-cluster), Anza reported
 21,000 transfers per second with ML-DSA-44 and 11,000 with SLH-DSA-SHA2-128s (16 December 2026,
-not reproduced here). Scaled by transaction size, 3,890 bytes against 3,898 for ML-DSA-44,
-B-SLH-DSA-128 would reach about 21,000.
+not reproduced here). If transaction bytes limited throughput, scaling by size (3,890 bytes
+against 3,898 for ML-DSA-44) gives an estimate of about 21,000 for B-SLH-DSA-128.
 
 ```sh
 python3 scripts/tps_model.py   # Recomputes the tables from the records
@@ -165,8 +165,10 @@ Measured on devnet on 20 December 2026, ten transfers of each kind
 | Token-2022 `TransferChecked` | 4,049 | 59,686 |
 | Token-2022 `TransferCheckedWithFee` | 4,057 | 61,186 |
 
-To deploy your own copy and rerun this measurement, run `TPS_DEVNET=1 TPS_PARTS=devnet bash scripts/tps.sh`
-with your keys in `TPS_KEYS` ([details](examples/token-transfer/README.md#on-devnet)). It rewrites
+To deploy your own copy, put a funded `devnet-payer.json` and new `devnet-program.json` and
+`devnet-buffer.json` keypairs in one directory, fund the payer for the deployment too, and run
+`TPS_KEYS=<directory> TPS_DEVNET=1 TPS_PARTS=devnet bash scripts/tps.sh`
+([details](examples/token-transfer/README.md#on-devnet)). The run rewrites
 `examples/token-transfer/devnet.jsonl`.
 
 ## Use
@@ -230,16 +232,18 @@ paths can change its layout and hash.
 
 Lean 4 checks the following ([LEAN.md](LEAN.md) lists the theorems, trusted components and scope).
 
-- The Rust verifier, translated by [Charon](docs/REFERENCES.md#charon) and
-  [Aeneas](docs/REFERENCES.md#aeneas), returns the executable specification’s result for every
-  input, without panicking. The specification passes the test vectors.
-- For a fixed seed and valid parameters, distinct allowed hash operations get distinct hash inputs,
-  for any hash function.
+- For the B-SLH-DSA-128 parameter set, the Rust verifier, translated by
+  [Charon](docs/REFERENCES.md#charon) and [Aeneas](docs/REFERENCES.md#aeneas), returns the
+  executable specification’s result for every input, without panicking. The specification passes
+  the test vectors.
+- For a fixed public seed and valid parameters, distinct allowed (address, payload) pairs produce
+  distinct hash inputs, for any hash function.
 - The specified signer’s successful searches produce signatures that the specification accepts,
   and that the translated verifier accepts when the message fits in a Rust slice.
-- With SHA-256 modeled as a random oracle, an ideal random function, a forgery against one key
-  after up to 2^34 signatures and Q hash queries succeeds with probability at most
-  (13Q + 3,441) / 2^130, about Q / 2^126.3: 126.3 bits of security.
+- With SHA-256 modeled as a random oracle (an ideal random function) and an ideal randomizer, a
+  classical adversary with up to 2^34 signing queries and Q hash queries against one key produces a
+  new accepted (context, message, signature) triple with probability at most
+  (13Q + 3,441) / 2^130. The factor of Q corresponds to about 126.3 bits.
 
 Out of scope: multiple keys, quantum adversaries, SHA-256’s internal structure, HMAC-SHA-256 and
 repeated hedged signing of the same message.
