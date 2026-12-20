@@ -231,11 +231,20 @@ impl Signer {
             if j + 1 < d {
                 let to = sh.levels() - 1;
                 let lv = self.tree_part(j, tree, 0, 1 << sh.h, to, false);
-                if self.tree_part(j, tree, 0, 1 << sh.h, to, true)[to] != lv[to] {
+                let next_pj = lv[to].as_flattened().to_vec();
+                if self.tree_part(j, tree, 0, 1 << sh.h, to, true)[to].as_flattened() != next_pj {
                     return Err(SignError::SelfCheckFailed);
                 }
+                #[cfg(test)]
+                let mut lv = lv;
+                #[cfg(test)]
+                tests::FLIP_P1_SIBLING.with(|fault| {
+                    if fault.get() {
+                        lv[to][1 - ((leaf >> sh.s(to)) as usize)][0] ^= 1;
+                    }
+                });
                 auth(sh, leaf, |t, m| lv[t][m as usize], &mut sig);
-                pj = lv[to].as_flattened().to_vec();
+                pj = next_pj;
             } else {
                 let first = (leaf >> sh.s(self.cut)) << sh.s(self.cut);
                 let sub = if self.cut > 0 { self.tree_part(j, 0, first, 1 << sh.s(self.cut), self.cut, false) } else { Vec::new() };
@@ -535,6 +544,20 @@ fn auth(sh: Shape, pos: u64, get: impl Fn(usize, u64) -> Node, out: &mut Vec<u8>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    thread_local! { pub(super) static FLIP_P1_SIBLING: Cell<bool> = const { Cell::new(false) }; }
+
+    #[test]
+    fn changed_p1_path_is_rejected() {
+        let s = Signer::new(&b_slh_dsa_128::sets::TOY_A, [1; 16], [2; 16], [3; 16]);
+        FLIP_P1_SIBLING.set(true);
+        let faulty = s.sign(b"", b"m", Some([4; 16]));
+        FLIP_P1_SIBLING.set(false);
+        assert_eq!(faulty, Err(SignError::SelfCheckFailed));
+        let sig = s.sign(b"", b"m", Some([4; 16])).unwrap();
+        assert!(verify(&s.p, &s.public_key(), b"", b"m", &sig));
+    }
 
     #[test]
     fn faulty_signature_is_withheld() {
