@@ -24,7 +24,7 @@ which for B-SLH-DSA-128 is one SHA-256 call. Two routes to a forgery are counted
 success per query:
 
 - a generic preimage or second preimage of one 16-byte hash output: 2^−128;
-- the FORS+C route of section 3: ε(Q) after Q signing operations.
+- the FORS+C route of section 3: ε(Q) for Q independent uniform draws.
 
 The figure is −log2(2^−128 + ε(Q)), computed with `python3 scripts/params.py --named`:
 
@@ -80,8 +80,9 @@ the following properties.
 
 ## 3. The bound, term by term
 
-For one key, draw a FORS instance and its k leaf indices independently and uniformly q times. Averaged
-over these draws, the probability of the [FORS+C event](SPEC.md#security) per evaluation is
+For one key, draw a FORS instance and its k leaf indices independently and uniformly q times. For an
+independent uniform digest, the probability of the [FORS+C event](SPEC.md#security), averaged over the
+q draws, is
 
     ε(q) = 2^−z · Σ_{g ≥ 1} Bin(g; q, 2^−h) · (1 − (1 − 2^−a)^g)^k
 
@@ -222,7 +223,7 @@ SPHINCS+C by Hülsing, Kudinov, Ronen and Yogev
 
 - The paper's parameters place the target at the most likely sum, 240 steps for these chains. The target
   136 cuts the verifier's chain steps from 240 (267 on average for SLH-DSA-SHA2-128s with its checksum)
-  and costs the signer a search of 2^17.91 attempts per WOTS key.
+  and costs the signer 2^17.91 attempts per WOTS key on average for both named sets.
 - The target changes the work of the signer and of the verifier, not the routes of a forger (section 3).
 - The counter must be the smallest valid one (section 8.2).
 
@@ -274,16 +275,16 @@ root and, for FORS, the hash that FIPS 205 uses to compress the k roots into a F
 - A forger who wants a WOTS key to accept another P_j needs a second preimage of the 128-bit WOTS+C
   digest, or other leaves and paths that reach the same children, which contain a second preimage inside
   the tree.
-- The Lean development proves the second part: two different nodes or paths that climb to the same folded
-  top, and two different FORS signatures of one digest and instance with the same P_0, contain a hash
-  collision (section 9.6).
+- The Lean development proves that two different well-formed openings at the same position in the
+  same tree contain a hash collision if they reach the same folded top. So do two different well-formed
+  FORS signatures of one digest and instance with the same P_0 (section 9.6).
 - No published paper analyses folded tops.
 
 ### 5.7 Four children per call
 
 On the lowest levels of the top tree, 2 levels for B34_37C and 4 for B32_37, one call hashes four children
 instead of two. Along an authentication path this replaces two calls by one, for 16 more signature bytes
-per level; on Solana a call costs 85 units plus half a unit per byte
+per level. On Solana a call costs 85 units plus `max(10, ⌊bytes/2⌋)` per input slice
 ([REFERENCES](REFERENCES.md#cost-of-a-sha-256-call)).
 
 - A Merkle tree of any arity binds its leaves under second-preimage resistance of its node hash. The Lean
@@ -310,9 +311,9 @@ maps them to unrelated seeds. Section 6 gives the attacks it stops.
 | 20-byte values (n = 20), as in leanSPHINCS | They serve a level above category 1: leanSPHINCS claims 159 bits. At that level no set fits one 4,096-byte transaction; the smallest signature found is 4,488 bytes, at a budget of 2^17 signatures (about 131,000) (computed by a parameter search with the formula of section 3). |
 | PORS+FP, forced pruning | The verifier would need new logic for the Octopus authentication set, and no proof covers PORS+FP combined with WOTS+C and the other changes of this scheme ([REFERENCES](REFERENCES.md#porsfp-forced-pruning)). |
 | WOTS chains of two lengths in one key | No published analysis combines chains of several lengths with the WOTS+C target sum. |
-| Packed addresses: shorter for some types, with a set identifier | Each byte removed saves half a unit per call, but each type would need its own layout and its own injectivity argument, and set identifiers a registry. PK.seed′ binds the set with one call per verification. |
+| Packed addresses: shorter for some types, with a set identifier | Shortening a slice saves units only when its `max(10, ⌊bytes/2⌋)` charge falls. Each type would need its own layout and its own injectivity argument, and set identifiers a registry. PK.seed′ binds the set with one call per verification. |
 | Stateful schemes (XMSS, LMS) | Two signatures from one one-time key enable forgeries of any message, and a key restored from a backup or copied to a second device can produce them (SP 800-208, [REFERENCES](REFERENCES.md#nist-sp-800-208-recommendation-for-stateful-hash-based-signature-schemes)). A stateless scheme past its budget loses security gradually instead. |
-| Sets with w = 32 or 64 (lgw 5 or 6) | WOTS signatures 192 or 320 bytes shorter, but more verifier hash calls: 604 or 908 against 430 for the same counter search of 2^17.9 attempts, 522 or 756 against 386 at the 2^24 attempts that SPEC allows (computed with the hash-call formula of SPEC, with the trees and FORS of B34_37C). A larger loss in the WOTS reduction of Hülsing and Kudinov, which loses a factor w: 5 or 6 bits against 4 for w = 16 ([REFERENCES](REFERENCES.md#recovering-the-tight-security-proof-of-sphincs)). |
+| Sets with w = 32 or 64 (lgw 5 or 6) | WOTS signatures 192 or 320 bytes shorter, but more verifier hash calls: 604 or 908 against 430 at the named sets' mean of 2^17.91 attempts, 522 or 756 against 386 at the maximum mean of 2^24 attempts allowed by SPEC (computed with the hash-call formula of SPEC, with the trees and FORS of B34_37C). A larger loss in the WOTS reduction of Hülsing and Kudinov, which loses a factor w: 5 or 6 bits against 4 for w = 16 ([REFERENCES](REFERENCES.md#recovering-the-tight-security-proof-of-sphincs)). |
 
 ## 6. Parameter binding
 
@@ -394,9 +395,9 @@ No proof covers several users: the Lean bound is for one user (section 9.6).
 `R = Trunc16(HMAC-SHA-256(SK.prf, rand ∥ outer ∥ 0x00 ∥ len(ctx) ∥ ctx ∥ M))`
 ([Randomiser](SPEC.md#randomiser)).
 
-- Hedged signing is the default. On each call to `sign(ctx, msg, None)` the signer requests 16 fresh bytes
-  for `rand` from the operating system. If the source fails, it returns an error and no signature.
-  `rand` is never stored or released.
+- Hedged signing is the default. On each call to `sign(ctx, msg, None)` that passes the context check,
+  the signer requests 16 fresh bytes for `rand` from the operating system. If the source fails, it returns
+  an error and no signature. `rand` is never stored or released.
 - Deterministic signing, `rand = PK.seed` passed explicitly, exists for known-answer tests and for devices
   without a random source.
 - SK.prf must be protected like SK.seed. With deterministic signing, SK.prf alone predicts the FORS
@@ -582,8 +583,9 @@ Machine-checked, for every hash function unless stated:
   new (context, message) and runs the real message-counter search, an adversary with Q hash queries and
   q signing queries outputs a new accepted (context, message, signature) triple with probability at most
   (3Q + 2·hashCalls)·2^−128 + (Q + 1)·ε(q). For B34_37C at q ≤ 2^34 (about 17.2 billion), this is at most
-  (13Q + 3441)·2^−130, about 126.3 bits per hash query proved in this model, against about 127.8 estimated
-  for the best known attack (section 1). B32_37 has 3409 in place of 3441 at q ≤ 2^32 (about 4.3 billion);
+  (13Q + 3441)·2^−130. The coefficient of Q is about 2^−126.3 in this model, against about 2^−127.8
+  estimated for the best known attack (section 1). B32_37 has 3409 in place of 3441 at q ≤ 2^32 (about
+  4.3 billion);
 - the same bound for the Rust verifier, one theorem per set: in the game where the translated Rust
   verifier decides whether the adversary wins, the probability is again at most (13Q + 3441)·2^−130 for
   B34_37C and (13Q + 3409)·2^−130 for B32_37;

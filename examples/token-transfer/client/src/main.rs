@@ -1351,6 +1351,7 @@ fn load(env: (Env, Vec<Value>), k: usize, m: usize, op: usize, gap: Duration) ->
     let (mut fails, mut first_logs) = (Vec::new(), Vec::new());
     let mut per_block = Vec::new();
     let mut missing = Vec::new();
+    let mut missing_meta = 0;
     for b in blocks.iter().map(u) {
         let r = env.rpc("getBlock", json!([b, {"encoding": "base64", "transactionDetails": "full", "rewards": false,
             "maxSupportedTransactionVersion": 1, "commitment": "confirmed"}]));
@@ -1361,12 +1362,18 @@ fn load(env: (Env, Vec<Value>), k: usize, m: usize, op: usize, gap: Duration) ->
         let (mut n, mut n_ok, mut cu_sum, mut cost_sum, mut bytes) = (0, 0, 0, 0, 0);
         for t in txs_b {
             let b64 = t["transaction"][0].as_str().unwrap_or_default();
-            cu_sum += u(&t["meta"]["computeUnitsConsumed"]);
-            cost_sum += u(&t["meta"]["costUnits"]);
+            let meta = &t["meta"];
+            let cu = meta["computeUnitsConsumed"].as_u64();
+            let cost = meta["costUnits"].as_u64();
+            cu_sum += cu.unwrap_or_default();
+            cost_sum += cost.unwrap_or_default();
             bytes += B64.decode(b64).map_or(0, |w| w.len());
             if let Some(&j) = ours.get(b64) {
+                let (Some(err), Some(_), Some(_)) = (meta.get("err"), cu, cost) else {
+                    missing_meta += 1;
+                    continue;
+                };
                 n += 1;
-                let err = &t["meta"]["err"];
                 if err.is_null() {
                     n_ok += 1;
                 } else {
@@ -1393,14 +1400,15 @@ fn load(env: (Env, Vec<Value>), k: usize, m: usize, op: usize, gap: Duration) ->
     let span = if last >= first { last - first + 1 } else { 0 };
     let busy: Vec<&Value> = per_block.iter().filter(|b| u(&b["ours"]) > 0).collect();
     let max = |key: &str| busy.iter().map(|b| u(&b[key])).max().unwrap_or(0);
-    let tps = ok as f64 / (span as f64 * slot_ms / 1000.0).max(1e-9);
-    let complete = missing.is_empty() && ok == confirmed_ok && ok + failed == seen.len() && seen.len() == txs.len();
+    let complete = missing.is_empty() && missing_meta == 0 && ok == confirmed_ok
+        && ok + failed == seen.len() && seen.len() == txs.len();
+    let tps = complete.then(|| ok as f64 / (span as f64 * slot_ms / 1000.0).max(1e-9));
     let summary = json!({"summary": "load", "complete": complete, "missing_blocks": missing, "confirmed_ok": confirmed_ok,
         "op": OPS[op], "wallets": k, "per_wallet": m, "transactions": txs.len(),
         "tx_bytes": txs[0].2, "cu_limit": cu, "loaded_limit": data, "sign_s": sign_s, "send_s": send_s, "gap_us": gap.as_micros(),
-        "send_rate": txs.len() as f64 / send_s, "rpc_refused": refused.len(),
+        "missing_meta": missing_meta, "send_rate": complete.then(|| txs.len() as f64 / send_s), "rpc_refused": refused.len(),
         "landed_ok": ok, "landed_failed": failed, "errors": errors, "not_seen": txs.len() - seen.len(), "slots": [slot0, slot1],
-        "wall_s": wall, "slot_ms": slot_ms, "blocks_with_ours": busy.len(), "span_slots": span, "tps_ok": complete.then_some(tps),
+        "wall_s": wall, "slot_ms": slot_ms, "blocks_with_ours": busy.len(), "span_slots": span, "tps_ok": tps,
         "max_ours_per_block": max("ours_ok"), "max_cu_per_block": max("cu"), "max_cost_units_per_block": max("cost_units"),
         "max_bytes_per_block": max("bytes"), "load_avg": [load0, load1]});
     println!("{summary}");

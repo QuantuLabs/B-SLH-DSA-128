@@ -34,6 +34,7 @@ mkdir -p "$cache" "$out"
 ex="$repo/examples/token-transfer"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$cache/target}"
 sbf() {
+  cargo metadata --offline --locked --format-version 1 --manifest-path "$1" > /dev/null
   cargo-build-sbf --manifest-path "$1" --tools-version v1.57 --skip-tools-install --offline --arch v3 --sbf-out-dir "$2" \
     -- --locked > "$2.log" 2>&1 || { cat "$2.log" >&2; return 1; }
   ! grep -q "maximum allowed frame space" "$2.log"

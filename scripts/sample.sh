@@ -26,6 +26,9 @@ sbf() {
   fi
 }
 
+for manifest in "$ex/program/Cargo.toml" "$ex/hook/Cargo.toml"; do
+  cargo metadata --offline --locked --format-version 1 --manifest-path "$manifest" > /dev/null
+done
 sbf "$ex/program/Cargo.toml" "$CARGO_TARGET_DIR/sample"
 sbf "$ex/program/Cargo.toml" "$CARGO_TARGET_DIR/sample-measure" --features measure
 sbf "$ex/hook/Cargo.toml" "$CARGO_TARGET_DIR/sample-hook"

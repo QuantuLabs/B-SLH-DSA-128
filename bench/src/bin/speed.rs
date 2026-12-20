@@ -9,7 +9,7 @@ use fips204::{ml_dsa_44, traits::Signer as _, traits::Verifier as _};
 use fips205::{slh_dsa_sha2_128s, traits::Signer as _, traits::Verifier as _};
 use slh_dsa_fv::{sets::B34_37C, verify};
 use slh_dsa_fv_sign::Signer;
-use std::{fs::File, io::Write, sync::{Barrier, OnceLock}, thread, time::Instant};
+use std::{fs::File, io::Write, thread, time::Instant};
 
 extern "C" {
     fn clock_gettime(clock: i32, tp: *mut [i64; 2]) -> i32;
@@ -196,13 +196,9 @@ fn main() {
     for l in &lanes {
         let load0 = load();
         let (k1, c1, w1) = spin(l, secs, Instant::now());
-        let ready = Barrier::new(threads);
-        let start = OnceLock::new();
         let all: Vec<(u64, f64, f64)> = thread::scope(|s| {
-            let hs: Vec<_> = (0..threads).map(|_| s.spawn(|| {
-                ready.wait();
-                spin(l, secs, *start.get_or_init(Instant::now))
-            })).collect();
+            let start = Instant::now();
+            let hs: Vec<_> = (0..threads).map(|_| s.spawn(move || spin(l, secs, start))).collect();
             hs.into_iter().map(|h| h.join().unwrap()).collect()
         });
         let (ka, ca) = all.iter().fold((0, 0.0), |a, x| (a.0 + x.0, a.1 + x.1));

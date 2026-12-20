@@ -371,9 +371,9 @@ Dean Little (Blueshift), Andrew Fitzgerald (Anza). Status Idea, created 8 Decemb
   for liveness.
 - Relation: this scheme serves that kind of wallet today: a program verifies the signature, and a
   classical key pays the fees. The [README](../README.md#throughput-on-solana) uses the
-  typed-signer layout for the case where validators would check `B34_37C` themselves: 3,726 bytes
-  of signer and a 156-byte System transfer message, 3,882 bytes per transfer against 3,890 for
-  ML-DSA-44 (computed).
+  typed-signer layout for the case where validators would check `B34_37C` themselves. It uses a
+  164-byte version-1 System transfer with compute and data limits as a proxy for the message.
+  Adding the 3,726-byte signer gives 3,890 bytes per transfer against 3,898 for ML-DSA-44 (computed).
 
 ### Cost of a SHA-256 call
 Agave, master at commit c945db6.
@@ -414,7 +414,7 @@ December 2026, cited by date.
 - Relation: figures reported by Anza, not reproduced here. The
   [README](../README.md#throughput-on-solana) scales the ML-DSA-44 figure by bytes per transfer
   to estimate `B34_37C` with a typed signer at about 21,000 per second (computed:
-  21,000 × 3,890 / 3,882).
+  21,000 × 3,898 / 3,890).
 
 ## 6. Post-quantum verifiers on Solana
 

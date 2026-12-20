@@ -24,8 +24,8 @@ proofs), not a wallet.
   26,280-byte program built with the Solana platform tools v1.57, 16 signatures per set, each in one
   version-1 transaction (the median is the higher of the two middle values). A signature read from an
   account under a 255-byte context takes 55,767 (`B34_37C`) and 55,219 (`B32_37`) units. A local Agave
-  4.5.0-rc.1 validator reports the same compute units for the same transactions
-  (`bash scripts/localnet.sh`).
+  4.5.0-rc.1 validator ran its own sample (`bash scripts/localnet.sh`). Each transaction matched its
+  LiteSVM mirror in compute units.
 - Signing and key generation, measured on an idle Apple M3 Pro (12 cores: 6 performance,
   6 efficiency), hedged signing with every signer check, 100 signatures, the best of three runs:
   `cargo run --release -p slh-dsa-fv-sign --example keytime -- B34_37C 12,8,4 100`. The checks take
@@ -112,8 +112,8 @@ Neither a verifier nor a program can see the count, and a forgery made after ove
 genuine signature. Past the budget security falls gradually: about 126.4 bits at twice the budget, 122.5
 at four times and 111.5 at sixteen times (computed). A deployment records each computation of `R`
 durably before making it (a unit a crash leaves unused still counts), or bounds the count by each
-holder's highest signing rate times the time it holds the key, and moves the key's authority to a new
-key before the count or the bound reaches the budget. The rule is in
+holder's highest rate of computing `R` times the time it holds the key, and moves the key's authority
+to a new key before the count or the bound reaches the budget. The rule is in
 [Signature budget](docs/SPEC.md#signature-budget).
 
 ## Throughput on Solana
@@ -283,7 +283,7 @@ protect funds with it before an external review.
 - `sign/`: the signer, its tests, and the `vectors` and `keytime` examples.
 - `program/`: the Solana program (Pinocchio), one signature per instruction.
 - `bench/`: three host programs and their records: `litesvm`, the LiteSVM benchmark
-  (`litesvm.jsonl`); `localnet`, the same transactions on a local validator (`localnet.jsonl`); and
+  (`litesvm.jsonl`); `localnet`, a separate sample on a local validator (`localnet.jsonl`); and
   `speed`, the native verification speed of `B34_37C` beside ML-DSA-44, SLH-DSA-SHA2-128s and
   Falcon-512.
 - `examples/token-transfer/`: a program that moves SOL, SPL Token and Token-2022 tokens on one
@@ -291,7 +291,7 @@ protect funds with it before an external review.
   (`litesvm.jsonl`, `localnet.jsonl`, `devnet.jsonl`).
 - `scripts/`: the SBF build, the benchmark, the local-validator run, the example and the throughput
   runs, the reference verifier, the parameter and security calculations, and `loopback.c`, which keeps
-  the local validators on 127.0.0.1.
+  the local validators on IPv4 and IPv6 loopback.
 - `vectors/`: the test vectors.
 - `proofs/`: the Lean development.
 - `docs/`: the specification, the security analysis and the references.
