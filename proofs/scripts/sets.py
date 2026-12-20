@@ -24,6 +24,8 @@ def parse(text):
                          r" (\d+), (\d+), (\d+), (\d+), (\d+), (\d+), (\d+)\);", text):
         name, *v = m.groups()
         h0, h1, q0, q1, k, a, fq, z, lgw, l, t = map(int, v)
+        if h1 == 0 and q1 != 0:
+            sys.exit(f"{SOURCE}: {name} has a nonzero quaternary count for an absent second tree")
         d = 1 if h1 == 0 else 2
         sets.append(dict(name=name, heights=[h0, h1][:d], quats=[q0, q1][:d], k=k, a=a, fq=fq, z=z,
                          lgw=lgw, l=l, T=t))

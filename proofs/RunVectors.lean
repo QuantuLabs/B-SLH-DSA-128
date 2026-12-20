@@ -1,4 +1,5 @@
 import Fv.Spec.Verify
+import Fv.Spec.Sets
 import Fv.Sha256
 import Lean.Data.Json
 
@@ -6,9 +7,9 @@ import Lean.Data.Json
 
 `fv_vectors FILE` reads one JSON object per line (parameters, public key, context, message, signature, in
 hexadecimal, and the hash calls of the Rust verifier) and checks, with SHA-256 as the hash: the signature
-is accepted with exactly `hashCalls` hash evaluations, the number in the file; every signature with one
-bit flipped in one byte is rejected, for every byte; and the message, context, public key and length
-mutations below are rejected. -/
+is accepted with exactly `hashCalls` hash evaluations, the number in the file. The replay flips one
+rotating bit per signature byte and checks rejection of each edit and of the message, context, public
+key and length mutations below. -/
 
 open Fv Lean
 
@@ -71,10 +72,7 @@ private def paramMutations (p : Params) : List (String × Params) :=
   bumpList "q" p.quats (fun xs => { p with quats := xs })
 
 /-- Checks one vector line; returns the number of rejected mutations. -/
-def checkLine (line : String) : IO Nat := do
-  let j ← ok (Json.parse line)
-  let name ← ok (do (← field j "set").getStr?)
-  let p ← ok (paramsOf j)
+def checkLine (j : Json) (name : String) (p : Params) : IO Nat := do
   let pk ← ok (hexField j "pk")
   let ctx ← ok (hexField j "ctx")
   let msg ← ok (hexField j "msg")
@@ -113,9 +111,16 @@ def main (args : List String) : IO UInt32 := do
     | [path] => pure path
     | _ => throw (IO.userError "usage: fv_vectors FILE.jsonl")
   let lines := ((← IO.FS.readFile path).splitOn "\n").filter (· ≠ "")
-  if lines.isEmpty then throw (IO.userError "no vectors")
+  let rows ← lines.mapM fun line => do
+    let j ← ok (Json.parse line)
+    let name ← ok (do (← field j "set").getStr?)
+    return (j, name, ← ok (paramsOf j))
+  let expected := [("TOY_A", Sets.TOY_A), ("TOY_B", Sets.TOY_B), ("TOY_C", Sets.TOY_C),
+    ("TOY_D", Sets.TOY_D), ("B34_37C", Sets.B34_37C), ("B32_37", Sets.B32_37)]
+  unless rows.map Prod.snd = expected do
+    throw (IO.userError "unexpected vector names, parameters or order")
   let mut total := 0
-  for line in lines do
-    total := total + (← checkLine line)
+  for (j, name, p) in rows do
+    total := total + (← checkLine j name p)
   IO.println s!"PASS {lines.length} vectors, {total} mutations rejected"
   return 0
