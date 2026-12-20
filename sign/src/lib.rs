@@ -143,7 +143,7 @@ impl Signer {
     /// different signatures, but not always.
     ///
     /// Signing computes `R` once and once more each time the message counter search runs out (probability
-    /// below 2^−369, see SPEC, “Signing”). Every computation of `R` counts against the key's signature budget,
+    /// below 2^−369, see "Signing" in SPEC). Every computation of `R` counts against the key's signature budget,
     /// including those in failed calls. This API keeps no count. The caller must durably record or bound the
     /// total across all copies of the key.
     ///

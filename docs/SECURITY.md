@@ -284,7 +284,7 @@ root and, for FORS, the hash that FIPS 205 uses to compress the k roots into a F
 
 On the lowest levels of the top tree, 2 levels for B34_37C and 4 for B32_37, one call hashes four children
 instead of two. Along an authentication path this replaces two calls by one, for 16 more signature bytes
-per level. On Solana a call costs `85 + Σ max(10, ⌊bytes/2⌋)` units, summed over its input slices
+per level. On Solana a call costs 85 units plus `max(10, ⌊bytes/2⌋)` per input slice
 ([REFERENCES](REFERENCES.md#cost-of-a-sha-256-call)).
 
 - A Merkle tree of any arity binds its leaves under second-preimage resistance of its node hash. The Lean
@@ -313,7 +313,7 @@ maps them to unrelated seeds. Section 6 gives the attacks it stops.
 | WOTS chains of two lengths in one key | No published analysis combines chains of several lengths with the WOTS+C target sum. |
 | Packed addresses: shorter for some types, with a set identifier | Shortening a slice saves units only when its `max(10, ⌊bytes/2⌋)` charge falls. Each type would need its own layout and its own injectivity argument, and set identifiers a registry. PK.seed′ binds the set with one call per verification. |
 | Stateful schemes (XMSS, LMS) | Two signatures from one one-time key enable forgeries of any message, and a key restored from a backup or copied to a second device can produce them (SP 800-208, [REFERENCES](REFERENCES.md#nist-sp-800-208-recommendation-for-stateful-hash-based-signature-schemes)). A stateless scheme past its budget loses security gradually instead. |
-| Sets with w = 32 or 64 (lgw 5 or 6) | WOTS signatures 192 or 320 bytes shorter, but more verifier hash calls: 604 or 908 against 430 at the named sets’ mean of 2^17.91 attempts, 522 or 756 against 386 at the maximum mean of 2^24 attempts allowed by SPEC (computed with the hash-call formula of SPEC, with the trees and FORS of B34_37C). A larger loss in the WOTS reduction of Hülsing and Kudinov, which loses a factor w: 5 or 6 bits against 4 for w = 16 ([REFERENCES](REFERENCES.md#recovering-the-tight-security-proof-of-sphincs)). |
+| Sets with w = 32 or 64 (lgw 5 or 6) | WOTS signatures 192 or 320 bytes shorter, but more verifier hash calls: 604 or 908 against 430 at the named sets' mean of 2^17.91 attempts, 522 or 756 against 386 at the maximum mean of 2^24 attempts allowed by SPEC (computed with the hash-call formula of SPEC, with the trees and FORS of B34_37C). A larger loss in the WOTS reduction of Hülsing and Kudinov, which loses a factor w: 5 or 6 bits against 4 for w = 16 ([REFERENCES](REFERENCES.md#recovering-the-tight-security-proof-of-sphincs)). |
 
 ## 6. Parameter binding
 
