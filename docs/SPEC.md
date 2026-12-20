@@ -468,7 +468,8 @@ heuristic, as for SLH-DSA, and [SECURITY.md](SECURITY.md) gives the analysis.
 - For one key, draw a FORS instance and its k leaf indices independently
   and uniformly q times. The FORS+C event occurs when a digest meets the
   zero-bit condition and every selected leaf was revealed for its instance.
-  Averaged over the draws, its probability per hash-oracle query is
+  For an independent uniform digest, the probability of this event,
+  averaged over the q draws, is
 
       ε(q) = 2^−z · Σ_{g ≥ 1} Bin(g; q, 2^−h) · (1 − (1 − 2^−a)^g)^k
 

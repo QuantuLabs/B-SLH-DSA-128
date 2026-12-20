@@ -10,8 +10,9 @@ verification cost on Solana.
 Model
 -----
 * n = 16 bytes everywhere (NIST category 1, as SLH-DSA-128).
-* Security of the few-time layer, per hash query of the adversary, after q
-  signing operations (SPHINCS+ submission, section 9.3.3, adapted to FORS+C).
+* Security of the few-time layer per fresh hash query of the adversary,
+  averaged over q independent uniform draws of a FORS instance and its leaf
+  indices (SPHINCS+ submission, section 9.3.3, adapted to FORS+C).
   The reference is the binomial form
 
       eps(q) = sum_{g >= 1} Bin(g; q, 2^-h) * (1 - (1 - 2^-a)^g)^k * 2^-z
@@ -23,8 +24,9 @@ Model
   -log2(2^-128 + eps).
 * WOTS+C: l digits base w, fixed verifier step count T. Selection requires
   an unbounded mean w^l / N(T) at most 2^24. The counter allows 2^32 attempts.
-* One SHA-256 syscall over b bytes costs 85 + max(10, b // 2) compute units,
-  plus GLUE units of surrounding sBPF instructions (see bench/).
+* One SHA-256 syscall costs 85 compute units plus max(10, b // 2) per
+  b-byte input slice. The model approximates the split into slices and
+  adds GLUE units for surrounding sBPF instructions (see bench/).
 * Signer work is counted in SHA-256 compressions per signature. The top tree
   is built at key generation; the signer keeps its levels of at most
   2^CACHE_LEVELS nodes and rebuilds the rest. A lower tree, the FORS trees and
@@ -88,7 +90,7 @@ def log2_eps(logq, h, a, k, z):
 
 
 def log2_eps_binomial(logq, h, a, k, z):
-    """Reference value of log2 eps after q = 2^logq signing operations (integer logq)."""
+    """Reference log2 eps for q = 2^logq independent uniform draws (integer logq)."""
     q, p = 2 ** logq, 2.0 ** -h
     lam = q * p
     hi = min(q, int(lam + 40 * math.sqrt(lam) + 300))

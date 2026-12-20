@@ -142,8 +142,10 @@ impl Signer {
     /// otherwise; `Some(PK.seed)` signs deterministically. Hedged signing of one message twice normally gives two
     /// different signatures, but not always.
     ///
-    /// Every computation of `R` counts against the key's signature budget, on every copy of the key, failed calls
-    /// included: record it durably before calling, or bound the count.
+    /// Signing computes `R` once and once more each time the message counter search runs out (probability
+    /// below 2^−369, see SPEC, “Signing”). Every computation of `R` counts against the key's signature budget,
+    /// including those in failed calls. This API keeps no count. The caller must durably record or bound the
+    /// total across all copies of the key.
     ///
     /// No signature is released unless `P_0`, and `P_1` when there are two layers, computed twice agree, each
     /// WOTS+C counter is the first for which the remaining chain steps sum to `T`, and the signature verifies.

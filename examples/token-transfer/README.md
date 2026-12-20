@@ -47,8 +47,8 @@ repository (`verify/`), linked into the program.
   and validation account included, and 4 with a memo. `hook/` is a hook that accepts every transfer and reads no
   account.
 - **Replay.** A transfer increments the nonce, so the next request needs a new signature. Signing is hedged
-  (`sign(ctx, msg, None)`) and gives a different signature at each call: replay protection rests on the nonce in
-  the message, never on the signature bytes.
+  (`sign(ctx, msg, None)`). Signing the same message twice normally gives different signatures, but they can
+  repeat. Replay protection rests on the nonce in the message, never on the signature bytes.
 - **Fees.** An ordinary Ed25519 account pays the transaction fee. It has no authority over the funds.
 
 `program/src/lib.rs` is the program, `hook/src/lib.rs` the transfer hook, and `client/src/main.rs` builds, signs,
@@ -94,7 +94,9 @@ transfers of each kind, each with a fresh hedged signature; the median is the hi
   of the Memo program in the memo row (3,589). The wallet's own share, besides verification (request parsing,
   hashing and calls to other programs), is measured separately in standalone LiteSVM. Its `rest_median` is the
   upper median of each reference transaction's compute units less its token cost and the verifier cost from its
-  paired instrumented run. This remainder includes Memo and account creation when present.
+  paired instrumented run. This remainder includes Memo and account creation when present. The wallet's own
+  share is about 1,850 to 2,100 units for a token transfer, 450 for SOL and 3,000 with a memo (excluding the
+  Memo program).
 - Of which verification: the verifier call alone, measured in LiteSVM with a build that logs the compute units
   around it (`--features measure`).
 - Token program: the compute units the token program reports, the transfer hook included (56 units in the hook
@@ -195,8 +197,10 @@ Transactions of 8,192 bytes, proposed for version 1 in
 case of the table.
 
 For confidential `Transfer` (Token-2022 interface 4.0.0), the estimate keeps the wallet tag and replaces the
-amount and decimals with a 36-byte decryptable balance and two 64-byte auditor ciphertexts. Three context accounts
-hold the preverified equality, ciphertext validity and range proofs. The wallet supplies the three zero proof
+amount and decimals with a 36-byte decryptable balance and two 64-byte auditor ciphertexts. The transfer requires
+three proofs of equality, ciphertext validity and range. The ZK ElGamal proof program verifies each one, in the
+same transaction or beforehand into a context account. With all three verified beforehand, the transfer names the
+three context accounts, each holding the verified context of its proof. The wallet supplies the three zero proof
 offsets in the inner instruction. The outer transaction takes 4,049 − 9 + 36 + 128 + 3 × 33 = 4,303 bytes,
 207 over the limit.
 
