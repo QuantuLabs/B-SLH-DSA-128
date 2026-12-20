@@ -205,7 +205,7 @@ A non-transferable mint, for example, refuses every transfer.
 
 ## What it is not
 
-The example leaves out several features a wallet needs.
+An example, not a wallet, and nobody outside this project has reviewed it. It leaves out what a wallet must add:
 
 - **Upgrade authority.** The scripts deploy the program upgradeable, with an ordinary Ed25519 key as its upgrade
   authority. Whoever holds that key can replace the program and move every wallet's funds, which the post-quantum

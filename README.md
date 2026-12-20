@@ -133,9 +133,12 @@ here and on devnet use the higher of the two middle observations.
 - Bytes, compute units and cost units come from eight transfers per row on a local Agave 4.5.0-rc.1
   validator ([localnet.jsonl](examples/token-transfer/localnet.jsonl)). Each matched its LiteSVM
   mirror in compute units. The table uses median compute and cost units.
-- Per block, divide 50 million cost units (the mainnet limit) or 100 million by the median cost
-  and round down. These rates assume independent writable accounts. The model also prints each
-  operation's ceiling for one wallet under the 20 million cost unit limit per writable account.
+- Per block: computed, 50 million cost units (the mainnet block limit) or 100 million divided by the
+  median cost units of one transfer, rounded down, for transfers on independent writable accounts (the
+  model also prints each operation's ceiling for one wallet, under the limit of 20 million cost units
+  per writable account). Measured locally by filling the blocks of a local validator
+  (`bash scripts/tps.sh`): full blocks held 853 SOL or 828 `Transfer` transfers under 50 million, and
+  1,707 SOL transfers under 100 million (cost units vary by a few tens with the signature).
 - Per second: computed, transfers per block divided by the slot time, 200 ms (nominal) / 217 ms (the
   mainnet average on 18 December 2026, from `getRecentPerformanceSamples`).
 
@@ -152,9 +155,10 @@ not a rate.
 
 If validators checked the scheme themselves, as typed transaction signers would allow
 ([SIMD-0759](docs/REFERENCES.md#simd-0759-typed-transaction-signers)), bytes would limit throughput
-instead. Using a 164-byte v1 System transfer message with both limits as a proxy, adding a typed
-signer gives 3,890 bytes for `B34_37C` and 3,898 for ML-DSA-44. Scaling Anza's ML-DSA-44 rate by
-bytes gives 21,000 × 3,898 / 3,890 ≈ 21,043 transfers per second on its prototype cluster.
+instead. A transfer would take 3,890 bytes, against 3,898 for ML-DSA-44 (a 164-byte version-1 System
+transfer with its compute and data limits, plus the typed signer), so about 21,000 transfers per second
+in Anza's post-quantum prototype cluster (computed: 21,000 × 3,898 / 3,890, from Anza's ML-DSA-44
+figure).
 Anza reports 21,000 per second with ML-DSA-44 and 11,000 with SLH-DSA-SHA2-128s on
 that cluster (post on X, 16 December 2026), and about 18,400 where Falcon-512 signs transactions and
 block data ([Anza blog, 3 December 2026](https://www.anza.xyz/blog/solanas-post-quantum-path-in-the-ai-era));
