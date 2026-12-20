@@ -239,7 +239,7 @@ private theorem toNat_inj_hmac : ∀ {xs ys : Bytes}, xs.length = ys.length → 
     rw [hxy] at hteq
     rw [hbyte, toNat_inj_hmac hl' (by omega)]
 
-private theorem vec32_eq_of_toList_eq_hmac {a b : Vector UInt8 32} (h : a.toList = b.toList) : a = b := by
+theorem vec32_eq_of_toList_eq_hmac {a b : Vector UInt8 32} (h : a.toList = b.toList) : a = b := by
   cases a with | mk xa ha =>
   cases b with | mk xb hb =>
   have heq : xa = xb := Array.toList_inj.mp h
@@ -399,7 +399,7 @@ def evalHmacRandomiser (detFn : List (Bytes × Vector UInt8 32) → Bytes → Op
 def SignedHmacRel (skPrf : Bytes) (signedH signedI : List (Bytes × Vector UInt8 32)) : Prop :=
   ∀ u, ¬ isHmacKeyed skPrf u → lookupAssoc signedH u = lookupAssoc signedI u
 
-private theorem signedHmacRel_cons_hmac {skPrf u : Bytes} {v : Vector UInt8 32}
+theorem signedHmacRel_cons_hmac {skPrf u : Bytes} {v : Vector UInt8 32}
     {signedH signedI : List (Bytes × Vector UInt8 32)}
     (hrel : SignedHmacRel skPrf signedH signedI) (hhmac : isHmacKeyed skPrf u) :
     SignedHmacRel skPrf ((u, v) :: signedH) signedI := fun u' hnot => by
@@ -415,7 +415,7 @@ private theorem signedHmacRel_cons_both {skPrf u : Bytes} {v : Vector UInt8 32}
   · subst h; rw [lookupAssoc_cons_eq, lookupAssoc_cons_eq]
   · rw [lookupAssoc_cons_ne h, lookupAssoc_cons_ne h]; exact hrel u' hnot
 
-private theorem totalLookup_detReal_congr {p : Params} {seed skSeed skPrf : Bytes}
+theorem totalLookup_detReal_congr {p : Params} {seed skSeed skPrf : Bytes}
     {Y_pub Y_sec : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     {signedH signedI tbl : List (Bytes × Vector UInt8 32)}
     (hrel : SignedHmacRel skPrf signedH signedI) {u : Bytes} (hnot : ¬ isHmacKeyed skPrf u) :
@@ -553,7 +553,7 @@ private theorem searchMsgCtr_of_settled_expect {p : Params} {seed' root r ctx ms
   rw [searchMsgCtr_of_settled h, expect_pure]
 
 /-- Coupling `searchMsgCtr` across two `signed` tables related by `SignedHmacRel`. -/
-private theorem searchMsgCtr_coupled_hmac {p : Params} {seed skSeed skPrf : Bytes}
+theorem searchMsgCtr_coupled_hmac {p : Params} {seed skSeed skPrf : Bytes}
     (hskPrf : skPrf.length = 16)
     {Y_pub Y_sec : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     {r ctx msg : Bytes} {tbl : List (Bytes × Vector UInt8 32)} :
@@ -707,7 +707,7 @@ private theorem evalVerify_congr_hmac {p : Params} {seed skSeed skPrf root ctx m
 
 /-- `finishVerify` produces the exact same distribution across two `signed` tables related by
 `SignedHmacRel`, since every verification query is a `tweakInput` (`¬ isHmacKeyed`). -/
-private theorem finishVerify_congr_hmac {p : Params} {seed skSeed skPrf : Bytes}
+theorem finishVerify_congr_hmac {p : Params} {seed skSeed skPrf : Bytes}
     (hseed : seed.length = 16) (hskPrf : skPrf.length = 16)
     {Y_pub Y_sec : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     {signedH signedI tbl : List (Bytes × Vector UInt8 32)}
@@ -988,7 +988,7 @@ private structure HmacDetInv (p : Params) (seed skSeed skPrf randFixed : Bytes)
         resOpt = some parts ∧
         ∃ e0 ∈ entriesH, e0.record.ctx = ctx' ∧ e0.record.msg = msg' ∧ e0.parts.bytes = parts.bytes
 
-private theorem hmac_col_step_arith (q u : Nat) :
+theorem hmac_col_step_arith (q u : Nat) :
     2 * u + (2 * q * (u + 1) + q * (q - 1)) = 2 * (q + 1) * u + (q + 1) * q := by
   have hq : 2 * q + q * (q - 1) = (q + 1) * q := by
     cases q with
@@ -1003,7 +1003,7 @@ private theorem hmac_col_step_arith (q u : Nat) :
   have hC : 2 * (q + 1) * u = 2 * u + 2 * q * u := by rw [Nat.mul_succ, Nat.add_mul, Nat.add_comm]
   omega
 
-private theorem hmac_col_mono_arith (q u : Nat) :
+theorem hmac_col_mono_arith (q u : Nat) :
     2 * q * u + q * (q - 1) ≤ 2 * (q + 1) * u + (q + 1) * q := by
   have h1 : 2 * q * u ≤ 2 * (q + 1) * u := Nat.mul_le_mul_right u (by omega)
   have h2 : q * (q - 1) ≤ (q + 1) * q :=
@@ -1029,7 +1029,7 @@ private theorem ofFrac_128_eq_129_hmac (n : Nat) :
     ofFrac n (2 ^ 128) (Nat.two_pow_pos 128) = ofFrac (2 * n) (2 ^ 129) (Nat.two_pow_pos 129) :=
   ofFrac_pow_succ_eq_hmac n (a := 128) (b := 129) (by decide)
 
-private theorem prob_unifDigestVec_mem_le (xs : List (Vector UInt8 32)) :
+theorem prob_unifDigestVec_mem_le (xs : List (Vector UInt8 32)) :
     prob unifDigestVec (fun v => v ∈ xs) ≤
       ofFrac (2 * xs.length) (2 ^ 257) (Nat.two_pow_pos 257) := by
   have hub := prob_exists_list_le unifDigestVec xs (fun x v => v = x)
@@ -1051,7 +1051,7 @@ private theorem prob_unifSecret_mem_le (xs : List Bytes) :
   rw [ofNat_mul_ofFrac_one, ofFrac_128_eq_129_hmac]
   exact le_refl _
 
-private theorem lookupHonest_not_hmac {p : Params} {seed skSeed skPrf : Bytes}
+theorem lookupHonest_not_hmac {p : Params} {seed skSeed skPrf : Bytes}
     (hseed : seed.length = 16) (hskPrf : skPrf.length = 16)
     {Y_pub Y_sec : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     {u : Bytes} (hhmac : isHmacKeyed skPrf u) :
@@ -1081,7 +1081,7 @@ private theorem expect_evalHmacRandomiser_hit
   dsimp only
   rw [hOut, expect_bind, expect_pure, expect_pure]
 
-private theorem expect_evalHmacRandomiser_fresh
+theorem expect_evalHmacRandomiser_fresh
     {detFn : List (Bytes × Vector UInt8 32) → Bytes → Option (Vector UInt8 32)}
     {skPrf rand ctx msg : Bytes} {signed tbl : List (Bytes × Vector UInt8 32)}
     (hIn : totalLookup (detFn signed) tbl (hmacInnerInput skPrf (randomiserMsg rand 0 ctx msg)) = none)
@@ -1757,7 +1757,7 @@ theorem rom_suf_cma_security_uniform_pub_hmac_det {p : Params} (hv : p.Valid)
       ofNat (Q + 1) * epsBin q p.h p.a p.k p.z :=
   rom_suf_cma_security_uniform_pub_hmac_fixed hv hseed hseed hmaxW hmaxM Q q A
 
-private theorem ofFrac_scale_pow2_hmac {n k a b : Nat} (h : a + k = b) :
+theorem ofFrac_scale_pow2_hmac {n k a b : Nat} (h : a + k = b) :
     ofFrac n (2 ^ a) (Nat.two_pow_pos a) = ofFrac (2 ^ k * n) (2 ^ b) (Nat.two_pow_pos b) := by
   rw [NNQ.eq_iff, ← h, Nat.pow_add, Nat.mul_comm (2 ^ a) (2 ^ k), ← Nat.mul_assoc, Nat.mul_comm n (2 ^ k)]
 
@@ -1793,7 +1793,7 @@ theorem B_SLH_DSA_128_suf_cma_uniform_pub_hmac_det_tight {seed : Bytes} (hseed :
 
 /-! ## Section 5: Hedged HMAC-SHA-256 coupling and security bounds -/
 
-private theorem runAdvRealHedged_advQs_mono (p : Params) (seed skSeed : Bytes)
+theorem runAdvRealHedged_advQs_mono (p : Params) (seed skSeed : Bytes)
     (Y_pub Y_sec : Adrs → Vector UInt8 32) (wctr : Nat → Nat → Bytes → Bytes) (maxCtr : Nat)
     (u0 : Bytes) :
     ∀ {Q q : Nat} (A : Adv Q q) entries signed tbl advQs,
@@ -1821,7 +1821,7 @@ private theorem runAdvRealHedged_advQs_mono (p : Params) (seed skSeed : Bytes)
         exact runAdvRealHedged_advQs_mono p seed skSeed Y_pub Y_sec wctr maxCtr u0 (k _) _ _ _ _ hm
     · exact runAdvRealHedged_advQs_mono p seed skSeed Y_pub Y_sec wctr maxCtr u0 (k none) _ _ _ _ hm
 
-private theorem runAdvRealHedged_advQs_len_le (p : Params) (seed skSeed : Bytes)
+theorem runAdvRealHedged_advQs_len_le (p : Params) (seed skSeed : Bytes)
     (Y_pub Y_sec : Adrs → Vector UInt8 32) (wctr : Nat → Nat → Bytes → Bytes) (maxCtr : Nat) :
     ∀ {Q q : Nat} (A : Adv Q q) entries signed tbl advQs,
       prob (runAdvRealHedged p seed skSeed Y_pub Y_sec wctr maxCtr A entries signed tbl advQs)
@@ -1861,7 +1861,7 @@ private structure HmacHedgedInv (skPrf : Bytes) (usedRands : List Bytes)
     (∃ v' ∈ usedIn, kv.1 = hmacOuterInput skPrf v'.toList)
 
 /-- Win probability helper for `runAdvRealHmacHedged` followed by `finishVerify`. -/
-private noncomputable def winProbHmacHedged (p : Params) (seed skSeed skPrf : Bytes)
+noncomputable def winProbHmacHedged (p : Params) (seed skSeed skPrf : Bytes)
     (Y_pub Y_sec : Adrs → Vector UInt8 32) (wctr : Nat → Nat → Bytes → Bytes) (maxCtr : Nat)
     {Q q : Nat} (A : Adv Q q) (entries : List SignedEntry)
     (signedH tbl : List (Bytes × Vector UInt8 32)) (advQs : List Bytes) : NNQ :=
@@ -1873,7 +1873,7 @@ private noncomputable def winProbHmacHedged (p : Params) (seed skSeed skPrf : By
     (· = true)
 
 /-- Win-or-key-hit probability helper for `runAdvRealHedged` followed by `finishVerify`. -/
-private noncomputable def idealProbHedged (p : Params) (seed skSeed skPrf : Bytes)
+noncomputable def idealProbHedged (p : Params) (seed skSeed skPrf : Bytes)
     (Y_pub Y_sec : Adrs → Vector UInt8 32) (wctr : Nat → Nat → Bytes → Bytes) (maxCtr : Nat)
     {Q q : Nat} (A : Adv Q q) (entries : List SignedEntry)
     (signedI tbl : List (Bytes × Vector UInt8 32)) (advQs : List Bytes) : NNQ :=
@@ -1885,7 +1885,7 @@ private noncomputable def idealProbHedged (p : Params) (seed skSeed skPrf : Byte
     (fun o => (o.2.ok = true ∧ isFreshForgery o.1.entries o.1.ctx o.1.msg o.1.sig = true) ∨
       EvAdvHitsHmac skPrf o.1)
 
-private theorem winProbHmacHedged_le_one (p : Params) (seed skSeed skPrf : Bytes)
+theorem winProbHmacHedged_le_one (p : Params) (seed skSeed skPrf : Bytes)
     (Y_pub Y_sec : Adrs → Vector UInt8 32) (wctr : Nat → Nat → Bytes → Bytes) (maxCtr : Nat)
     {Q q : Nat} (A : Adv Q q) entries signedH tbl advQs :
     winProbHmacHedged p seed skSeed skPrf Y_pub Y_sec wctr maxCtr A entries signedH tbl advQs ≤ 1 :=
