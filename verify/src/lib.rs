@@ -615,7 +615,7 @@ fn wots_word16<const START: usize>(work: &mut [u8; WORK], src: &[u8; 16 * N], mu
     wots_one(work, src, 15, START + 15, w);
 }
 
-/// Checks WOTS+C steps left sum to `T` (digit sum `l·(w − 1) − T`). On success, writes `l` chain ends to `buf[PREFIX..PREFIX + N·l]`.
+/// Checks that the remaining chain steps sum to `T` (digits sum to `l·(w − 1) − T`), then walks the `l` chains into `work`'s `buf[PREFIX..]`.
 #[inline(always)]
 fn wots_layer(p: &Params, work: &mut [u8; WORK], sig: &[u8], o: usize, j: usize, g: u64, cd: &[u8; 32]) -> bool {
     let (lgw, l) = (p.wots_bits as usize, p.wots_chains as usize);
