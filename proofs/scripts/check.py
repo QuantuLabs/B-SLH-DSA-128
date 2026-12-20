@@ -175,6 +175,7 @@ REQUIRED_MODULES = (
     "BSlhDsa128.Security.UniformOracle",
     "BSlhDsa128.Security.UniformCorrectness",
     "BSlhDsa128.Security.CounterBounds",
+    "BSlhDsa128.Security.Hedged",
     "BSlhDsa128.Security.Statements",
     "BSlhDsa128.Refine.Security",
 )
@@ -433,6 +434,16 @@ SECURITY_THEOREMS = [
     "BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_uniform_pub_add_wots_fail",
     "BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_uniform_pub_add_any_fail",
     "BSlhDsa128.Security.B_SLH_DSA_128_replayAdv_uniformPub_verifies_ge",
+    "BSlhDsa128.Security.searchMsgCtr_eq_rej_valid",
+    "BSlhDsa128.Security.addCtrTrace_mem_iff",
+    "BSlhDsa128.Security.addCtrTrace_nodup",
+    "BSlhDsa128.Security.idealCtr_win_implies_col_or_fors",
+    "BSlhDsa128.Security.rom_suf_cma_security_real_hedged_with_rej",
+    "BSlhDsa128.Security.rom_suf_cma_security_uniform_pub_hedged",
+    "BSlhDsa128.Security.rom_suf_cma_security_uniform_pub_hedged_touchard",
+    "BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_uniform_pub_hedged_tight",
+    "BSlhDsa128.Security.sufCmaGameUniformPubHedged_eq_full",
+    "BSlhDsa128.Security.B_SLH_DSA_128_hedged_sign_twice_distinct_ge",
     "BSlhDsa128.Security.pinned_enc_def",
     "BSlhDsa128.Security.pinned_boundSeed_def",
     "BSlhDsa128.Security.pinned_ValidPubTable_def",
@@ -444,6 +455,7 @@ SECURITY_THEOREMS = [
     "BSlhDsa128.Security.pinned_sufCmaGameRandBind_def",
     "BSlhDsa128.Security.pinned_sufCmaGameRealMsgCtr_def",
     "BSlhDsa128.Security.pinned_sufCmaGameUniformPub_def",
+    "BSlhDsa128.Security.pinned_sufCmaGameUniformPubHedged_def",
     "BSlhDsa128.Security.pinned_suf_cma_extraction",
     "BSlhDsa128.Security.pinned_euf_cma_extraction",
     "BSlhDsa128.Security.pinned_fors_avg_binomial",
@@ -470,6 +482,9 @@ SECURITY_THEOREMS = [
     "BSlhDsa128.Security.pinned_B_SLH_DSA_128_suf_cma_uniform_pub_or_fail_tight",
     "BSlhDsa128.Security.pinned_B_SLH_DSA_128_suf_cma_uniform_pub_add_any_fail",
     "BSlhDsa128.Security.pinned_B_SLH_DSA_128_replayAdv_uniformPub_verifies_ge",
+    "BSlhDsa128.Security.pinned_rom_suf_cma_security_uniform_pub_hedged",
+    "BSlhDsa128.Security.pinned_B_SLH_DSA_128_suf_cma_uniform_pub_hedged_tight",
+    "BSlhDsa128.Security.pinned_B_SLH_DSA_128_hedged_sign_twice_distinct_ge",
 ]
 
 

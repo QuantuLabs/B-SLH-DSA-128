@@ -6,6 +6,7 @@ import BSlhDsa128.Security.EagerLazy
 import BSlhDsa128.Security.UniformOracle
 import BSlhDsa128.Security.UniformCorrectness
 import BSlhDsa128.Security.CounterBounds
+import BSlhDsa128.Security.Hedged
 
 /-! # Pinned statements and definitions
 
@@ -114,6 +115,15 @@ theorem pinned_sufCmaGameUniformPub_def (p : Params) (seed : Bytes)
          | none => .pure false
          | some (Y_pub, wctr, rejWots) =>
            sufCmaGameRealMsgCtrWithRej p seed Y_pub wctr rejWots maxMsgCtr Q q A) :=
+  rfl
+
+theorem pinned_sufCmaGameUniformPubHedged_def (p : Params) (seed : Bytes)
+    (maxWotsCtr maxMsgCtr Q q : Nat) (A : Bytes → Adv Q q) :
+    sufCmaGameUniformPubHedged p seed maxWotsCtr maxMsgCtr Q q A =
+      (.bind (samplePubWithWotsCtr p maxWotsCtr) fun
+         | none => .pure false
+         | some (Y_pub, wctr, rejWots) =>
+           sufCmaGameRealHedgedWithRej p seed Y_pub wctr rejWots maxMsgCtr Q q A) :=
   rfl
 
 /-! ## Pinned security, binding, correctness, and uniform-oracle theorems -/
@@ -316,6 +326,39 @@ theorem pinned_B_SLH_DSA_128_replayAdv_uniformPub_verifies_ge : ∀ {seed : Byte
             vr.ok = true ∧ isFreshForgery st.entries st.ctx st.msg st.sig = false) +
       ofFrac 1 (2 ^ 8191) (Nat.two_pow_pos 8191) :=
   @B_SLH_DSA_128_replayAdv_uniformPub_verifies_ge
+
+theorem pinned_rom_suf_cma_security_uniform_pub_hedged : ∀ {p : Params}, p.Valid →
+    ∀ {seed : Bytes}, seed.length = 16 → ∀ {maxWotsCtr maxMsgCtr : Nat},
+    maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 → ∀ (Q q : Nat) (A : Bytes → Adv Q q),
+    prob (sufCmaGameUniformPubHedged p seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
+      ofFrac (2 * Q + 2 * p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) +
+      ofFrac (2 * q * Q + q * (q - 1)) (2 ^ 129) (Nat.two_pow_pos 129) +
+      ofNat (Q + 1) * epsBin q p.h p.a p.k p.z :=
+  @rom_suf_cma_security_uniform_pub_hedged
+
+theorem pinned_B_SLH_DSA_128_suf_cma_uniform_pub_hedged_tight : ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {maxWotsCtr maxMsgCtr Q q : Nat}, maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 →
+    q ≤ 2 ^ 34 → ∀ (A : Bytes → Adv Q q),
+    prob (sufCmaGameUniformPubHedged B_SLH_DSA_128 seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
+      ofFrac (9 * Q + 3441) (2 ^ 130) (Nat.two_pow_pos 130) +
+      ofFrac (q * Q) (2 ^ 128) (Nat.two_pow_pos 128) +
+      ofFrac (q * (q - 1)) (2 ^ 129) (Nat.two_pow_pos 129) :=
+  @B_SLH_DSA_128_suf_cma_uniform_pub_hedged_tight
+
+theorem pinned_B_SLH_DSA_128_hedged_sign_twice_distinct_ge : ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {ctx msg : Bytes}, ctx.length ≤ 255 →
+    (1 : NNQ) ≤
+      prob (sufCmaGameUniformPubHedgedFull B_SLH_DSA_128 seed (2 ^ 32) (2 ^ 32) 0 2
+          (fun _ => signTwiceAdv ctx msg))
+        (fun
+          | none => False
+          | some (_, _, _, _, st, _) =>
+            ∃ e2 e1, st.entries = [e2, e1] ∧
+              e1.record.ctx = ctx ∧ e1.record.msg = msg ∧
+              e2.record.ctx = ctx ∧ e2.record.msg = msg ∧
+              e1.record.r ≠ e2.record.r ∧ e1.parts.bytes ≠ e2.parts.bytes) +
+      ofFrac 1 (2 ^ 127) (Nat.two_pow_pos 127) :=
+  @B_SLH_DSA_128_hedged_sign_twice_distinct_ge
 
 end Security
 end BSlhDsa128

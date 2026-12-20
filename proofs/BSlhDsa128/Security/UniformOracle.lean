@@ -332,7 +332,7 @@ private theorem searchMsgCtr_eq_sampleCtrTrace {p : Params} {seed skSeed root r 
       have hlen : c + 1 + tr.rej.length = c + (v :: tr.rej).length := by simp; omega
       simp only [addCtrTrace, hlen]
 
-private theorem searchMsgCtr_eq_rej_valid {p : Params} (hv : p.Valid)
+theorem searchMsgCtr_eq_rej_valid {p : Params} (hv : p.Valid)
     {seed skSeed root r ctx msg : Bytes}
     {Y_pub Y_sec : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     (hroot : root.length = 16) (hr : r.length = 16) (hctx : ctx.length ≤ 255)
@@ -354,7 +354,7 @@ private theorem searchMsgCtr_eq_rej_valid {p : Params} (hv : p.Valid)
   refine expect_congr (sampleRejTrace p maxCtr) fun rTr => expect_congr (unifValidDigest p) fun d => ?_
   simp only [Nat.zero_add]
 
-private theorem addCtrTrace_mem_iff (seed' root r ctx msg : Bytes) :
+theorem addCtrTrace_mem_iff (seed' root r ctx msg : Bytes) :
     ∀ (c : Nat) (rej : List (Vector UInt8 32)) (acc : Option (Vector UInt8 32))
       (signed : List (Bytes × Vector UInt8 32)) (kv : Bytes × Vector UInt8 32),
       kv ∈ addCtrTrace seed' root r ctx msg c rej acc signed ↔
@@ -391,7 +391,7 @@ private theorem addCtrTrace_mem_iff (seed' root r ctx msg : Bytes) :
       · right; right
         exact ⟨d, hacc, by simpa [Nat.add_assoc, Nat.add_comm 1 vs.length] using hkv⟩
 
-private theorem addCtrTrace_nodup {seed' root r ctx msg : Bytes}
+theorem addCtrTrace_nodup {seed' root r ctx msg : Bytes}
     (hs : seed'.length = 16) (hroot : root.length = 16) (hr : r.length = 16) (hctx : ctx.length ≤ 255) :
     ∀ (c : Nat) (rej : List (Vector UInt8 32)) (acc : Option (Vector UInt8 32))
       (signed : List (Bytes × Vector UInt8 32)),
@@ -1652,7 +1652,7 @@ private theorem msgInput_length_ge_msg' (seed root r ctx msg ctr : Bytes) :
   omega
 
 /-- Deterministic extraction on any valid winning outcome of `idealCtrInner`. -/
-private theorem idealCtr_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
+theorem idealCtr_win_implies_col_or_fors {p : Params} (hv : p.Valid) {seed skSeed : Bytes}
     (hseed : seed.length = 16)
     {Y_pub Y_exp Y_hid : Adrs → Vector UInt8 32} {wctr : Nat → Nat → Bytes → Bytes}
     (hpub : ValidPubTable p Y_pub wctr) {rejWots : List (Bytes × Vector UInt8 32)}
