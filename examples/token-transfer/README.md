@@ -47,7 +47,9 @@ tag ∥ amount ∥ [decimals] ∥ [fee] ∥ memo ∥ signature
 
 SOL uses the state and destination. Token transfers use the state, source token
 account, mint (tags 3 and 4 only), destination and token program, in that order.
-The program accepts only SPL Token and Token-2022.
+The program accepts only SPL Token and Token-2022. Tag 3 uses `TransferChecked` with SPL Token and `TransferCheckedWithFee` with an expected fee of zero with Token-2022; a transfer between different accounts credits exactly the signed amount or fails if the mint fee changes. Tag 4 uses Token-2022 `TransferCheckedWithFee` with the signed fee and is refused with SPL Token.
+
+Amounts and fees are in the token’s base units. Tag 3 requires the mint’s current fee to be zero; tag 4 accepts only its signed fee. Mint settings such as a transfer hook, pause, freeze or default-frozen accounts, and CPI guard on the source can still refuse a transfer. Interest-bearing or scaled-UI mints change the displayed amount, not the base units. A permanent delegate can move balances independently; confidential balances are outside these instructions. Extra accounts read by a transfer hook are not signed.
 
 ### What the signature covers
 
@@ -108,6 +110,8 @@ bash scripts/sample.sh
 
 Compute units (CU) measure execution work. Cost units measure the share of the block budget charged to a transaction.
 
+The script also runs `fee_change_after_signing`, which raises a mint fee after signing and checks that the transfer fails.
+
 The script builds the program and hook with the Solana platform tools v1.57. Standalone LiteSVM runs the
 transfers, including the oversized case with a separate instruction to create the associated token account.
 
@@ -118,7 +122,7 @@ and [localnet.jsonl](localnet.jsonl).
 
 ## Measured
 
-The measurements come from `bash scripts/sample.sh` ([localnet.jsonl](localnet.jsonl), [litesvm.jsonl](litesvm.jsonl)).
+The measurements come from `bash scripts/sample.sh` on 20 December 2026 ([localnet.jsonl](localnet.jsonl), [litesvm.jsonl](litesvm.jsonl)).
 The program was built with the platform tools v1.57 and run on a local Agave 4.5.0-rc.1 test validator with its own SPL Token,
 Token-2022 and Memo programs, which reported the same compute units as its LiteSVM 0.18 mirror.
 
@@ -145,27 +149,27 @@ The memo case uses a six-byte memo.
 
 | Transfer | Median CU | Minimum CU | Maximum CU | Cost units |
 | --- | ---: | ---: | ---: | ---: |
-| SOL | 56,039 | 55,977 | 56,114 | 58,600 |
-| SPL Token `Transfer` | 57,491 | 57,437 | 57,531 | 60,376 |
-| SPL Token `TransferChecked` | 57,617 | 57,585 | 57,703 | 60,502 |
-| Token-2022 `Transfer` | 59,243 | 59,157 | 59,287 | 62,224 |
-| Token-2022 `TransferChecked` | 59,494 | 59,427 | 59,598 | 62,475 |
-| Token-2022 `TransferCheckedWithFee`, transfer-fee mint | 60,725 | 60,688 | 60,828 | 63,716 |
-| Token-2022 `TransferChecked`, transfer-hook mint | 65,052 | 65,009 | 65,146 | 68,041 |
-| Token-2022 `TransferChecked`, required memo | 64,665 | 64,602 | 64,743 | 67,672 |
+| SOL | 55,989 | 55,879 | 56,039 | 58,550 |
+| SPL Token `Transfer` | 57,470 | 57,411 | 57,523 | 60,355 |
+| SPL Token `TransferChecked` | 57,635 | 57,580 | 57,692 | 60,520 |
+| Token-2022 `Transfer` | 59,216 | 59,151 | 59,250 | 62,197 |
+| Token-2022 `TransferChecked` | 59,654 | 59,570 | 59,693 | 62,635 |
+| Token-2022 `TransferCheckedWithFee`, transfer-fee mint | 60,764 | 60,648 | 60,809 | 63,747 |
+| Token-2022 `TransferChecked`, transfer-hook mint | 65,187 | 65,151 | 65,247 | 68,168 |
+| Token-2022 `TransferChecked`, required memo | 64,790 | 64,724 | 64,848 | 67,797 |
 
 ### Execution by program
 
 | Transfer | Wallet including verification (CU) | Verification alone (CU) | Token program (CU) |
 | --- | ---: | ---: | ---: |
-| SOL | 56,039 | 55,551 | – |
-| SPL Token `Transfer` | 57,415 | 55,568 | 76 |
-| SPL Token `TransferChecked` | 57,512 | 55,549 | 105 |
-| Token-2022 `Transfer` | 57,418 | 55,564 | 1,825 |
-| Token-2022 `TransferChecked` | 57,533 | 55,573 | 1,961 |
-| Token-2022 `TransferCheckedWithFee`, transfer-fee mint | 57,508 | 55,549 | 3,217 |
-| Token-2022 `TransferChecked`, transfer-hook mint | 57,637 | 55,551 | 7,415 |
-| Token-2022 `TransferChecked`, required memo | 58,558 | 55,560 | 2,518 |
+| SOL | 55,989 | 55,590 | – |
+| SPL Token `Transfer` | 57,394 | 55,573 | 76 |
+| SPL Token `TransferChecked` | 57,530 | 55,632 | 105 |
+| Token-2022 `Transfer` | 57,391 | 55,563 | 1,825 |
+| Token-2022 `TransferChecked` | 57,562 | 55,551 | 2,092 |
+| Token-2022 `TransferCheckedWithFee`, transfer-fee mint | 57,547 | 55,582 | 3,217 |
+| Token-2022 `TransferChecked`, transfer-hook mint | 57,641 | 55,524 | 7,546 |
+| Token-2022 `TransferChecked`, required memo | 58,552 | 55,552 | 2,649 |
 
 - Wallet and verification: the compute units of the transaction less those of the token program, and less those
   of the Memo program in the memo row (3,589).
@@ -193,13 +197,13 @@ uses this code. Both return 1 for insufficient funds.
 
 - Changing the amount, destination, wallet, token program or memo, or replaying
   a request, changes the expected message. The measured cases failed the initial
-  check for 19 zero bits in the digest and used 769 to 912 CU per transaction.
+  check for 19 zero bits in the digest and used 735 to 878 CU per transaction.
   A changed message passes that first check with probability 2^−19 (about one in 524,000).
-- Changing the last signature byte required full verification, at 55,963 to 56,134 CU.
+- Changing the last signature byte required full verification, at 55,858 to 56,092 CU.
 - Token-2022 accepts a plain `Transfer` on a mint without extensions (fourth row). It refuses one on a mint with a
   transfer fee or a transfer hook (custom error 31, `MintRequiredForTransfer`), and a transfer without a memo to a
   destination that requires one (custom error 36, `NoMemo`). These refusals come after the signature check, and the
-  whole transaction fails, nonce included: 58,825 to 59,658 compute units.
+  whole transaction fails, nonce included: 58,708 to 59,671 compute units.
 
 [Throughput on Solana](../../README.md#throughput-on-solana) turns these figures into transfers per block and per
 second.
@@ -210,7 +214,7 @@ Set `TPS_KEYS` to the directory containing `devnet-payer.json` and `devnet-progr
 matches the build, the script reuses it. Otherwise it uses `devnet-buffer.json` in the same directory to deploy or
 upgrade before measuring. Medians use the higher middle value, with two-transaction cases counted separately.
 
-Measured on devnet on 19 December 2026, with `TPS_DEVNET=1 TPS_PARTS=devnet bash scripts/tps.sh`: the
+Measured on devnet on 20 December 2026, with `TPS_DEVNET=1 TPS_PARTS=devnet bash scripts/tps.sh`: the
 program, deployed at `5Lps1YY5ibGB7gqcuSQxoJkCDwZnYoheqW4daueHce3M`, received one transaction at a time, each
 transfer with a fresh hedged signature.
 
@@ -227,18 +231,18 @@ Ten transfers per row. Token program figures come from transaction logs.
 
 | Transfer | Bytes | Median CU | Minimum CU | Maximum CU | Token program (CU) | Cost units |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| SOL | 3,949 | 55,996 | 55,916 | 56,070 | – | 58,557 |
-| SPL Token `Transfer` | 4,015 | 57,504 | 57,416 | 57,596 | 76 | 60,389 |
-| SPL Token `TransferChecked` | 4,049 | 57,646 | 57,568 | 57,707 | 105 | 60,531 |
-| Token-2022 `TransferChecked` | 4,049 | 59,600 | 59,490 | 59,687 | 2,031 | 62,637 |
-| Token-2022 `TransferCheckedWithFee`, transfer-fee mint | 4,057 | 61,236 | 61,173 | 61,303 | 3,681 | 64,275 |
+| SOL | 3,949 | 55,956 | 55,865 | 56,052 | – | 58,517 |
+| SPL Token `Transfer` | 4,015 | 57,458 | 57,409 | 57,526 | 76 | 60,343 |
+| SPL Token `TransferChecked` | 4,049 | 57,629 | 57,570 | 57,642 | 105 | 60,514 |
+| Token-2022 `TransferChecked` | 4,049 | 59,686 | 59,637 | 59,738 | 2,031 | 62,723 |
+| Token-2022 `TransferCheckedWithFee`, transfer-fee mint | 4,057 | 61,186 | 61,113 | 61,283 | 3,681 | 64,225 |
 
-Devnet’s Token-2022 used 70 more CU than the local validator for `TransferChecked`
+Devnet’s Token-2022 used 61 fewer CU than the local validator for `TransferChecked`
 and 464 more with a fee. The run measured cost per transaction, not throughput.
 Besides setup, it covered these cases.
 
 - Ten SPL Token transfers used accounts created in the preceding transaction
-  (57,495 to 57,646 CU). The RPC rejected combined creation and transfer at
+  (57,393 to 57,681 CU). The RPC rejected combined creation and transfer at
   4,154 and 4,156 bytes.
 - Four signed requests each succeeded once. Changes to amount, destination,
   token program or signature and attempts to replay produced 19 refusals

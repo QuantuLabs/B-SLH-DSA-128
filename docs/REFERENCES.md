@@ -102,9 +102,9 @@ until 17 June and are published; no final version as of 18 December 2026.
 - Verifying SLH-DSA-SHA2-128-24 takes 278.5 hash calls on average, counted from Table 1: 2 for
   the message digest, 150 for FORS, 1 for the FORS key, 102.5 chain steps, 1 for the WOTS key
   and 22 for the path.
-- In the layout of this project's benchmark, a 3,692-byte signature makes a 3,940-byte
-  transaction ([README](../README.md#the-numbers)). A 3,856-byte signature would make 4,104 bytes,
-  8 more than a v1 transaction allows.
+- In the layout of this project's benchmark, a 3,692-byte signature makes a 3,939-byte
+  transaction ([README](../README.md#the-numbers)). A 3,856-byte signature would make 4,103 bytes,
+  7 more than a v1 transaction allows.
 Both designs use a signing limit to shrink the hypertree. SLH-DSA-SHA2-128-24
 keeps standard components and averages 278.5 verification calls against 430.
 Most calls hash 58 extra bytes because of seed padding and the 22-byte address.
@@ -398,7 +398,7 @@ charged against the block budget, including costs beyond execution.
   V1" in Agave) is active since slot 447,120,000, the start of epoch 1,035 (feature account read on
   18 December 2026, in epoch 1,118).
 - The recorded B-SLH-DSA-128 benchmark transaction is
-  3,940 bytes for a 3,692-byte signature, 156 bytes under it.
+  3,939 bytes for a 3,692-byte signature, 157 bytes under it.
 
 ### SIMD-0742, Increase TxV1 Size Limit to 8192 Bytes
 
@@ -450,7 +450,7 @@ request open, proposal, created 28 October 2026.
 - Sixteen 512-bit vector registers for programs. Its measurements: Keccak-f[1600] from 11,824 to
   988 units per permutation, Falcon-512 verification from 182,738 to 21,394 units.
 - The proposal leaves B-SLH-DSA-128 costs unchanged because `sol_sha256` is unchanged. If adopted, Falcon-512 would verify
-  for fewer units than this scheme (55,644 for B-SLH-DSA-128).
+  for fewer units than this scheme (55,640 for B-SLH-DSA-128).
 
 ### Anza's post-quantum prototype cluster
 
@@ -477,7 +477,7 @@ December 2026, cited by date.
 
 Four open-source projects report costs for the standard 7,856-byte signature.
 Their measurements cover different operations. B-SLH-DSA-128 verification
-takes one transaction and a median of 55,644 CU (`bash scripts/bench.sh`).
+takes one transaction and a median of 55,640 CU (`bash scripts/bench.sh`).
 
 | Project | Operation and environment | Minimum CU | Maximum CU |
 | --- | --- | ---: | ---: |
@@ -527,7 +527,7 @@ reports a range, with its lower endpoint in the reported CU column.
   Each spend sends a chosen amount to one account and the remainder to a refund account. No
   compute units published.
 - For comparison, B-SLH-DSA-128 has a 32-byte key and a
-  3,692-byte signature, verifies for 55,644 units, and is stateless up to 2^34 signatures (about
+  3,692-byte signature, verifies for 55,640 units, and is stateless up to 2^34 signatures (about
   17.2 billion).
 
 <a id="7-attacks-and-pitfalls"></a>

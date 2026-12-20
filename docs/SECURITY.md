@@ -291,7 +291,7 @@ The one-call cost separates this key from the same seeds used with other paramet
 
 These costs use 1,000 random digit vectors, or 300 for T = 114 and w = 64, and the counting functions of `scripts/security_checks.py`. Binding also prevents keys made from the same seeds under different parameters from sharing hash targets. `BSlhDsa128.cross_set_forgery` states that a cross-parameter acceptance requires a collision of binding inputs or a second preimage of PK.root. The `neighbouring_sets_reject_each_other` test in `sign/tests/roundtrip.rs` checks five neighbors of each of two small test parameter sets: with the same PK.seed, their PK.root values differ and no signature verifies across them.
 
-The derivation costs one SHA-256 call over 41 bytes and 129 compute units per verification, measured on the same signatures with and without it. It adds no signature bytes. Compute units are Solana's charge for execution work. A verifier can cache the derived seed for a recorded public key.
+The derivation costs one SHA-256 call over 41 bytes and 131 compute units per verification, measured on the same signatures with and without it. It adds no signature bytes. Compute units are Solana's charge for execution work. A verifier can cache the derived seed for a recorded public key.
 
 ## 7. Multi-user and multi-target attacks
 
@@ -366,7 +366,7 @@ For every signature, the signer performs these checks:
    authentication path from the tree. A fault in the tree after comparison changes only
    the path, so step 4 withholds the signature;
 4. verify the finished signature;
-5. if a check fails, return no signature and erase the partial signature and every intermediate value.
+5. if a check fails, return no signature and erase the partial signature and the buffers listed in [Erasure](#83-erasure).
 
 - The `b-slh-dsa-128-sign` signer crate runs the second computations and the re-scans with another assignment of hashes to
   SIMD lanes, so that a fault that repeats at the same lane and step does not hit both.

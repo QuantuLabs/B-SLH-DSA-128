@@ -425,8 +425,8 @@ For every signature, a signer MUST:
    read its authentication path from the tree. A fault in the tree after the
    comparison changes only the path, and step 4 withholds the signature.
 4. verify the finished signature.
-5. if a check fails, return no signature and erase the partial signature and
-   every intermediate value.
+5. if a check fails, return no signature and erase the partial signature and the buffers listed in
+   [Clearing secret data](#clearing-secret-data).
 
 The second computations SHOULD split the work differently (other threads,
 lanes or order), so that a fault that repeats at the same point does not hit
