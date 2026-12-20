@@ -138,15 +138,15 @@ impl Signer {
         pk
     }
 
-    /// Signs `msg` under `ctx`. With `None`, each call requests 16 fresh random bytes, so repeated messages
-    /// normally yield different signatures. `Some(PK.seed)` signs deterministically.
+    /// Signs `msg` under the context `ctx`, hedged with 16 fresh random bytes when `rand` is `None`, with `rand`
+    /// otherwise; `Some(PK.seed)` signs deterministically. Hedged signing of one message twice normally gives two
+    /// different signatures, but not always.
     ///
-    /// Count every computation of `R` across all copies of the key, including retries and failed calls.
-    /// Reserve the budget durably before each computation or reserve an upper bound before signing.
-    /// Charge unused reservations against the budget.
+    /// Every computation of `R` counts against the key's signature budget, on every copy of the key, failed calls
+    /// included: record it durably before calling, or bound the count.
     ///
-    /// Both computations of `P_0` and, for two layers, of `P_1` must agree. Each WOTS+C counter must be
-    /// the first for which the remaining chain steps sum to `T`. The signature must verify before release.
+    /// No signature is released unless `P_0`, and `P_1` when there are two layers, computed twice agree, each
+    /// WOTS+C counter is the first for which the remaining chain steps sum to `T`, and the signature verifies.
     pub fn sign(&self, ctx: &[u8], msg: &[u8], rand: Option<[u8; 16]>) -> Result<Vec<u8>, SignError> {
         let rand = Zeroizing::new(rand);
         if ctx.len() > 255 {

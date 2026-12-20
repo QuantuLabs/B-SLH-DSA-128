@@ -230,8 +230,8 @@ The reference verifier uses the Python standard library only. It accepts the six
 stated number of hash calls and rejects 1,160 changed inputs.
 
 The measured program ELF was 26,280 bytes. Its SHA-256 hash appears as `elf_sha256` in the
-measurement files. The reported compute units apply to that ELF. The checkout and Cargo home
-paths can affect function order, file size and hash, even when the checkout path is remapped.
+measurement files. The reported compute units apply to that ELF. A build from other checkout or
+Cargo home paths can differ in function order, size and hash.
 
 ## Lean proofs
 
