@@ -8,6 +8,7 @@ import BSlhDsa128.Security.UniformCorrectness
 import BSlhDsa128.Security.CounterBounds
 import BSlhDsa128.Security.Hedged
 import BSlhDsa128.Security.HmacRandomiser
+import BSlhDsa128.Security.MultiUser
 
 /-! # Pinned statements and definitions
 
@@ -156,6 +157,57 @@ theorem pinned_sufCmaGameUniformPubHmacHedged_def (p : Params) (seed : Bytes)
          | none => .pure false
          | some (Y_pub, wctr, rejWots) =>
            sufCmaGameRealHmacHedgedWithRej p seed Y_pub wctr rejWots maxMsgCtr Q q A) :=
+  rfl
+
+theorem pinned_NoKeyCollision_def {U : Nat} (keys : Fin U → UserKey) :
+    NoKeyCollision keys =
+      ((∀ i j : Fin U, i ≠ j → (keys i).seed ≠ (keys j).seed) ∧
+       (∀ i j : Fin U, i ≠ j → boundSeedY (keys i).Y_pub ≠ boundSeedY (keys j).Y_pub)) :=
+  rfl
+
+theorem pinned_noKeyCollisionBool_def {U : Nat} (keys : Fin U → UserKey) :
+    noKeyCollisionBool keys =
+      ((List.finRange U).all fun i =>
+        (List.finRange U).all fun j =>
+          (i == j) || ((keys i).seed != (keys j).seed && boundSeedY (keys i).Y_pub != boundSeedY (keys j).Y_pub)) :=
+  rfl
+
+theorem pinned_detMulti_def (p : Params) {U : Nat} (keys : Fin U → UserKey)
+    (signeds : Fin U → List (Bytes × Vector UInt8 32)) (x : Bytes) :
+    detMulti p keys signeds x =
+      ((List.finRange U).findSome? fun i =>
+        detReal p (keys i).seed (keys i).skSeed (keys i).Y_pub (keys i).Y_sec (keys i).wctr (signeds i) x) :=
+  rfl
+
+theorem pinned_sufCmaGameMultiUser_def (p : Params) (U maxWotsCtr maxMsgCtr Q : Nat)
+    (qs : Fin U → Nat) (M : (Fin U → Bytes) → MultiAdv U Q qs) :
+    sufCmaGameMultiUser p U maxWotsCtr maxMsgCtr Q qs M =
+      (.bind (sampleUserKeys p maxWotsCtr U) fun
+        | none => .pure false
+        | some keys =>
+          .bind (runAdvMulti p keys maxMsgCtr (M (fun i => (keys i).pk p))
+              (fun _ => []) (fun _ => []) (fun i => (keys i).rejWots) []) fun st =>
+          let u := st.targetUser
+          .bind (finishVerify p (keys u).seed (pkRootY p (keys u).Y_pub)
+              (detMulti p keys st.signeds) st.ctx st.msg st.sig st.tbl) fun vr =>
+          .pure (vr.ok && isFreshForgery (st.entries u) st.ctx st.msg st.sig)) :=
+  rfl
+
+theorem pinned_sufCmaGameMultiUserOrCollision_def (p : Params) (U maxWotsCtr maxMsgCtr Q : Nat)
+    (qs : Fin U → Nat) (M : (Fin U → Bytes) → MultiAdv U Q qs) :
+    sufCmaGameMultiUserOrCollision p U maxWotsCtr maxMsgCtr Q qs M =
+      (.bind (sampleUserKeys p maxWotsCtr U) fun
+        | none => .pure false
+        | some keys =>
+          if noKeyCollisionBool keys then
+            .bind (runAdvMulti p keys maxMsgCtr (M (fun i => (keys i).pk p))
+                (fun _ => []) (fun _ => []) (fun i => (keys i).rejWots) []) fun st =>
+            let u := st.targetUser
+            .bind (finishVerify p (keys u).seed (pkRootY p (keys u).Y_pub)
+                (detMulti p keys st.signeds) st.ctx st.msg st.sig st.tbl) fun vr =>
+            .pure (vr.ok && isFreshForgery (st.entries u) st.ctx st.msg st.sig)
+          else
+            .pure true) :=
   rfl
 
 /-! ## Pinned security, binding, correctness, and uniform-oracle theorems -/
@@ -457,6 +509,83 @@ theorem pinned_B_SLH_DSA_128_hmacHedged_replay_verifies_ge : ∀ {seed : Bytes},
             vr.ok = true ∧ isFreshForgery st.entries st.ctx st.msg st.sig = false) +
       ofFrac 1 (2 ^ 8191) (Nat.two_pow_pos 8191) :=
   @B_SLH_DSA_128_hmacHedged_replay_verifies_ge
+
+theorem pinned_prob_keyCollision_le : ∀ (p : Params) (maxWotsCtr U : Nat),
+    prob (sampleUserKeys p maxWotsCtr U) (fun | none => False | some keys => ¬ NoKeyCollision keys) ≤
+      ofFrac (U * (U - 1)) (2 ^ 128) (Nat.two_pow_pos 128) :=
+  prob_keyCollision_le
+
+theorem pinned_rom_suf_cma_security_multi_user_or_collision : ∀ {p : Params}, p.Valid →
+    ∀ (U : Nat) {maxWotsCtr maxMsgCtr : Nat}, maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 →
+    ∀ (Q q : Nat) (qs : Fin U → Nat), (∀ u : Fin U, qs u ≤ q) →
+    ∀ (M : (Fin U → Bytes) → MultiAdv U Q qs),
+    prob (sufCmaGameMultiUserOrCollision p U maxWotsCtr maxMsgCtr Q qs M) (· = true) ≤
+      ofNat U * (ofFrac (3 * Q + 2 * p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) +
+        ofNat (Q + 1) * epsBin q p.h p.a p.k p.z) +
+      ofFrac (U * (U - 1)) (2 ^ 128) (Nat.two_pow_pos 128) :=
+  @rom_suf_cma_security_multi_user_or_collision
+
+theorem pinned_rom_suf_cma_security_multi_user : ∀ {p : Params}, p.Valid →
+    ∀ (U : Nat) {maxWotsCtr maxMsgCtr : Nat}, maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 →
+    ∀ (Q q : Nat) (qs : Fin U → Nat), (∀ u : Fin U, qs u ≤ q) →
+    ∀ (M : (Fin U → Bytes) → MultiAdv U Q qs),
+    prob (sufCmaGameMultiUser p U maxWotsCtr maxMsgCtr Q qs M) (· = true) ≤
+      ofNat U * (ofFrac (3 * Q + 2 * p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) +
+        ofNat (Q + 1) * epsBin q p.h p.a p.k p.z) +
+      ofFrac (U * (U - 1)) (2 ^ 128) (Nat.two_pow_pos 128) :=
+  @rom_suf_cma_security_multi_user
+
+theorem pinned_B_SLH_DSA_128_suf_cma_multi_user_or_collision_tight : ∀ (U : Nat)
+    {maxWotsCtr maxMsgCtr : Nat}, maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 →
+    ∀ (Q : Nat) (qs : Fin U → Nat), (∀ u : Fin U, qs u ≤ 2 ^ 34) →
+    ∀ (M : (Fin U → Bytes) → MultiAdv U Q qs),
+    prob (sufCmaGameMultiUserOrCollision B_SLH_DSA_128 U maxWotsCtr maxMsgCtr Q qs M) (· = true) ≤
+      ofNat U * ofFrac (13 * Q + 3441) (2 ^ 130) (Nat.two_pow_pos 130) +
+      ofFrac (U * (U - 1)) (2 ^ 128) (Nat.two_pow_pos 128) :=
+  @B_SLH_DSA_128_suf_cma_multi_user_or_collision_tight
+
+theorem pinned_B_SLH_DSA_128_suf_cma_multi_user_tight : ∀ (U : Nat)
+    {maxWotsCtr maxMsgCtr : Nat}, maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 →
+    ∀ (Q : Nat) (qs : Fin U → Nat), (∀ u : Fin U, qs u ≤ 2 ^ 34) →
+    ∀ (M : (Fin U → Bytes) → MultiAdv U Q qs),
+    prob (sufCmaGameMultiUser B_SLH_DSA_128 U maxWotsCtr maxMsgCtr Q qs M) (· = true) ≤
+      ofNat U * ofFrac (13 * Q + 3441) (2 ^ 130) (Nat.two_pow_pos 130) +
+      ofFrac (U * (U - 1)) (2 ^ 128) (Nat.two_pow_pos 128) :=
+  @B_SLH_DSA_128_suf_cma_multi_user_tight
+
+theorem pinned_B_SLH_DSA_128_multi_user_keygen_fail_le : ∀ (U : Nat),
+    prob (sampleUserKeys B_SLH_DSA_128 (2 ^ 32) U) (·.isNone = true) ≤
+      ofNat U * ofFrac 1 (2 ^ 16348) (Nat.two_pow_pos 16348) :=
+  B_SLH_DSA_128_multi_user_keygen_fail_le
+
+theorem pinned_sufCmaGameMultiUser_one_eq : ∀ (p : Params) (maxWotsCtr maxMsgCtr Q q : Nat)
+    (A : Bytes → Adv Q q),
+    prob (sufCmaGameMultiUser p 1 maxWotsCtr maxMsgCtr Q (fun _ => q)
+        (fun pks => liftSingleAdv (A (pks 0)))) (· = true) =
+      expect unifSecret fun seed =>
+        prob (sufCmaGameUniformPub p seed maxWotsCtr maxMsgCtr Q q A) (· = true) :=
+  sufCmaGameMultiUser_one_eq
+
+theorem pinned_multiUser_replay_loses : ∀ {p : Params}, p.Valid → ∀ {U : Nat} (u : Fin U)
+    (maxWotsCtr maxMsgCtr : Nat) (ctx msg : Bytes),
+    prob (sufCmaGameMultiUser p U maxWotsCtr maxMsgCtr 0 (fun j => if j = u then 1 else 0)
+        (fun _ => multiReplayAdv u ctx msg)) (· = true) = 0 :=
+  @multiUser_replay_loses
+
+theorem pinned_B_SLH_DSA_128_multiUser_one_replay_verifies_ge : ∀ (ctx msg : Bytes),
+    ctx.length ≤ 255 →
+    (1 : NNQ) ≤
+      prob (.bind (sampleUserKeys B_SLH_DSA_128 (2 ^ 32) 1) fun
+            | none => .pure false
+            | some keys =>
+              .bind (runAdvMulti B_SLH_DSA_128 keys (2 ^ 32) (multiReplayAdv (0 : Fin 1) ctx msg)
+                  (fun _ => []) (fun _ => []) (fun i => (keys i).rejWots) []) fun st =>
+              let u := st.targetUser
+              .bind (finishVerify B_SLH_DSA_128 (keys u).seed (pkRootY B_SLH_DSA_128 (keys u).Y_pub)
+                  (detMulti B_SLH_DSA_128 keys st.signeds) st.ctx st.msg st.sig st.tbl) fun vr =>
+              .pure (vr.ok && !isFreshForgery (st.entries u) st.ctx st.msg st.sig)) (· = true) +
+      ofFrac 1 (2 ^ 8191) (Nat.two_pow_pos 8191) :=
+  B_SLH_DSA_128_multiUser_one_replay_verifies_ge
 
 end Security
 end BSlhDsa128

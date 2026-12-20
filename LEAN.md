@@ -34,9 +34,9 @@ for every hash function except the SHA-256 examples and the security bound.
    queries and at most 2^34 signing queries (about 17.2 billion) outputs a new accepted B-SLH-DSA-128 (context,
    message, signature) triple with probability at most (13Q + 3441)/2^130: about 126.3 bits.
 
-`proofs/scripts/check.py` rebuilds 61 modules with warnings as errors and rejects
-`sorry`, `axiom`, `native_decide` and related shortcuts. It checks 7791 declarations.
-The 341 listed theorems, including those cited here, depend only on `propext`,
+`proofs/scripts/check.py` rebuilds 62 modules with warnings as errors and rejects
+`sorry`, `axiom`, `native_decide` and related shortcuts. It checks 8205 declarations.
+The 368 listed theorems, including those cited here, depend only on `propext`,
 `Classical.choice` and `Quot.sound`.
 
 ## Refinement of the Rust verifier
@@ -239,6 +239,42 @@ context bytes and no hash queries yields an accepted replay signature with proba
 `1 − 1/2^8191` (`BSlhDsa128.Security.B_SLH_DSA_128_hmacDet_replay_verifies_ge`,
 `BSlhDsa128.Security.B_SLH_DSA_128_hmacHedged_replay_verifies_ge`).
 
+**Multi-user security (several keys).** `BSlhDsa128.Security.sufCmaGameMultiUser`
+(`proofs/BSlhDsa128/Security/MultiUser.lean`) models `U` independent keys sharing one random oracle.
+Each key draws an independent uniform 16-byte `PK.seed`, an independent uniform `SK.seed`, and runs WOTS+C
+counter searches up to `maxWotsCtr`. An adaptive adversary receives all `U` public keys, makes at most `Q`
+hash queries to the shared oracle and at most `qs u` signing queries to each user `u`, and wins by
+outputting a fresh accepted forgery under any chosen target key `u*`.
+
+When all `U` keys have pairwise distinct `PK.seed` and pairwise distinct derived `PK.seed′`
+(`BSlhDsa128.Security.NoKeyCollision`), every user's hash inputs are disjoint from every other user's inputs.
+A reduction using pre-sampled simulation tapes maps a forgery on any fixed target key `u*` directly to the
+single-user uniform-oracle game with zero extra challenger queries (`BSlhDsa128.Security.prob_multi_winOnUser_le`).
+Combining a union bound over all `U` keys with the key-collision bound `U·(U − 1) / 2^128`
+(`BSlhDsa128.Security.prob_keyCollision_le`) proves, for every valid `p`, search limits at most `2^32`
+(about 4.3 billion), and per-key signing cap `∀ u, qs u ≤ q`, that even in the stronger game
+`BSlhDsa128.Security.sufCmaGameMultiUserOrCollision` where any key collision wins
+(`BSlhDsa128.Security.rom_suf_cma_security_multi_user_or_collision`,
+`BSlhDsa128.Security.rom_suf_cma_security_multi_user`):
+
+    Pr[win] ≤ U · ((3Q + 2·hashCalls) / 2^128 + (Q + 1) · ε(q)) + U·(U − 1) / 2^128
+
+For B-SLH-DSA-128 with `∀ u, qs u ≤ 2^34` (about 17.2 billion) signing queries per key,
+`BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_multi_user_tight` (and
+`BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_multi_user_or_collision_tight`) proves:
+
+    Pr[win] ≤ U · (13Q + 3441) / 2^130 + U·(U − 1) / 2^128
+
+At `U = 2^20` (about 1.05 million) keys and `Q = 2^64` (about 18.4 billion billion) hash queries, the bound
+is about `2^−42.3`, with key-collision probability below `2^−88`. At `maxWotsCtr = 2^32` (about 4.3 billion),
+the probability that any of the `U` keys fails WOTS+C search is at most `U / 2^16348`
+(`BSlhDsa128.Security.B_SLH_DSA_128_multi_user_keygen_fail_le`). At `U = 1`, the multi-user game equals
+`BSlhDsa128.Security.sufCmaGameUniformPub` averaged over uniform 16-byte `PK.seed`
+(`BSlhDsa128.Security.sufCmaGameMultiUser_one_eq`); replaying a returned signature wins with probability 0
+(`BSlhDsa128.Security.multiUser_replay_loses`), and at `U = 1` with both limits set to `2^32` (about 4.3 billion)
+a single signing query yields an accepted replay with probability at least `1 − 1/2^8191`
+(`BSlhDsa128.Security.B_SLH_DSA_128_multiUser_one_replay_verifies_ge`).
+
 **From the Rust verifier to the bound.** `BSlhDsa128.Refine.sufCmaGameUniformPubRust` (`proofs/BSlhDsa128/Refine/Security.lean`)
 is the same game as `BSlhDsa128.Security.sufCmaGameUniformPub`, except that its win check runs the translated Rust
 verifier `b_slh_dsa_128.verify` with `b_slh_dsa_128.sets.B_SLH_DSA_128` on the game's
@@ -289,7 +325,7 @@ For every hash function. A collision is two different inputs whose outputs agree
 ## Not proved
 
 - SHA-256 as it is: the bound treats it as a random oracle, with no Merkle–Damgård or compression structure.
-- Several keys (multi-user security) and quantum adversaries.
+- Quantum adversaries (the random-oracle proof is classical).
 - The number of hash calls the Rust verifier makes: tested with the vectors (feature `count`);
   `BSlhDsa128.Refine.verify_accept_hash_calls` counts those of the specification.
 
@@ -328,7 +364,7 @@ It runs one Lean process at a time, compiles the Aeneas-dependent modules direct
 ends with:
 
     PASS 5 vectors, 10469 mutations rejected
-    Audited 7791 declarations in 61 modules; 341 listed theorems depend on propext, Classical.choice, Quot.sound only.
+    Audited 8205 declarations in 62 modules; 368 listed theorems depend on propext, Classical.choice, Quot.sound only.
     LEAN.md matches the run: its names exist, its theorems are in the lists, its counts are these.
     CHECK PASSED
 
@@ -337,7 +373,7 @@ sources and compares `BSlhDsa128/Spec/Sets.lean` with the rendering of `verify/s
 this page's backticked names in the `BSlhDsa128`, `b_slh_dsa_128` and `b_slh_dsa_128_program` namespaces
 and the five run totals shown above.
 
-`BSlhDsa128/Security/Statements.lean` pins the 17 definitions and 36 theorem types restated there by definitional
+`BSlhDsa128/Security/Statements.lean` pins the 22 definitions and 45 theorem types restated there by definitional
 equality. The Aeneas-dependent check in `scripts/Audit.lean.in` pins the two Rust security theorem types named
 [above](#security-bound) (the `_tight` bound and the general game equality) together with the two Solana
 program theorem types (`BSlhDsa128.Refine.process_refines_rust_verify` and `BSlhDsa128.Refine.process_ok_iff`).
