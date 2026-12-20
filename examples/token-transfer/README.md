@@ -47,9 +47,18 @@ tag ∥ amount ∥ [decimals] ∥ [fee] ∥ memo ∥ signature
 
 SOL uses the state and destination. Token transfers use the state, source token
 account, mint (tags 3 and 4 only), destination and token program, in that order.
-The program accepts only SPL Token and Token-2022. Tag 3 uses `TransferChecked` with SPL Token and `TransferCheckedWithFee` with an expected fee of zero with Token-2022; a transfer between different accounts credits exactly the signed amount or fails if the mint fee changes. Tag 4 uses Token-2022 `TransferCheckedWithFee` with the signed fee and is refused with SPL Token.
+The program accepts only SPL Token and Token-2022.
 
-Amounts and fees are in the token’s base units. Tag 3 requires the mint’s current fee to be zero; tag 4 accepts only its signed fee. Mint settings such as a transfer hook, pause, freeze or default-frozen accounts, and CPI guard on the source can still refuse a transfer. Interest-bearing or scaled-UI mints change the displayed amount, not the base units. A permanent delegate can move balances independently; confidential balances are outside these instructions. Extra accounts read by a transfer hook are not signed.
+- Tag 3 calls `TransferChecked` with SPL Token. With Token-2022 it calls `TransferCheckedWithFee` with an
+  expected fee of zero, so a transfer between two different accounts credits exactly the signed amount, or
+  fails, for example when the mint charges a fee.
+- Tag 4 calls Token-2022 `TransferCheckedWithFee` with the signed fee. SPL Token refuses it.
+
+Amounts and fees are in the token’s base units. The mint’s own settings still apply: a transfer hook, a pause,
+frozen or default-frozen accounts, or a CPI guard on the source can refuse a transfer. Interest-bearing and
+scaled-UI mints change the displayed amount, not the base units. A permanent delegate can move balances on its
+own, confidential balances are outside these instructions, and the extra accounts a transfer hook reads are not
+signed.
 
 ### What the signature covers
 
@@ -122,7 +131,9 @@ and [localnet.jsonl](localnet.jsonl).
 
 ## Measured
 
-The measurements come from `bash scripts/sample.sh` on 20 December 2026 ([localnet.jsonl](localnet.jsonl), [litesvm.jsonl](litesvm.jsonl)).
+The measurements come from `bash scripts/sample.sh` on 20 December 2026 ([localnet.jsonl](localnet.jsonl),
+[litesvm.jsonl](litesvm.jsonl)). The Token-2022 `TransferChecked` rows are tag 3 requests, which the wallet runs as
+`TransferCheckedWithFee` with an expected fee of zero.
 The program was built with the platform tools v1.57 and run on a local Agave 4.5.0-rc.1 test validator with its own SPL Token,
 Token-2022 and Memo programs, which reported the same compute units as its LiteSVM 0.18 mirror.
 
@@ -234,10 +245,10 @@ Ten transfers per row. Token program figures come from transaction logs.
 | SOL | 3,949 | 55,956 | 55,865 | 56,052 | – | 58,517 |
 | SPL Token `Transfer` | 4,015 | 57,458 | 57,409 | 57,526 | 76 | 60,343 |
 | SPL Token `TransferChecked` | 4,049 | 57,629 | 57,570 | 57,642 | 105 | 60,514 |
-| Token-2022 `TransferChecked` | 4,049 | 59,686 | 59,637 | 59,738 | 2,031 | 62,723 |
+| Token-2022 `TransferChecked` | 4,049 | 59,686 | 59,637 | 59,738 | 2,172 | 62,723 |
 | Token-2022 `TransferCheckedWithFee`, transfer-fee mint | 4,057 | 61,186 | 61,113 | 61,283 | 3,681 | 64,225 |
 
-Devnet’s Token-2022 used 61 fewer CU than the local validator for `TransferChecked`
+Devnet’s Token-2022 used 80 more CU than the local validator for `TransferChecked`
 and 464 more with a fee. The run measured cost per transaction, not throughput.
 Besides setup, it covered these cases.
 

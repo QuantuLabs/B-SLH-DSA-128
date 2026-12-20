@@ -30,8 +30,9 @@ not interoperate with FIPS 205 or SP 800-230 libraries or hardware.
 ### How verification was measured
 
 [LiteSVM](bench/litesvm.jsonl), a local Solana execution environment, measured 16 signatures
-on 20 December 2026 in separate version-1 transactions. Verification took 55,523 to 55,677 compute units, with a
-median of 55,640. All reported medians use the higher middle observation for even samples.
+on 20 December 2026 in separate version-1 transactions. Verification took 55,523 to 55,677
+compute units, with a median of 55,640. All reported medians use the higher middle observation
+for even samples.
 
 A context is an application label of up to 255 bytes signed with the message. Reading the
 signature from an account with a 255-byte context took 55,765 compute units. In a separate
@@ -160,7 +161,7 @@ how much of a block’s capacity a transaction consumes, including execution and
 | SOL | 50 | 853 | 4,265 | 3,931 |
 | SPL Token Transfer | 50 | 828 | 4,140 | 3,816 |
 | SPL Token TransferChecked | 50 | 826 | 4,130 | 3,806 |
-| SOL | 100 | 1,706 | 8,530 | 7,862 |
+| SOL | 100 | 1,707 | 8,535 | 7,866 |
 | SPL Token Transfer | 100 | 1,656 | 8,280 | 7,631 |
 | SPL Token TransferChecked | 100 | 1,652 | 8,260 | 7,613 |
 
@@ -176,7 +177,9 @@ how much of a block’s capacity a transaction consumes, including execution and
 
 In local load tests, full blocks held 854 SOL transfers or 828 SPL Token transfers at 50 million
 cost units. At 100 million, a block held 1,708 SOL transfers. The cost varies by a few tens of
-units with the signature, accounting for the difference from the model.
+units with the signature, accounting for the difference from the model. In the 100 million run,
+the validator executed four of the 9,600 transfers before the previous request of the same
+wallet, and the nonce check refused them.
 
 ### Devnet measurements
 
