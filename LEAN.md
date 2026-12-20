@@ -83,9 +83,10 @@ bounds the win probability when `maxWotsCtr` and `maxMsgCtr` are each at most 2^
 
     Pr[win] ≤ (3Q + 2·hashCalls) / 2^128 + (Q + 1) · ε(q)
 
-Here `hashCalls` counts the hash calls of an accepting verification. `Fv.Security.fors_avg_binomial`
-identifies ε(q) (`Fv.Security.epsBin`) as the average FORS+C event probability over q independent uniform
-draws of a leaf and its FORS indices. The bound uses the full signing allowance q even if requests repeat.
+Here `hashCalls` counts the hash calls of an accepting verification. Draw a leaf and its FORS indices
+uniformly and independently q times. For an independent uniform digest, the probability of the FORS+C
+event, averaged over the q draws, is ε(q) (`Fv.Security.epsBin`), as proved by
+`Fv.Security.fors_avg_binomial`. The bound uses the full signing allowance q even if requests repeat.
 The three 2^−128 terms per query are a fresh R that meets an input the adversary already asked, a query
 that hits a secret value, and a second preimage of an output of the key.
 
@@ -244,7 +245,9 @@ ends with:
     CHECK PASSED
 
 The check compares both `Fv/Extracted` header digests with the current verifier sources and compares
-`Fv/Spec/Sets.lean` with the rendering of `verify/src/sets.rs`. It checks this page's names and counts.
+`Fv/Spec/Sets.lean` with the rendering of `verify/src/sets.rs`. It checks this page's backticked
+qualified names and the five run totals shown above.
+
 `Fv/Security/Statements.lean` pins the 11 definitions and 35 theorem types restated there by definitional
 equality. The Aeneas-dependent check in `scripts/Audit.lean.in` pins the three Rust theorem types named
 [above](#security-bound), the two `_tight` bounds and the general game equality. Shared dependencies
