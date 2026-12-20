@@ -8,6 +8,7 @@ import BSlhDsa128.Security.UniformCorrectness
 import BSlhDsa128.Security.CounterBounds
 import BSlhDsa128.Security.Hedged
 import BSlhDsa128.Security.HmacRandomiser
+import BSlhDsa128.Security.DistinctSign
 import BSlhDsa128.Security.MultiUser
 
 /-! # Pinned statements and definitions
@@ -208,6 +209,26 @@ theorem pinned_sufCmaGameMultiUserOrCollision_def (p : Params) (U maxWotsCtr max
             .pure (vr.ok && isFreshForgery (st.entries u) st.ctx st.msg st.sig)
           else
             .pure true) :=
+  rfl
+
+theorem pinned_Adv_DistinctSign_output_def {Q q : Nat} (seen : List (Bytes × Bytes))
+    (ctx msg sig : Bytes) :
+    Adv.DistinctSign seen (.output ctx msg sig : Adv Q q) = True :=
+  rfl
+
+theorem pinned_Adv_DistinctSign_hashQuery_def {Q q : Nat} (seen : List (Bytes × Bytes))
+    (u : Bytes) (k : Vector UInt8 32 → Adv Q q) :
+    Adv.DistinctSign seen (.hashQuery u k) = (∀ v, (k v).DistinctSign seen) :=
+  rfl
+
+theorem pinned_Adv_DistinctSign_signQuery_def {Q q : Nat} (seen : List (Bytes × Bytes))
+    (ctx msg : Bytes) (k : Option SigParts → Adv Q q) :
+    Adv.DistinctSign seen (.signQuery ctx msg k) =
+      ((ctx, msg) ∉ seen ∧ ∀ res, (k res).DistinctSign ((ctx, msg) :: seen)) :=
+  rfl
+
+theorem pinned_distinctSignAdv_def (ctx : Bytes) (q : Nat) :
+    distinctSignAdv ctx q = distinctSignAdvFrom ctx ([], [], []) 0 q :=
   rfl
 
 /-! ## Pinned security, binding, correctness, and uniform-oracle theorems -/
@@ -586,6 +607,103 @@ theorem pinned_B_SLH_DSA_128_multiUser_one_replay_verifies_ge : ∀ (ctx msg : B
               .pure (vr.ok && !isFreshForgery (st.entries u) st.ctx st.msg st.sig)) (· = true) +
       ofFrac 1 (2 ^ 8191) (Nat.two_pow_pos 8191) :=
   B_SLH_DSA_128_multiUser_one_replay_verifies_ge
+
+theorem pinned_replayAdv_distinctSign : ∀ (ctx msg : Bytes),
+    (replayAdv ctx msg).DistinctSign [] :=
+  replayAdv_distinctSign
+
+theorem pinned_not_signTwiceAdv_distinctSign : ∀ (ctx msg : Bytes),
+    ¬ (signTwiceAdv ctx msg).DistinctSign [] :=
+  not_signTwiceAdv_distinctSign
+
+theorem pinned_signListAdv_distinctSign : ∀ (out : Bytes × Bytes × Bytes)
+    {reqs seen : List (Bytes × Bytes)},
+    reqs.Nodup → (∀ x ∈ reqs, x ∉ seen) →
+    (signListAdv out reqs).DistinctSign seen :=
+  @signListAdv_distinctSign
+
+theorem pinned_distinctSignAdv_distinctSign : ∀ (ctx : Bytes) (q : Nat),
+    (distinctSignAdv ctx q).DistinctSign [] :=
+  distinctSignAdv_distinctSign
+
+theorem pinned_sufCmaGameUniformPubHedged_eq_uniformPub_of_distinctSign :
+    ∀ (p : Params) (seed : Bytes) (maxWotsCtr maxMsgCtr Q q : Nat) (A : Bytes → Adv Q q),
+    (∀ pk, (A pk).DistinctSign []) →
+    prob (sufCmaGameUniformPubHedged p seed maxWotsCtr maxMsgCtr Q q A) (· = true) =
+      prob (sufCmaGameUniformPub p seed maxWotsCtr maxMsgCtr Q q A) (· = true) :=
+  sufCmaGameUniformPubHedged_eq_uniformPub_of_distinctSign
+
+theorem pinned_rom_suf_cma_security_uniform_pub_hedged_distinctSign :
+    ∀ {p : Params}, p.Valid → ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {maxWotsCtr maxMsgCtr : Nat}, maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 →
+    ∀ (Q q : Nat) (A : Bytes → Adv Q q), (∀ pk, (A pk).DistinctSign []) →
+    prob (sufCmaGameUniformPubHedged p seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
+      ofFrac (3 * Q + 2 * p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) +
+      ofNat (Q + 1) * epsBin q p.h p.a p.k p.z :=
+  @rom_suf_cma_security_uniform_pub_hedged_distinctSign
+
+theorem pinned_B_SLH_DSA_128_suf_cma_uniform_pub_hedged_distinctSign_tight :
+    ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {maxWotsCtr maxMsgCtr Q q : Nat}, maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 →
+    q ≤ 2 ^ 34 → ∀ (A : Bytes → Adv Q q), (∀ pk, (A pk).DistinctSign []) →
+    prob (sufCmaGameUniformPubHedged B_SLH_DSA_128 seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
+      ofFrac (13 * Q + 3441) (2 ^ 130) (Nat.two_pow_pos 130) :=
+  @B_SLH_DSA_128_suf_cma_uniform_pub_hedged_distinctSign_tight
+
+theorem pinned_replayAdv_hedged_loses : ∀ {p : Params}, p.Valid →
+    ∀ {seed : Bytes}, seed.length = 16 → ∀ {maxWotsCtr : Nat}, maxWotsCtr ≤ 2 ^ 32 →
+    ∀ (maxMsgCtr : Nat) (ctx msg : Bytes),
+    prob (sufCmaGameUniformPubHedged p seed maxWotsCtr maxMsgCtr 0 1 (fun _ => replayAdv ctx msg))
+      (· = true) = 0 :=
+  @replayAdv_hedged_loses
+
+theorem pinned_B_SLH_DSA_128_hedged_replay_verifies_ge : ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {ctx msg : Bytes}, ctx.length ≤ 255 →
+    (1 : NNQ) ≤
+      prob (sufCmaGameUniformPubHedgedFull B_SLH_DSA_128 seed (2 ^ 32) (2 ^ 32) 0 1
+          (fun _ => replayAdv ctx msg))
+        (fun
+          | none => False
+          | some (_, _, _, _, st, vr) =>
+            vr.ok = true ∧ isFreshForgery st.entries st.ctx st.msg st.sig = false) +
+      ofFrac 1 (2 ^ 8191) (Nat.two_pow_pos 8191) :=
+  @B_SLH_DSA_128_hedged_replay_verifies_ge
+
+theorem pinned_sufCmaGameUniformPubHmacHedged_le_uniformPub_of_distinctSign :
+    ∀ {p : Params}, p.Valid → ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {maxWotsCtr : Nat}, maxWotsCtr ≤ 2 ^ 32 →
+    ∀ (maxMsgCtr Q q : Nat) (A : Bytes → Adv Q q), (∀ pk, (A pk).DistinctSign []) →
+    prob (sufCmaGameUniformPubHmacHedged p seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
+      prob (sufCmaGameUniformPub p seed maxWotsCtr maxMsgCtr Q q A) (· = true) +
+      ofFrac Q (2 ^ 128) (Nat.two_pow_pos 128) +
+      ofFrac (q * (q - 1)) (2 ^ 257) (Nat.two_pow_pos 257) :=
+  @sufCmaGameUniformPubHmacHedged_le_uniformPub_of_distinctSign
+
+theorem pinned_rom_suf_cma_security_uniform_pub_hmac_hedged_distinctSign :
+    ∀ {p : Params}, p.Valid → ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {maxWotsCtr maxMsgCtr : Nat}, maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 →
+    ∀ (Q q : Nat) (A : Bytes → Adv Q q), (∀ pk, (A pk).DistinctSign []) →
+    prob (sufCmaGameUniformPubHmacHedged p seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
+      ofFrac (4 * Q + 2 * p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) +
+      ofFrac (q * (q - 1)) (2 ^ 257) (Nat.two_pow_pos 257) +
+      ofNat (Q + 1) * epsBin q p.h p.a p.k p.z :=
+  @rom_suf_cma_security_uniform_pub_hmac_hedged_distinctSign
+
+theorem pinned_B_SLH_DSA_128_suf_cma_uniform_pub_hmac_hedged_distinctSign_tight :
+    ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {maxWotsCtr maxMsgCtr Q q : Nat}, maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 →
+    q ≤ 2 ^ 34 → ∀ (A : Bytes → Adv Q q), (∀ pk, (A pk).DistinctSign []) →
+    prob (sufCmaGameUniformPubHmacHedged B_SLH_DSA_128 seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
+      ofFrac (17 * Q + 3441) (2 ^ 130) (Nat.two_pow_pos 130) +
+      ofFrac (q * (q - 1)) (2 ^ 257) (Nat.two_pow_pos 257) :=
+  @B_SLH_DSA_128_suf_cma_uniform_pub_hmac_hedged_distinctSign_tight
+
+theorem pinned_replayAdv_hmacHedged_loses : ∀ {p : Params}, p.Valid →
+    ∀ {seed : Bytes}, seed.length = 16 → ∀ {maxWotsCtr : Nat}, maxWotsCtr ≤ 2 ^ 32 →
+    ∀ (maxMsgCtr : Nat) (ctx msg : Bytes),
+    prob (sufCmaGameUniformPubHmacHedged p seed maxWotsCtr maxMsgCtr 0 1 (fun _ => replayAdv ctx msg))
+      (· = true) = 0 :=
+  @replayAdv_hmacHedged_loses
 
 end Security
 end BSlhDsa128
