@@ -172,7 +172,7 @@ fn vectors_regression() {
 
 #[test]
 #[ignore]
-fn full_sets() {
+fn full_set() {
     let _g = LOCK.lock().unwrap();
     for (name, p) in FULL {
         let t = Instant::now();

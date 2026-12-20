@@ -50,7 +50,7 @@ GLUE = 20  # sBPF instructions around one syscall, until measured
 CACHE_LEVELS = 20
 MAX_GRIND = 24  # log2 of the maximum mean WOTS+C search cost
 MAX_ZERO = 24
-RATE = 4.3e8  # SHA-256 compressions per second of the signer on 12 threads (B34_37C with its checks, Apple M3 Pro)
+RATE = 4.3e8  # SHA-256 compressions per second of the signer on 12 threads (B_SLH_DSA_128 with its checks, Apple M3 Pro)
 TX_OVERHEAD = 248  # bytes of a v1 transaction around the signature: payer signature, accounts, key, message
 
 _lgamma = np.vectorize(math.lgamma)
@@ -58,8 +58,7 @@ _lgamma = np.vectorize(math.lgamma)
 # The named sets of docs/SPEC.md: tree heights and quaternary levels per layer, FORS k, a, fq, z, WOTS lgw, l, T, and
 # log2 of the budget Q.
 NAMED = {
-    "B34_37C": dict(heights=(13, 22), quat=(0, 2), k=8, a=15, fq=0, z=19, lgw=4, l=32, T=136, budget=34),
-    "B32_37": dict(heights=(12, 21), quat=(0, 4), k=8, a=15, fq=0, z=19, lgw=4, l=32, T=136, budget=32),
+    "B_SLH_DSA_128": dict(heights=(13, 22), quat=(0, 2), k=8, a=15, fq=0, z=19, lgw=4, l=32, T=136, budget=34),
 }
 
 
