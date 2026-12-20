@@ -81,8 +81,8 @@ NIST, July 2008. <https://doi.org/10.6028/NIST.FIPS.198-1>
   block size of H, 64 bytes for SHA-256, or hashed first if it is longer (§4).
 - B-SLH-DSA-128 follows FIPS 205, whose PRF_msg is HMAC-SHA-256 truncated to n bytes in the SHA2
   sets of category 1: the randomizer R is the first 16 bytes of HMAC-SHA-256 keyed with SK.prf
-  ([SPEC](SPEC.md#randomiser)). The Lean bound replaces it with a uniform R
-  ([LEAN.md](../LEAN.md#not-proved)).
+  ([SPEC](SPEC.md#randomiser)). The Lean bounds cover a uniform R and this randomiser
+  ([LEAN.md](../LEAN.md#security-bounds)).
 
 <a id="nist-sp-800-230-initial-public-draft-additional-slh-dsa-parameter-sets-for-limited-signature-use-cases"></a>
 
@@ -217,10 +217,10 @@ Hülsing, Kudinov. ASIACRYPT 2022, pp. 3–33. <https://doi.org/10.1007/978-3-03
 - An EasyCrypt proof of that bound: Barbosa, Dupressoir, Hülsing, Meijers, Strub, "A Tight
   Security Proof for SPHINCS+, Formally Verified", ASIACRYPT 2024, pp. 35–67,
   <https://doi.org/10.1007/978-981-96-0894-2_2>.
-- The proof covers SPHINCS+. No reduction covers this
-  scheme ([SECURITY](SECURITY.md#10-what-is-not-claimed)); the Lean bound of this repository holds
-  for one key in the random-oracle model. A random oracle assigns a uniform random
-  output to each new input and repeats it on subsequent calls ([LEAN.md](../LEAN.md#security-bound)).
+- The proof covers SPHINCS+, not this scheme ([SECURITY](SECURITY.md#10-what-is-not-claimed)); the
+  Lean bounds of this repository hold in the classical random-oracle model. A random oracle assigns a
+  uniform random output to each new input and repeats it on subsequent calls
+  ([LEAN.md](../LEAN.md#security-bounds)).
 
 ### SPHINCS+C: Compressing SPHINCS+ With (Almost) No Cost
 
@@ -375,7 +375,7 @@ Ethereum Foundation. <https://github.com/ethereum/lean-sphincs> (commit 6d62508)
 - Its security model counts bits as Kudinov, Wagner and Wambsgans, "The Exact Bit Security of
   Hash-Based Signatures", 2026, <https://eprint.iacr.org/2026/2626>.
 - The bit counts use a different model and method from the random-oracle bound of
-  this repository ([LEAN.md](../LEAN.md#security-bound)), so the two figures do not compare. A
+  this repository ([LEAN.md](../LEAN.md#security-bounds)), so the two figures do not compare. A
   different trade-off: a low signing limit and Keccak-256 for the EVM.
 
 ## 5. Solana
@@ -608,8 +608,8 @@ pp. 387–416, <https://doi.org/10.1007/978-3-662-49384-7_15>
 <https://github.com/AeneasVerif/charon> (0.1.324, commit 695be3d)
 
 - Extracts a Rust crate, as rustc compiles it, into LLBC (low-level borrow calculus), the input of
-  Aeneas. `proofs/scripts/extract.sh` runs it on `verify/` with its Aeneas preset and keeps the two hash
-  functions opaque.
+  Aeneas. `proofs/scripts/extract.sh` runs it on `verify/`, `program/` and `sign/` with its Aeneas
+  preset; the functions it keeps opaque are modelled by hand.
 - The refinement proof assumes the translation
   is faithful ([LEAN.md](../LEAN.md#trusted-not-proved)).
 

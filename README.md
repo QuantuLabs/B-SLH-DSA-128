@@ -63,9 +63,8 @@ exactly 430 SHA-256 calls. Invalid signatures can fail earlier.
 - **Parameter binding.** The public seed is bound to every scheme parameter. Each addressed
   [hash input](docs/SPEC.md#hashing) is then the 16-byte bound seed, a 12-byte address and the
   payload, without FIPS 205’s 64-byte padding block.
-- **Hedged signing.** Fresh randomness is mixed with a secret and the message. Before releasing
-  a signature, the signer repeats key computations, checks the counters and
-  [verifies the result](docs/SPEC.md#signer-integrity).
+- **Signer checks.** Before releasing a signature, the signer repeats key computations, checks
+  the counters and [verifies the result](docs/SPEC.md#signer-integrity).
 
 The [security analysis](docs/SECURITY.md#5-differences-from-fips-205) covers each change. At each
 scheme’s budget, the few-time layer keeps an estimated 2.8 bits above 128 here and 5.75 bits for
@@ -230,23 +229,36 @@ paths can change its layout and hash.
 
 ## Lean proofs
 
-Lean 4 checks the following ([LEAN.md](LEAN.md) lists the theorems, trusted components and scope).
+Lean 4 checks the following ([LEAN.md](LEAN.md) gives the theorems, the models and what is trusted).
 
-- For the B-SLH-DSA-128 parameter set, the Rust verifier, translated by
-  [Charon](docs/REFERENCES.md#charon) and [Aeneas](docs/REFERENCES.md#aeneas), returns the
-  executable specification’s result for every input, without panicking. The specification passes
-  the test vectors.
+- The Rust verifier, translated by [Charon](docs/REFERENCES.md#charon) and
+  [Aeneas](docs/REFERENCES.md#aeneas), returns the executable specification’s result for every
+  B-SLH-DSA-128 input, without panicking. The specification passes the test vectors.
+- The Solana program, translated the same way, accepts exactly the well-formed instructions whose
+  signature the specification accepts, in a hand-written model of the Pinocchio runtime.
+- The Rust signer, through its final self-check, returns a signature only if the specification
+  accepts it, and the specified signer’s successful searches always produce accepted signatures.
 - For a fixed public seed and valid parameters, distinct allowed (address, payload) pairs produce
   distinct hash inputs, for any hash function.
-- The specified signer’s successful searches produce signatures that the specification accepts,
-  and that the translated verifier accepts when the message fits in a Rust slice.
-- With SHA-256 modeled as a random oracle (an ideal random function) and an ideal randomizer, a
-  classical adversary with up to 2^34 signing queries and Q hash queries against one key produces a
-  new accepted (context, message, signature) triple with probability at most
-  (13Q + 3,441) / 2^130. The factor of Q corresponds to about 126.3 bits.
+- With SHA-256 modeled as a random oracle (an ideal random function), a classical adversary with Q
+  hash queries and up to 2^34 signing queries against one key produces a new accepted (context,
+  message, signature) triple with probability at most:
 
-Out of scope: multiple keys, quantum adversaries, SHA-256’s internal structure, HMAC-SHA-256 and
-repeated hedged signing of the same message.
+| Randomizer | Bound | Factor of Q |
+| --- | --- | --- |
+| Ideal, one per message | (13Q + 3,441) / 2^130 | about 126.3 bits |
+| HMAC-SHA-256, deterministic | (17Q + 3,441) / 2^130 + q(q − 1) / 2^257 | about 125.9 bits |
+| HMAC-SHA-256, hedged | (13Q + 3,441) / 2^130 + qQ / 2^128 + q(q − 1) / 2^128 + q(q − 1) / 2^257 | about 94 bits at q = 2^34 |
+
+q counts signing queries. The qQ term bounds a fresh randomizer meeting one of the adversary’s
+earlier queries, which matters when one message is signed many times; it does not correspond to a
+known attack. At q = 2^34 the hedged bound is about Q / 2^94 + 2^−60. The proofs stop at the first
+message-counter search, where the signer would retry; that search fails with probability below
+2^−8,192. For U keys, a model that draws each key’s hash outputs independently gives
+U(13Q + 3,441) / 2^130 + U(U − 1) / 2^128 with the ideal randomizer.
+
+Out of scope: SHA-256’s internal structure, quantum adversaries, the untranslated parts of the
+signer, ordinary key generation for U keys on one shared oracle, and the compiled program.
 
 ```sh
 python3 proofs/scripts/check.py

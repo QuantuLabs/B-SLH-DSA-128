@@ -6,9 +6,10 @@ import BSlhDsa128.Theorems.Wots
 
 /-! # Refinement: the Aeneas-translated signer core (`sign/src/lib.rs`)
 
-Proves total correctness of all 17 functions extracted from `sign/src/lib.rs` (building on the
-7 functions plus `lanes::IV` from `sign/src/lanes.rs` proved in `BSlhDsa128.Refine.SignLanes`),
-against `BSlhDsa128`, `BSlhDsa128.Sha256`, `BSlhDsa128.Security`, and `BSlhDsa128.Refine`:
+Specifications for the 17 functions extracted from `sign/src/lib.rs`, under their stated hypotheses,
+plus a successful-return theorem for `Signer.sign`. These build on the 7 functions and `lanes::IV`
+from `sign/src/lanes.rs` proved in `BSlhDsa128.Refine.SignLanes`, against `BSlhDsa128`,
+`BSlhDsa128.Sha256`, `BSlhDsa128.Security`, and `BSlhDsa128.Refine`:
 
 1. **Tree shapes, truncation, 4-lane hash wrapper, and lane-rotation invariance**:
    `Shape.{levels, s, arity}`, `Signer.shape`, `trunc`, `h4`, `lane_order`.
@@ -16,13 +17,14 @@ against `BSlhDsa128`, `BSlhDsa128.Sha256`, `BSlhDsa128.Security`, and `BSlhDsa12
    and authentication path**:
    `Signer.{public_key, prefix, pre, input, randomizer, wots_search, fors_sk, chain}`, `auth`.
 3. **Top-level signing wrapper and self-check integrity**:
-   `Signer.sign` (quantified universally over every `HashModel` and every `SignEnv`, proving the
-   context-length check, randomness dispatch, and that `Signer.sign` never releases a signature
-   rejected by `BSlhDsa128.verify`).
+   `Signer.sign`: context rejection, conditional randomness and signature-result handling, and, for
+   every `HashModel` and `SignEnv`, successful-return acceptance by `BSlhDsa128.verify` under the
+   stated cached-root hypotheses. Termination and successful signing are not proved.
 
 Trusted items (external or unextracted from `sign/src`): `lanes::{compress, compress4, arm::compress4}`
-(`sha2::compress256` and AArch64 NEON SHA-2 intrinsics), `lanes::{digest, put_value, hmac,
-Search::hash4, State::finish4, step4}` (iterator `zip` / region join), `zeroize` memory erasure on
+(`sha2::compress256` and AArch64 NEON SHA-2 intrinsics) and `lanes::{digest, put_value, hmac}`, modelled
+by hand; `lanes::{Search::hash4, State::finish4, step4}` (iterator `zip` / region join), which have no
+model or refinement theorem; `zeroize` memory erasure on
 drop, `getrandom`, `rayon` parallelism (`grind`, `build`, `part`, `Signer::{new, fors, tree_part,
 first_counter, wots_leaves, fors_leaves, nodes4}`), and `Signer::signature` (early returns inside
 loops, unsupported in Aeneas). -/

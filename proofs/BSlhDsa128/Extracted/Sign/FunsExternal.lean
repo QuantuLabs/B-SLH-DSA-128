@@ -35,8 +35,8 @@ set_option linter.concreteInstances false
 namespace b_slh_dsa_128_sign
 
 /-- Environment parameters for `Signer.sign`: the OS random source `getrandom::getrandom` and the
-unextracted parallel/early-return core `Signer::signature`. Theorems quantifying over `[SignEnv]`
-make no assumptions on either. -/
+unextracted parallel/early-return core `Signer::signature`. The class imposes no laws on either
+operation; individual theorems state any required normal-return assumptions. -/
 class SignEnv where
   getrandom : Slice Std.U8 →
     Result ((core.result.Result Unit getrandom.error.Error) × (Slice Std.U8))

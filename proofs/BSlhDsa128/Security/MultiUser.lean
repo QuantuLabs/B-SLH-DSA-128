@@ -2,10 +2,13 @@ import BSlhDsa128.Theorems.Binding
 import BSlhDsa128.Security.UniformOracle
 import BSlhDsa128.Security.CounterBounds
 
-/-! # Multi-user SUF-CMA security (`U` independent keys, shared random oracle)
+/-! # Multi-user SUF-CMA experiment (`U` keys, independent key tables)
 
-Extends `BSlhDsa128.Security.UniformOracle` from a single key to `U` independent keys sharing one
-random oracle (`sufCmaGameMultiUser`), where an adaptive adversary `M : (Fin U → Bytes) → MultiAdv U Q qs`
+Extends `BSlhDsa128.Security.UniformOracle` from a single key to an experiment with `U` keys
+(`sufCmaGameMultiUser`). Each key's hash outputs are sampled in its own table; during the attack these
+tables and a shared lazy oracle answer the queries. Signing uses the cached ideal-R signer of
+`sufCmaGameUniformPub`, not HMAC. Correspondence to ordinary key generation against one shared oracle
+is not established here. An adaptive adversary `M : (Fin U → Bytes) → MultiAdv U Q qs`
 receives all `U` public keys, makes at most `Q` hash oracle queries and at most `qs i` signing queries
 to each user `i : Fin U`, and outputs a target user `u* : Fin U` together with a candidate forgery
 `(ctx*, msg*, sig*)`.
@@ -1089,8 +1092,8 @@ private theorem inOtherDomain_congr {p : Params} {U : Nat} {uStar : Fin U}
 
 /-! ## Section 3: Multi-user adversary and shared-oracle games -/
 
-/-- An adaptive multi-user SUF-CMA adversary against `U` independent keys, making at most `Q`
-queries to the shared random oracle and at most `qs i` signing queries to user `i : Fin U`. -/
+/-- An adaptive multi-user SUF-CMA adversary against `U` keys, making at most `Q`
+queries to the shared lazy oracle and at most `qs i` signing queries to user `i : Fin U`. -/
 inductive MultiAdv (U : Nat) : Nat → (Fin U → Nat) → Type where
   | output {Q : Nat} {qs : Fin U → Nat} (u : Fin U) (ctx msg sig : Bytes) : MultiAdv U Q qs
   | hashQuery {Q : Nat} {qs : Fin U → Nat} (x : Bytes) (k : Vector UInt8 32 → MultiAdv U Q qs) :
@@ -1110,7 +1113,7 @@ structure MultiGameState (U : Nat) where
   signeds : Fin U → List (Bytes × Vector UInt8 32)
   tbl : List (Bytes × Vector UInt8 32)
 
-/-- Run a multi-user adversary against `U` keys sharing one random oracle `(detMulti, tbl)`, with
+/-- Run a multi-user adversary against `U` keys with the combined oracle `(detMulti, tbl)`, with
 real bounded message-counter searches `0 .. maxMsgCtr - 1` and per-user message caches. -/
 def runAdvMulti (p : Params) {U : Nat} (keys : Fin U → UserKey) (maxMsgCtr : Nat) :
     ∀ {Q : Nat} {qs : Fin U → Nat}, MultiAdv U Q qs →
@@ -1150,7 +1153,8 @@ def runAdvMulti (p : Params) {U : Nat} (keys : Fin U → UserKey) (maxMsgCtr : N
     else
       runAdvMulti p keys maxMsgCtr (k none) entries caches signeds tbl
 
-/-- Multi-user SUF-CMA game for `U` independent keys sharing one random oracle.
+/-- Multi-user SUF-CMA experiment for `U` keys with independently sampled key tables and a shared
+lazy oracle.
 Returns `false` if any user's WOTS+C counter search fails; otherwise the adversary wins if
 `BSlhDsa128.verify` accepts its output `(ctx*, msg*, sig*)` under the chosen target key `u*` on
 the shared oracle and user `u*` never signed `(ctx*, msg*, sig*)`. -/
@@ -1167,9 +1171,9 @@ def sufCmaGameMultiUser (p : Params) (U maxWotsCtr maxMsgCtr Q : Nat) (qs : Fin 
       .pure (vr.ok && isFreshForgery (st.entries u) st.ctx st.msg st.sig)
 
 /-- Stronger multi-user SUF-CMA game that automatically awards a win (`true`) whenever any two of
-the `U` users collide on `PK.seed` or `PK.seed′` (`¬ NoKeyCollision keys`). Because every key-domain
-and signing-domain hash input of distinct users is disjoint under `NoKeyCollision`, bounding this
-game simultaneously bounds any shared-oracle collision behaviour. -/
+the `U` users collide on `PK.seed` or `PK.seed′` (`¬ NoKeyCollision keys`). This game dominates
+`sufCmaGameMultiUser`; correspondence to ordinary shared-oracle key generation is not established
+here. -/
 def sufCmaGameMultiUserOrCollision (p : Params) (U maxWotsCtr maxMsgCtr Q : Nat) (qs : Fin U → Nat)
     (M : (Fin U → Bytes) → MultiAdv U Q qs) : Dist Bool :=
   .bind (sampleUserKeys p maxWotsCtr U) fun
@@ -2599,9 +2603,9 @@ private theorem multi_winOnUser_eq_compiled {p : Params} (hv : p.Valid) {U : Nat
 
 /-! ## Section 5: Multi-user security bounds and concrete `B_SLH_DSA_128` theorems -/
 
-/-- Per-user reduction bound: conditioned on `NoKeyCollision`, winning on a fixed target user
-`uStar : Fin U` in `sufCmaGameMultiUser` has probability at most the single-user uniform-oracle
-bound for `(Q, qs uStar)` with zero extra queries. -/
+/-- Per-user reduction bound: the joint event of `NoKeyCollision` and winning on a fixed target
+user `uStar : Fin U` in `sufCmaGameMultiUser` has probability at most the single-user uniform-oracle
+bound for `(Q, qs uStar)`, with zero extra queries. -/
 theorem prob_multi_winOnUser_le {p : Params} (hv : p.Valid) {U : Nat} (uStar : Fin U)
     {maxWotsCtr maxMsgCtr : Nat} (hmaxW : maxWotsCtr ≤ 2 ^ 32) (hmaxM : maxMsgCtr ≤ 2 ^ 32)
     (Q : Nat) (qs : Fin U → Nat) (M : (Fin U → Bytes) → MultiAdv U Q qs) :
@@ -2842,8 +2846,8 @@ private theorem foldl_add_le_mul {α : Type} (xs : List α) (f : α → NNQ) (B 
   have h0 := hgen xs 0 hB
   rwa [zero_add] at h0
 
-/-- **General multi-user SUF-CMA bound (including key collisions)**: for every valid `p`, `U`
-independent keys sharing one random oracle, search limits `maxWotsCtr, maxMsgCtr ≤ 2^32`, per-key
+/-- **General multi-user SUF-CMA bound (including key collisions)**: for every valid `p`, the
+`U`-key experiment with independently sampled key tables, search limits `maxWotsCtr, maxMsgCtr ≤ 2^32`, per-key
 signing caps `∀ u, qs u ≤ q`, and adaptive adversary `M : (Fin U → Bytes) → MultiAdv U Q qs`:
 
   `Pr[win ∨ keyCollision] ≤ U * ((3Q + 2·hashCalls) / 2^128 + (Q + 1)·epsBin q ...) + U*(U − 1) / 2^128`. -/
@@ -2965,8 +2969,8 @@ theorem rom_suf_cma_security_multi_user {p : Params} (hv : p.Valid)
   le_trans (sufCmaGameMultiUser_le_orCollision p U maxWotsCtr maxMsgCtr Q qs M)
     (rom_suf_cma_security_multi_user_or_collision hv U hmaxW hmaxM Q q qs hqs M)
 
-/-- **Concrete `B_SLH_DSA_128` multi-user SUF-CMA bound (including key collisions)**: for `U`
-independent keys sharing one random oracle, search limits at most `2^32`, up to `2^34` signing
+/-- **Concrete `B_SLH_DSA_128` multi-user SUF-CMA bound (including key collisions)**: for the
+`U`-key experiment with independently sampled key tables, search limits at most `2^32`, up to `2^34` signing
 queries per key (`∀ u, qs u ≤ 2^34`), and any adaptive adversary `M` making at most `Q` hash queries:
 
   `Pr[win ∨ keyCollision] ≤ U * (13Q + 3441) / 2^130 + U*(U − 1) / 2^128`. -/

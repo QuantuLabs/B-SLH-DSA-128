@@ -309,7 +309,8 @@ Rijneveld and Song, applied as in SPHINCS+ ([REFERENCES](REFERENCES.md#multi-tar
   a million) falls less than 0.002 bit below the figure of section 3; the most exposed of 2^40 keys (about 1.1 trillion), less than 0.004 bit (estimate,
   from a truncated Chernoff bound).
 
-The Lean bound covers one user (section 9.6).
+The Lean bounds cover one key, and U keys in a model that draws each key's hash outputs
+independently, with an ideal randomiser (section 9.6).
 
 ## 8. Signer security
 
@@ -331,7 +332,7 @@ A context is an application-supplied byte string that separates signature uses. 
   with about 15,000 such messages signed, a forgery costs about 2^68 evaluations in all, against 2^75 for SLH-DSA-SHA2-128s (computed with the formula of section 3). With hedged signing, a
   leaked SK.prf predicts nothing while `rand` stays secret.
 - A random source that fails, even to a constant value, leaves hedged signing as strong as deterministic
-  signing.
+  signing. Section 9.6 proves the deterministic bound for any fixed `rand`.
 - Signing the same message twice in hedged mode normally produces different signature bytes (section 10).
 
 ### 8.2 Fault checks
@@ -513,31 +514,58 @@ Machine-checked, for every hash function unless stated:
   canonical); with the parameters of B-SLH-DSA-128 it returns exactly the specification's result;
 - a random-oracle bound, for one key and a classical adversary: with SHA-256 modeled as a random
   oracle, a public key from the real WOTS+C counter searches, and a signer that draws a uniform R per
-  new (context, message) and runs the real message-counter search, an adversary with Q hash queries and
+  new (context, message), returns its first answer for a repeated one and runs one message-counter
+  search, an adversary with Q hash queries and
   q signing queries wins by outputting a new accepted (context, message, signature) triple with
   probability at most (3Q + 2·hashCalls)·2^−128 + (Q + 1)·ε(q). At q ≤ 2^34 (about 17.2 billion), the bound is (13Q + 3441)·2^−130. The coefficient of Q is about 2^−126.3 in this model, against the 2^−127.8 estimated best-known attack work factor of section 1;
 - the corresponding bound for the translated Rust verifier is (13Q + 3441)·2^−130;
 - with probability 1, every signature returned by the full specification game matches the signer output and is accepted by the specification verifier and, when the message fits a Rust slice, by the translated Rust verifier;
-- with both search limits at 2^32 attempts, WOTS+C search failure has probability at most 2^−16348. The probability of a win or search failure is at most (13Q + 3441)·2^−130 + 2^−8157. The game signer refuses a message when its counter runs out; SPEC moves to the next `outer`.
+- with both search limits at 2^32 attempts, WOTS+C search failure has probability at most 2^−16348. The probability of a win or search failure is at most (13Q + 3441)·2^−130 + 2^−8157. The game signer refuses a message when its counter runs out; SPEC moves to the next `outer`;
+- with a fresh uniform R on every signing query, repeats included, the bound at q ≤ 2^34 is
+  (9Q + 3441)·2^−130 + qQ·2^−128 + q(q − 1)·2^−129;
+- with the randomiser of SPEC, HMAC-SHA-256 keyed by a uniform and independent SK.prf whose two hash
+  calls go to the oracle, at `outer` = 0 and q ≤ 2^34: (17Q + 3441)·2^−130 + q(q − 1)·2^−257 for
+  deterministic signing and for any fixed `rand`, and (13Q + 3441)·2^−130 + qQ·2^−128 +
+  q(q − 1)·2^−128 + q(q − 1)·2^−257 for hedged signing. The qQ term bounds a fresh randomiser meeting
+  an earlier adversary query, which matters when one message is signed many times; at q = 2^34 it
+  brings the coefficient of Q to about 2^−94;
+- for U keys, in a model that draws each key's hash outputs independently and shares the oracle
+  during the attack, with the cached uniform R above and at most 2^34 signing queries per key:
+  U·(13Q + 3441)·2^−130 + U(U − 1)·2^−128;
+- the Solana program, translated by Charon and Aeneas: in a hand-written model of the Pinocchio runtime it
+  terminates without panic and succeeds exactly when the instruction parses as SPEC "Solana program"
+  describes, inline or staged, and the specification accepts the signature;
+- the Rust signer, translated in part: 24 of its functions compute the specification's tree shapes,
+  addressed inputs, WOTS+C search input, FORS secrets and chains with the executable SHA-256, the
+  randomiser input and truncation around a hand-written HMAC model, and the authentication-path
+  assembly. For every hash function and any behaviour of its untranslated signing code and random
+  source, a signature that `sign` returns is accepted by the specification's verification under the
+  signer's public key.
+
+In these games Q counts the adversary's hash queries only, not key generation, signing or the final
+verification.
 
 Not machine-checked:
 
 - that the Lean transcription of the specification says what SPEC says, which rests on reading and on the
-  replay of the vectors; that Charon and Aeneas translate the verifier faithfully; that `sol_sha256`
-  computes SHA-256 of its inputs, as the hand-written model of the two hash functions of the verifier says;
+  replay of the vectors; that Charon and Aeneas translate the Rust code faithfully; that `sol_sha256`, the
+  signer's SHA-256 and HMAC code and the Pinocchio runtime behave as their hand-written models say;
 - the number of hash calls that the Rust verifier makes, which the tests count;
-- in the bound: SHA-256 itself rather than a random oracle, several users, quantum adversaries,
-  HMAC-SHA-256 in place of a uniform R, and a hedged signer that signs one (context, message) twice;
-- faults and side channels, message binding, the signer, the SBF build and the program.
+- in the bounds: SHA-256 itself rather than a random oracle, quantum adversaries, the retry over `outer`,
+  ordinary key generation for U keys on one shared oracle, and U-key bounds with the SPEC randomiser or a
+  fresh R per query;
+- the rest of the signer (key generation, its signing routine, parallel code, erasure and random
+  source) and that signing terminates and succeeds; faults and side channels, message binding and the
+  SBF build.
 
 ## 10. What is not claimed
 
 - Not FIPS 205, and not a parameter set of FIPS 205 or of SP 800-230. Not FIPS-validated: no algorithm or
   module validation, no interoperability with SLH-DSA implementations.
-- No proof of security in the standard model. The figures of sections 1 to 4 are heuristic estimates, as
-  for the parameters of SLH-DSA. No reduction covers this scheme; the Lean bound (section 9.6) holds in the
-  random-oracle model, for one key, with an ideal randomiser.
-- No proof in the quantum random-oracle model, and none for several users.
+- No proof of security in the standard model or for SHA-256 itself. The figures of sections 1 to 4 are
+  heuristic estimates, as for the parameters of SLH-DSA. The Lean bounds (section 9.6) hold in the
+  classical random-oracle model, for the games defined there.
+- No proof in the quantum random-oracle model, and none for several keys generated on one shared oracle.
 - Signatures are not unique: hedged signatures on the same message can differ or repeat. Replay protection
   uses a nonce or sequence number in the signed message rather than signature bytes.
   Against anyone without the key, unforgeability is strong: the bound of section 9.6
