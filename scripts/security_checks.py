@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Sanity checks behind docs/SECURITY.md.
 
-1. The few-time forgery formula against a simulation on toy parameters.
+1. The few-time forgery probability, binomial (section 3) and Poisson, against
+   a simulation on toy parameters.
 2. WOTS+C: same-sum codewords never dominate one another (exhaustive, toy).
 3. WOTS+C: grinding cost for the chosen step counts, and the damage when one
    WOTS key signs under two different counters.
@@ -10,7 +11,7 @@ import itertools
 import math
 import random
 
-from params import _counts, log2_eps
+from params import _counts, log2_eps, log2_eps_binomial
 
 SAMPLES = 1000
 
@@ -66,10 +67,10 @@ def sample_codeword(rnd, w, l, digit_sum):
 if __name__ == "__main__":
     print(f"SLH-DSA-128s at 2^64 signatures: {-log2_eps(64, 63, 12, 14, 0):.1f} bits (expected 133.7)")
 
-    print("\nformula vs simulation (log2 of forgery probability per query)")
+    print("\nbinomial and Poisson vs simulation (log2 of forgery probability per query)")
     for h, a, k, z, q in [(4, 4, 2, 4, 32), (6, 5, 3, 5, 64), (4, 4, 3, 0, 32), (8, 6, 3, 6, 1024)]:
-        print(f"  h={h} a={a} k={k} z={z} q={q}: formula {log2_eps(math.log2(q), h, a, k, z):7.2f}"
-              f"  simulation {simulate(h, a, k, z, q):7.2f}")
+        print(f"  h={h} a={a} k={k} z={z} q={q}: binomial {log2_eps_binomial(q.bit_length() - 1, h, a, k, z):7.2f}"
+              f"  Poisson {log2_eps(math.log2(q), h, a, k, z):7.2f}  simulation {simulate(h, a, k, z, q):7.2f}")
 
     w, l = 4, 4
     words = [c for c in itertools.product(range(w), repeat=l) if sum(c) == 6]

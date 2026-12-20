@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 export NO_DNA=1
-target=$(cargo metadata --offline --format-version 1 --no-deps --manifest-path "$repo/program/Cargo.toml" \
+target=$(cargo metadata --offline --locked --format-version 1 --manifest-path "$repo/program/Cargo.toml" \
   | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$target/sbf}"
 mkdir -p "$CARGO_TARGET_DIR"

@@ -41,7 +41,7 @@ fn mark() -> usize {
     now
 }
 
-fn mb(bytes: usize) -> f64 {
+fn mib(bytes: usize) -> f64 {
     bytes as f64 / (1 << 20) as f64
 }
 
@@ -100,9 +100,9 @@ fn main() {
         None => {
             let v: Vec<u16> = name.split(',').map(|x| x.parse().expect(usage)).collect();
             assert_eq!(v.len(), 11, "{usage}");
-            let b = |i: usize| v[i] as u8;
+            let b = |i: usize| u8::try_from(v[i]).expect("parameters before T must fit in u8");
             Params {
-                layers: if v[1] == 0 { 1 } else { 2 },
+                layers: if b(1) == 0 { 1 } else { 2 },
                 tree_heights: [b(0), b(1)],
                 tree_quat: [b(2), b(3)],
                 fors_trees: b(4),
@@ -117,6 +117,8 @@ fn main() {
     };
     let threads: Vec<usize> = a.get(2).expect(usage).split(',').map(|t| t.parse().expect(usage)).collect();
     let count: usize = a.get(3).map_or(30, |c| c.parse().expect(usage));
+    assert!(!threads.contains(&0), "thread counts must be positive");
+    assert!(count > 0, "sample count must be positive");
     if let Some(top) = a.get(4) {
         p.tree_heights[p.layers as usize - 1] = top.parse().expect(usage);
     }
@@ -157,17 +159,17 @@ fn main() {
         ms.sort_by(f64::total_cmp);
         let rank = |f: f64| ms[((f * ms.len() as f64).ceil() as usize).max(1) - 1];
         println!(
-            "threads {t:>2} | keygen {kg:8.2} s, {:6.1} Mc/s ({:5.1} per thread, {:5.1} per CPU-s), peak {:5.1} MB, signer {:5.1} MB, \
-             load {l0:.1} | sign median {:7.1} p95 {:7.1} max {:7.1} ms, {sign_cpu:7.1} CPU-ms each, peak {:5.1} MB, load {l1:.1} -> {:.1}",
+            "threads {t:>2} | keygen {kg:8.2} s, {:6.1} Mc/s ({:5.1} per thread, {:5.1} per CPU-s), peak {:5.1} MiB, signer {:5.1} MiB, \
+             load {l0:.1} | sign median {:7.1} p95 {:7.1} max {:7.1} ms, {sign_cpu:7.1} CPU-ms each, peak {:5.1} MiB, load {l1:.1} -> {:.1}",
             work / kg / 1e6,
             work / kg / 1e6 / t as f64,
             work / kg_cpu / 1e6,
-            mb(kg_peak),
-            mb(held),
+            mib(kg_peak),
+            mib(held),
             rank(0.5),
             rank(0.95),
             rank(1.0),
-            mb(sign_peak),
+            mib(sign_peak),
             load()
         );
     }

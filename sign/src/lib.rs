@@ -99,6 +99,10 @@ pub struct Signer {
 
 impl Signer {
     /// Key generation, or rebuilding the signer of an existing key.
+    ///
+    /// # Panics
+    ///
+    /// Panics if [`Params::is_valid`] returns false.
     pub fn new(params: &Params, sk_seed: [u8; 16], sk_prf: [u8; 16], pk_seed: [u8; 16]) -> Self {
         assert!(params.is_valid(), "invalid parameters");
         let mut pre = [0u8; PREFIX];
@@ -135,8 +139,14 @@ impl Signer {
     }
 
     /// Signs `msg` under the context `ctx`, hedged with 16 fresh random bytes when `rand` is `None`, with `rand`
-    /// otherwise; `Some(PK.seed)` signs deterministically. No signature is released unless `P_0` and `P_1` computed
-    /// twice agree, each WOTS+C counter is the smallest that meets the sum, and the signature verifies.
+    /// otherwise; `Some(PK.seed)` signs deterministically. Hedged signing of one message twice normally gives two
+    /// different signatures, but not always.
+    ///
+    /// Every computation of `R` counts against the key's signature budget, on every copy of the key, failed calls
+    /// included: record it durably before calling, or bound the count.
+    ///
+    /// No signature is released unless `P_0`, and `P_1` when there are two layers, computed twice agree, each
+    /// WOTS+C counter is the first for which the remaining chain steps sum to `T`, and the signature verifies.
     pub fn sign(&self, ctx: &[u8], msg: &[u8], rand: Option<[u8; 16]>) -> Result<Vec<u8>, SignError> {
         let rand = Zeroizing::new(rand);
         if ctx.len() > 255 {

@@ -21,8 +21,8 @@ Model
   agrees to 1e-6 bits on the named sets. Bits of security = -log2 eps; the
   combined figure adds the 2^-128 chance of a generic preimage:
   -log2(2^-128 + eps).
-* WOTS+C: l digits base w, fixed verifier step count T; the signer searches a
-  counter (expected w^l / N(T) attempts, at most 2^24 by the specification).
+* WOTS+C: l digits base w, fixed verifier step count T. Selection requires
+  an unbounded mean w^l / N(T) at most 2^24. The counter allows 2^32 attempts.
 * One SHA-256 syscall over b bytes costs 85 + max(10, b // 2) compute units,
   plus GLUE units of surrounding sBPF instructions (see bench/).
 * Signer work is counted in SHA-256 compressions per signature. The top tree
@@ -45,7 +45,7 @@ N = 16
 PREFIX = 28  # PK.seed (16) + ADRS (12)
 GLUE = 20  # sBPF instructions around one syscall, until measured
 CACHE_LEVELS = 20
-MAX_GRIND = 24  # log2 of the WOTS+C counter search allowed by the specification
+MAX_GRIND = 24  # log2 of the maximum mean WOTS+C search cost
 MAX_ZERO = 24
 RATE = 4.3e8  # SHA-256 compressions per second of the signer on 12 threads (B34_37C with its checks, Apple M3 Pro)
 TX_OVERHEAD = 248  # bytes of a v1 transaction around the signature: payer signature, accounts, key, message
@@ -129,7 +129,7 @@ def _counts(l, w):
 
 
 def wots_steps(w, l, grind_bits):
-    """Smallest verifier step count T whose search costs at most 2^grind_bits attempts."""
+    """Smallest verifier step count T with unbounded mean search cost at most 2^grind_bits attempts."""
     total = l * math.log2(w)
     for t, n in enumerate(_counts(l, w)):
         if n and total - math.log2(n) <= grind_bits:
@@ -205,7 +205,7 @@ def named():
               f" WOTS+C search 2^{wo['grind']:.2f}, key generation 2^{r['keygen']:.2f} ({seconds(r['keygen']):.1f} s)")
         for m, label in ((0, "Q"), (1, "2Q"), (2, "4Q")):
             e = log2_eps_binomial(q + m, r["h"], s["a"], s["k"], s["z"])
-            print(f"  at {label} = 2^{q + m}: FORS+C {-e:.2f} bits, combined {combined(e):.2f}")
+            print(f"  at {label} = 2^{q + m}: binomial FORS+C {-e:.2f} bits, combined {combined(e):.2f}")
         print(f"  Poisson at Q: {-log2_eps(q, r['h'], s['a'], s['k'], s['z']):.6f} bits,"
               f" binomial {-log2_eps_binomial(q, r['h'], s['a'], s['k'], s['z']):.6f}")
     for q in (64, 65):
@@ -311,7 +311,7 @@ def frow(r, logq):
     s = f"set([{h[0]},{h[1]}],[{q[0]},{q[1]}],{r['k']},{r['a']},{r['fq']},{r['z']},{wo['lgw']},{wo['l']},{wo['T']})"
     return (f"{s:<41} {r['size']:>4} B, {4096 - TX_OVERHEAD - r['size']:>3} B left | {r['calls']:>4} calls,"
             f" floor {r['floor']:>6}, units {r['cu']:>6} | sign {seconds(r['sign']) * 1e3:5.1f} ms,"
-            f" keygen {seconds(r['keygen']):4.1f} s | {bits(logq, r['h'], r['a'], r['k'], r['z']):.1f} bits")
+            f" keygen {seconds(r['keygen']):4.1f} s | {bits(logq, r['h'], r['a'], r['k'], r['z']):.1f} Poisson FORS bits")
 
 
 def fmt(r, logqs=(24, 28, 32, 36, 40, 48)):
@@ -322,7 +322,7 @@ def fmt(r, logqs=(24, 28, 32, 36, 40, 48)):
     return (f"h={hs:<5} q={qs:<5} | FORS k={r['k']:>2} a={r['a']:>2} fq={r['fq']} z={r['z']:>2}"
             f" | WOTS lgw={wo['lgw']} l={wo['l']:>2} T={wo['T']:>3} search 2^{wo['grind']:4.1f}"
             f" | {r['size']:>4} B {r['calls']:>3} calls {r['cu'] / 1000:5.1f}k CU"
-            f" | sign 2^{r['sign']:4.1f} keygen 2^{r['keygen']:4.1f} | bits@2^({','.join(map(str, logqs))}): {sec}")
+            f" | sign 2^{r['sign']:4.1f} keygen 2^{r['keygen']:4.1f} | min(128, Poisson FORS bits)@2^({','.join(map(str, logqs))}): {sec}")
 
 
 if __name__ == "__main__":

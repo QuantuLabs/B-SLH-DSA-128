@@ -494,7 +494,7 @@ beyond section 8.2. No side-channel evaluation of the signer on hardware has bee
 
 `scripts/ref_verify.py` implements verification from the text of SPEC, not from the Rust code, with the
 Python standard library only. It accepts the six vectors with exactly the number of hash calls each states,
-and rejects 1,063 changed inputs (measured: `python3 -I scripts/ref_verify.py vectors/vectors.jsonl`).
+and rejects 1,160 changed inputs (measured: `python3 -I scripts/ref_verify.py vectors/vectors.jsonl`).
 Copies of it with one planted error each (no binding, index 0 in ADRS(9), T read little-endian) reject
 every vector.
 
@@ -514,10 +514,12 @@ exercise one layer, quaternary FORS levels and other Winternitz bases. They are 
 - round trips on the small sets with negative cases: a flipped bit in every position of a signature, a
   shorter or longer signature, another message, context or key, a context of 256 bytes;
 - cross-set rejection (section 6) and the rejection of invalid parameter sets;
-- the vector regression, and that signing runs exactly one verification, its final check;
+- the vector count and set order, and a byte comparison of the four small vectors;
+- that signing runs exactly one verification, its final check;
 - the signer's checks (section 8.2).
 
-`cargo test -- --include-ignored` adds round trips on the two sets.
+`cargo test -- --include-ignored` adds round trips on the two sets and a byte comparison of
+their vectors.
 
 ### 9.4 Differential testing
 
