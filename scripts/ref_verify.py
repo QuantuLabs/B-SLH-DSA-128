@@ -4,10 +4,10 @@
 Usage: python3 -I scripts/ref_verify.py vectors/vectors.jsonl
 
 Verifies every vector of the file and checks that it makes the number of hash calls the specification
-states. Then checks that changed inputs are rejected: one bit flipped in each 16-byte block of the
-signature, in the public key, the context and the message, the signature one byte shorter or longer, and
-each parameter moved by one. Exits with status 0 only if every vector is accepted and every changed input
-rejected.
+states. Checks rejection of one bit flipped per 16-byte block of the signature and per field (each
+16-byte value and each 4-byte counter), changes to the public key, context and message, the signature
+one byte shorter or longer, and each scalar parameter and each entry of h and q moved by one, at a
+fixed layer count. Exits with status 0 only if every vector is accepted and every changed input rejected.
 """
 import hashlib
 import json
@@ -75,8 +75,8 @@ def s_of(t, Q):
     return 2 * t if t <= Q else Q + t
 
 
-def climb(th, typ, layer, index, base, node, p, H, Q, sig, o, top):
-    """Climbs from level 0 to level `top` of a tree of height H with Q quaternary levels, the leaf at
+def climb(th, typ, layer, index, base, node, p, Q, sig, o, top):
+    """Climbs from level 0 to level `top` of a tree with Q quaternary levels, the leaf at
     position p, the siblings read from sig[o:]. Node m of level t is hashed at node index base(t) + m.
     Returns the node of level `top` and the offset after the siblings read."""
     for t in range(1, top + 1):
@@ -125,7 +125,7 @@ def verify(p, pk, ctx, M, sig):
         x = bits(digest, i * a, a)
         node = th(3, 0, idx, 0, (i << a) + x, sig[o : o + N])[:N]
         o += N
-        node, o = climb(th, 3, 0, idx, lambda t: i << (a - s_of(t, fq)), node, x, a, fq, sig, o, L - 1)
+        node, o = climb(th, 3, 0, idx, lambda t: i << (a - s_of(t, fq)), node, x, fq, sig, o, L - 1)
         P += fold(node, sig[o : o + N], (x >> s_of(L - 1, fq)) % 2)
         o += N
 
@@ -148,11 +148,11 @@ def verify(p, pk, ctx, M, sig):
         node = th(1, j, g, 0, 0, ends)[:N]
         Lj = hj - qj
         if j < d - 1:
-            node, o = climb(th, 2, j, tree, lambda t: 0, node, leaf, hj, qj, sig, o, Lj - 1)
+            node, o = climb(th, 2, j, tree, lambda t: 0, node, leaf, qj, sig, o, Lj - 1)
             P = fold(node, sig[o : o + N], (leaf >> s_of(Lj - 1, qj)) % 2)
             o += N
         else:
-            node, o = climb(th, 2, j, tree, lambda t: 0, node, leaf, hj, qj, sig, o, Lj)
+            node, o = climb(th, 2, j, tree, lambda t: 0, node, leaf, qj, sig, o, Lj)
         g = tree
     return o == len(sig) and node == root, H.calls
 
@@ -180,9 +180,19 @@ def flip(b, bit):
 
 def changes(p, pk, ctx, M, sig):
     """Changed inputs, each a (label, parameters, public key, context, message, signature)."""
+    covered = set()
     for blk in range(0, len(sig), N):
         bit = 8 * blk + (13 * blk // N) % (8 * min(N, len(sig) - blk))
+        covered.add(bit // 8)
         yield f"signature bit {bit}", p, pk, ctx, M, flip(sig, bit)
+    widths = [N, 4] + [N] * (p["k"] * (1 + p["a"] + p["fq"]))
+    for h, q in zip(p["h"], p["q"]):
+        widths.extend([4] + [N] * (p["l"] + h + q))
+    offset = 0
+    for width in widths:
+        if covered.isdisjoint(range(offset, offset + width)):
+            yield f"signature bit {8 * offset}", p, pk, ctx, M, flip(sig, 8 * offset)
+        offset += width
     yield "signature shorter", p, pk, ctx, M, sig[:-1]
     yield "signature longer", p, pk, ctx, M, sig + b"\0"
     for bit in (0, 127, 128, 255):

@@ -29,7 +29,7 @@ proofs), not a wallet.
 - Signing and key generation, measured on an idle Apple M3 Pro (12 cores: 6 performance,
   6 efficiency), hedged signing with every signer check, 100 signatures, the best of three runs:
   `cargo run --release -p slh-dsa-fv-sign --example keytime -- B34_37C 12,8,4 100`. The checks take
-  about 90% more CPU time per signature. The signer keeps 24 MB (`B34_37C`) or 11 MB (`B32_37`) of
+  about 90% more CPU time per signature. The signer keeps 24 MiB (`B34_37C`) or 11 MiB (`B32_37`) of
   public top-tree nodes.
 - Security, computed with `python3 scripts/params.py --named`. SLH-DSA-SHA2-128s sits at 2^127.97 at
   2^64 signatures (about 18 billion billion) under the same accounting.
@@ -227,11 +227,11 @@ bash scripts/tps.sh                                  # throughput measurements (
 ```
 
 The reference verifier uses the Python standard library only. It accepts the six vectors with the
-stated number of hash calls and rejects 1,063 changed inputs.
+stated number of hash calls and rejects 1,160 changed inputs.
 
-The program's ELF hash (`elf_sha256` in the measurement files) depends on the build path, since the
-build embeds the absolute paths of the checkout and of the cargo home, so a published hash reproduces
-only from the same paths with the same toolchain; its size and compute units do not depend on them.
+The measured program ELF was 26,280 bytes. Its SHA-256 hash appears as `elf_sha256` in the
+measurement files. The reported compute units apply to that ELF. The checkout and Cargo home
+paths can affect function order, file size and hash, even when the checkout path is remapped.
 
 ## Lean proofs
 

@@ -496,8 +496,9 @@ and checked by an independent verifier written from this specification:
     python3 -I scripts/ref_verify.py vectors/vectors.jsonl
 
 which accepts every vector with the stated number of hash calls and rejects
-changed inputs (one bit of each 16-byte block of the signature, the public key,
-the context and the message, the signature length, and each parameter).
+changed inputs (one bit flipped per 16-byte block and per signature field,
+changes to the public key, context, message and signature length, and each
+scalar parameter and each entry of h and q moved by one, at a fixed layer count).
 
 ## Solana program (informative)
 
