@@ -421,6 +421,9 @@ For every signature, a signer MUST:
 3. for each layer j, after the counter search, compute the WOTS+C digest of
    `P_j` again for every counter from 0 to the one found, apart from the
    search, and check that the one found is the first that meets the sum.
+   Sign the WOTS key above the compared `P_j` held in the signer’s own buffer;
+   read its authentication path from the tree. A fault in the tree after the
+   comparison changes only the path, and step 4 withholds the signature.
 4. verify the finished signature.
 5. if a check fails, return no signature and erase the partial signature and
    every intermediate value.
@@ -451,10 +454,11 @@ The signature, public key and top-tree cache are public. A signer owns the
 buffers it declares or allocates. It keeps secrets received by value, such
 as `rand`, in those buffers.
 
-Copies that the compiler makes in registers or in stack frames, such as the by-value arguments themselves,
-returned values and spilled temporaries, are outside this rule, since a
-language such as Rust cannot erase them. A platform that needs them erased
-clears them after signing.
+The SHA-256 compression working variables, including its message schedule and
+state copies in the signer’s four-lane code and in the SHA-256 library, are not
+erased. Like registers and spilled temporaries, they are outside this rule.
+A platform that needs them erased runs signing in threads or a process whose
+stacks it clears or discards.
 
 ### Rules that matter for security
 
@@ -539,6 +543,7 @@ Adding its per-query probability of 2^−128 to ε(Q) gives the work estimate
 
 | Estimate at each scheme’s budget | B-SLH-DSA-128 | SLH-DSA-SHA2-128s |
 | --- | ---: | ---: |
+| Signing operations per key | 2^34 (about 17.2 billion) | 2^64 (about 18 billion billion) |
 | Average ε(Q) | ≈2^−130.79 | ≈2^−133.75 |
 | Work (bits) | ≈127.81 | ≈127.97 |
 

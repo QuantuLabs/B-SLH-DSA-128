@@ -170,7 +170,7 @@ The 2^34-operation budget (about 17.2 billion) permits a height-35 hypertree in 
 - NIST's draft SP 800-230 takes the same direction, a cap that shrinks the hypertree, with 2^24 signatures
   (about 16.8 million) and one layer; Kölbl and Philipoom, and Fluhrer and Dang, studied smaller SPHINCS+
   sets for fewer signatures
-  ([REFERENCES](REFERENCES.md#nist-sp-800-230-initial-public-draft-additional-slh-dsa-parameter-sets-for-limited-signature-use-cases)).
+  ([REFERENCES](REFERENCES.md#nist-sp-800-230-additional-slh-dsa-parameter-sets-for-limited-signature-use-cases)).
 - Qin, Sun and Zheng extend the SPHINCS+ security proof to layers of different heights
   ([REFERENCES](REFERENCES.md#extending-the-sphincs-framework-varying-the-tree-heights-and-chain-lengths)).
 - The top tree depends on the key only, so the signer builds it once; the lower tree is rebuilt for each
@@ -362,6 +362,9 @@ For every signature, the signer performs these checks:
 2. when d = 2, repeat the same check for P_1;
 3. after each counter search, recompute the WOTS+C digest for every counter from 0 to the one found, and
    check that it is the first that meets the sum;
+   Sign the WOTS key above the compared P_j held in the signer’s own buffer; read its
+   authentication path from the tree. A fault in the tree after comparison changes only
+   the path, so step 4 withholds the signature;
 4. verify the finished signature;
 5. if a check fails, return no signature and erase the partial signature and every intermediate value.
 
@@ -373,7 +376,9 @@ For every signature, the signer performs these checks:
   one check at a time). The signing times in the
   [README](../README.md#the-numbers) include the checks.
 - Tests: `faulty_signature_is_withheld` (a corrupted cache makes signing fail),
-  `second_computations_agree` and `counter_check_accepts_only_the_first_counter`, in `sign/src/lib.rs`.
+  `second_computations_agree`, `counter_check_accepts_only_the_first_counter` and
+  `changed_p1_path_is_rejected` in `sign/src/lib.rs`. The last test flips a tree node
+  after comparison and expects no signature.
 
 These checks address one transient fault per signing operation. They do not address two coordinated
 faults, persistent faults that corrupt both computations alike, or side channels. No hardware fault
@@ -391,8 +396,11 @@ SK.seed and SK.prf when it releases the key ([Signer integrity](SPEC.md#signer-i
 - The buffers of this rule are those the signer declares or allocates; a secret it receives by value,
   such as `rand`, it keeps in one of them. Copies that the compiler makes in registers or in stack frames,
   such as the by-value arguments themselves, returned values and spilled temporaries, are outside this
-  rule, since a language such as Rust cannot erase them; a platform that needs them erased clears them
-  after signing.
+  rule, since a language such as Rust cannot erase them. A platform that needs them erased
+  runs signing in threads or a process whose stacks it clears or discards.
+- SHA-256 compression working variables, including its message schedule and state copies in
+  the signer’s four-lane code and the SHA-256 library, are not erased. A platform that needs
+  them erased uses that stack-clearing or disposal practice.
 - The signature, the public key and the top-tree cache are public.
 
 ### 8.4 Side channels
@@ -418,7 +426,7 @@ beyond section 8.2. No side-channel evaluation of the signer on hardware has bee
 
 `scripts/ref_verify.py` implements verification from the text of SPEC, not from the Rust code, with the
 Python standard library only. It accepts the vectors with exactly the number of hash calls each states,
-and rejects 1,160 changed inputs (measured: `python3 -I scripts/ref_verify.py vectors/vectors.jsonl`).
+and rejects 872 changed inputs (measured: `python3 -I scripts/ref_verify.py vectors/vectors.jsonl`).
 Copies of it with one planted error each (no binding, index 0 in ADRS(9), T read little-endian) reject
 every vector.
 
