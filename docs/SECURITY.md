@@ -38,7 +38,7 @@ the following properties.
 | WOTS+C digest, first 128 bits | 5 | A second preimage of a given digest at a given key costs about 2^128 evaluations |
 | Message digest, 256 bits | 6 | The k·a index bits, the h tree bits and the z zero bits sit at disjoint positions and behave as independent uniform bits |
 | Randomiser R, HMAC-SHA-256 keyed by SK.prf | none | A pseudorandom function, as PRF_msg of SLH-DSA-SHA2 |
-| Parameter binding, giving PK.seed′ | 9 | The fixed parameters are bound to the seed |
+| Parameter binding, giving PK.seed′ | 9 | Distinct parameter encodings give unrelated seeds |
 
 - Collision resistance of the 16-byte outputs (about 2^64) is not needed for unforgeability: the honest
   signer chooses, from secret values, the inputs that a forger would have to match. It bounds message
@@ -70,7 +70,7 @@ full budget Q for q. A deployment counts every computation of R, even when it re
 
 | Parameter | Value |
 | --- | ---: |
-| Signing operations Q | 2^34 |
+| Signing operations Q | 2^34, about 17.2 billion |
 | Hypertree height h | 35 |
 | Mean signatures per FORS instance, Q / 2^h | 0.5 |
 | FORS+C trees k | 8 |
@@ -261,7 +261,7 @@ per level. On Solana a call costs 85 units plus `max(10, ⌊bytes/2⌋)` per inp
 ### 5.8 Parameter binding
 
 Every hash input starts with `PK.seed′ = Trunc16(SHA-256(PK.seed ∥ ADRS(9) ∥ ENC))`, where ENC encodes
-every parameter. FIPS 205 instead relies on an algorithm identifier outside the scheme. The encoding tests and Lean theorem `Fv.Params.enc_injective` establish distinct encodings for distinct valid parameters. Section 6 explains the binding.
+every parameter. FIPS 205 instead relies on an algorithm identifier outside the scheme. The encoding tests and Lean theorem `BSlhDsa128.Params.enc_injective` establish distinct encodings for distinct valid parameters. Section 6 explains the binding.
 
 ### 5.9 Choices not taken
 
@@ -271,7 +271,7 @@ every parameter. FIPS 205 instead relies on an algorithm identifier outside the 
 | 20-byte values (n = 20), as in leanSPHINCS | They serve a level above category 1: leanSPHINCS claims 159 bits. At that level no set fits one 4,096-byte transaction; the smallest signature found is 4,488 bytes, at a budget of 2^17 signatures (about 131,000) (computed by a parameter search with the formula of section 3). |
 | PORS+FP, forced pruning | The verifier would need new logic for the Octopus authentication set, and no proof covers PORS+FP combined with WOTS+C and the other changes of this scheme ([REFERENCES](REFERENCES.md#porsfp-forced-pruning)). |
 | WOTS chains of two lengths in one key | No published analysis combines chains of several lengths with the WOTS+C target sum. |
-| Packed addresses, shorter for some types | Shortening a slice saves units only when its `max(10, ⌊bytes/2⌋)` charge falls. Each type would need its own layout and its own injectivity argument, and a separate injectivity argument. PK.seed′ binds the parameters with one call per verification. |
+| Packed addresses, shorter for some types | Shortening a slice saves units only when its `max(10, ⌊bytes/2⌋)` charge falls. Each type would need its own layout and its own injectivity argument. PK.seed′ binds the parameters with one call per verification. |
 | Stateful schemes (XMSS, LMS) | Two signatures from one one-time key enable forgeries of any message, and a key restored from a backup or copied to a second device can produce them (SP 800-208, [REFERENCES](REFERENCES.md#nist-sp-800-208-recommendation-for-stateful-hash-based-signature-schemes)). A stateless scheme past its budget loses security gradually instead. |
 | WOTS with w = 32 or 64 (lgw 5 or 6) | WOTS signatures 192 or 320 bytes shorter, but more verifier hash calls: 604 or 908 against 430 at the mean of 2^17.91 attempts, 522 or 756 against 386 at the maximum mean of 2^24 attempts allowed by SPEC (computed with the hash-call formula of SPEC, with the trees and FORS of B-SLH-DSA-128). A larger loss in the WOTS reduction of Hülsing and Kudinov, which loses a factor w: 5 or 6 bits against 4 for w = 16 ([REFERENCES](REFERENCES.md#recovering-the-tight-security-proof-of-sphincs)). |
 
@@ -279,7 +279,17 @@ every parameter. FIPS 205 instead relies on an algorithm identifier outside the 
 
 Parameter binding derives the seed used by every verification hash from the public seed and all scheme parameters: `PK.seed′ = Trunc16(SHA-256(PK.seed ∥ ADRS(9) ∥ ENC))`. ENC is the 13-byte encoding of d, h_0, h_1, q_0, q_1, k, a, fq, z, lgw, l and T. This makes the parameter choices part of the public key's cryptographic identity ([Parameter binding](SPEC.md#parameter-binding)).
 
-The 12-byte address ADRS(9) separates this derivation from other hash uses. The encoding tests and Lean theorem `Fv.Params.enc_injective` establish injectivity for valid parameters. A verifier derives PK.seed′ from the public key; accepting a value supplied alongside a signature would bypass that binding. Independent, uniform SK.seed, SK.prf and PK.seed are required for each key. Keys sharing PK.seed would share addresses and lose log2 M bits of multi-target margin among M such keys.
+The 12-byte address ADRS(9) separates this derivation from other hash uses. The encoding tests and Lean theorem `BSlhDsa128.Params.enc_injective` establish injectivity for valid parameters. A verifier derives PK.seed′ from the public key; accepting a value supplied alongside a signature would bypass that binding. Independent, uniform SK.seed, SK.prf and PK.seed are required for each key. Keys sharing PK.seed would share addresses and lose log2 M bits of multi-target margin among M such keys.
+
+The one-call cost separates this key from the same seeds used with other parameters, whether in another implementation or a neighboring variant. Without binding, a signature of this key could become a forgery under those parameters when the top tree remains the same.
+
+| Other parameters from the same seeds | Without binding |
+| --- | --- |
+| T = 128, same top tree | The signed top WOTS+C digits sum to 344; the other verifier asks for 352. Walking chains forward gives a chosen-value WOTS signature in about 2^104.4 evaluations at the median over keys and more than 2^102 for every sampled key. Grafting a lower tree then gives a universal forgery at about 2^104, versus the 2^127.8 estimate for this scheme. |
+| T = 114 | The corresponding median is 2^86.2 evaluations. |
+| w = 64 key (l = 22, T = 333) | Shared seeds expose chain positions; the median forgery cost is about 2^21.7 evaluations. |
+
+These costs use 1,000 random digit vectors, or 300 for T = 114 and w = 64, and the counting functions of `scripts/security_checks.py`. Binding also prevents keys made from the same seeds under different parameters from sharing hash targets. `BSlhDsa128.cross_set_forgery` states that a cross-parameter acceptance requires a collision of binding inputs or a second preimage of PK.root. The `neighbouring_sets_reject_each_other` test in `sign/tests/roundtrip.rs` checks five neighbors of each of two small test parameter sets: with the same PK.seed, their PK.root values differ and no signature verifies across them.
 
 The derivation costs one SHA-256 call over 41 bytes and 129 compute units per verification, measured on the same signatures with and without it. It adds no signature bytes. Compute units are Solana's charge for execution work. A verifier can cache the derived seed for a recorded public key.
 
@@ -407,14 +417,14 @@ beyond section 8.2. No side-channel evaluation of the signer on hardware has bee
 ### 9.1 Reference verifier
 
 `scripts/ref_verify.py` implements verification from the text of SPEC, not from the Rust code, with the
-Python standard library only. It accepts the six vectors with exactly the number of hash calls each states,
+Python standard library only. It accepts the vectors with exactly the number of hash calls each states,
 and rejects 1,160 changed inputs (measured: `python3 -I scripts/ref_verify.py vectors/vectors.jsonl`).
 Copies of it with one planted error each (no binding, index 0 in ADRS(9), T read little-endian) reject
 every vector.
 
 ### 9.2 Test vectors
 
-`vectors/vectors.jsonl` holds six vectors: the final scheme and small test parameter sets that
+`vectors/vectors.jsonl` holds five vectors: B-SLH-DSA-128 and four small test parameter sets that
 exercise one layer, quaternary FORS levels and other Winternitz bases. They are signed deterministically
 (`rand = PK.seed`) and checked by the Rust tests and by the reference verifier. To regenerate them:
 
@@ -432,13 +442,13 @@ exercise one layer, quaternary FORS levels and other Winternitz bases. They are 
 - that signing runs exactly one verification, its final check;
 - the signer's checks (section 8.2).
 
-`cargo test -- --include-ignored` adds round trips on the the final scheme and a byte comparison of
+`cargo test -- --include-ignored` adds round trips on B-SLH-DSA-128 and a byte comparison of
 its vector.
 
 ### 9.4 Differential testing
 
 A differential harness, not part of this repository, compared the verifier with an untuned verifier and
-with a model of the specification on 1,087,050 cases: the final scheme, small test parameter sets, random shapes and
+with a model of the specification on 1,087,050 cases: B-SLH-DSA-128, small test parameter sets, random shapes and
 digit sums, random byte strings and invalid parameter sets. It compared the decision, every hash input in
 order and the number of hash calls: no disagreement. Fifteen planted errors, each applied alone to a run
 of 164,987 cases, were all detected, with 12 to 150,843 disagreeing cases each. A second harness, written
@@ -473,7 +483,9 @@ Machine-checked, for every hash function unless stated:
 - hash inputs: the 12-byte address encoding is injective on valid parameters, different types never share
   an address, distinct (address, payload) pairs give distinct inputs, and the parameter-binding input
   differs from every other input;
-- parameter binding: distinct valid parameter encodings and binding inputs remain separated in the general model;
+- parameter binding: distinct valid parameter sets have distinct encodings; a key's signature accepted under
+  other valid parameters yields a collision of the two binding inputs or a second preimage of PK.root
+  (a deterministic statement, with no probability);
 - WOTS+C: two accepted digit vectors, one at most the other on every digit, are equal;
 - two different well-formed openings at the same position in the same tree, with correctly sized paths
   for the same arity schedule, contain a hash collision if they reach the same node or folded top.
@@ -487,8 +499,13 @@ Machine-checked, for every hash function unless stated:
   upper bound;
 - the Rust verifier, translated by [Charon](REFERENCES.md#charon) and [Aeneas](REFERENCES.md#aeneas): on
   every input it terminates without panic or integer overflow and returns the result of the
-  specification's verification for the fixed parameters; with those parameters it returns exactly the specification's result;
-- a random-oracle bound, for one key and a classical adversary: with ideal SHA-256 and a uniform R per new (context, message), an adversary with Q hash queries and q signing queries wins with probability at most (3Q + 2·hashCalls)·2^−128 + (Q + 1)·ε(q). At q ≤ 2^34, the bound is (13Q + 3441)·2^−130. The coefficient of Q is about 2^−126.3 in this model, against the 2^−127.8 estimated best-known attack work factor of section 1;
+  specification's verification for the parameters it is given (false for a parameter encoding that is not
+  canonical); with the parameters of B-SLH-DSA-128 it returns exactly the specification's result;
+- a random-oracle bound, for one key and a classical adversary: with SHA-256 modeled as a random
+  oracle, a public key from the real WOTS+C counter searches, and a signer that draws a uniform R per
+  new (context, message) and runs the real message-counter search, an adversary with Q hash queries and
+  q signing queries wins by outputting a new accepted (context, message, signature) triple with
+  probability at most (3Q + 2·hashCalls)·2^−128 + (Q + 1)·ε(q). At q ≤ 2^34 (about 17.2 billion), the bound is (13Q + 3441)·2^−130. The coefficient of Q is about 2^−126.3 in this model, against the 2^−127.8 estimated best-known attack work factor of section 1;
 - the corresponding bound for the translated Rust verifier is (13Q + 3441)·2^−130;
 - with probability 1, every signature returned by the full specification game matches the signer output and is accepted by the specification verifier and, when the message fits a Rust slice, by the translated Rust verifier;
 - with both search limits at 2^32 attempts, WOTS+C search failure has probability at most 2^−16348. The probability of a win or search failure is at most (13Q + 3441)·2^−130 + 2^−8157. The game signer refuses a message when its counter runs out; SPEC moves to the next `outer`.
