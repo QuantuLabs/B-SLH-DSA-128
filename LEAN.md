@@ -24,7 +24,7 @@ except the SHA-256 examples, the signer’s SHA-256 lemmas, which use the execut
 The mutations flip a bit in each signature byte, change each parameter field by one, lengthen the message,
 change the context or make it 256 bytes, change the first or last key byte, and shorten or lengthen the
 signature. `proofs/scripts/check.py` rebuilds 69 modules with warnings as errors, rejects `sorry`, `axiom`,
-`native_decide` and similar shortcuts, and audits 9331 declarations. The 395 listed theorems, including every
+`native_decide` and similar shortcuts, and audits 9347 declarations. The 395 listed theorems, including every
 theorem cited here, depend only on `propext`, `Classical.choice` and `Quot.sound`.
 
 ## Refinement
@@ -257,7 +257,7 @@ Run the full check, which takes 4 to 6 minutes with one Lean process at a time:
 It ends with:
 
     PASS 5 vectors, 10469 mutations rejected
-    Audited 9331 declarations in 69 modules; 395 listed theorems depend on propext, Classical.choice, Quot.sound only.
+    Audited 9347 declarations in 69 modules; 395 listed theorems depend on propext, Classical.choice, Quot.sound only.
     LEAN.md matches the run: its names exist, its theorems are in the lists, its counts are these.
     CHECK PASSED
 
