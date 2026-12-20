@@ -60,11 +60,12 @@ sends and measures the transactions.
 bash scripts/sample.sh
 ```
 
-The script builds the program and the hook with the Solana platform tools v1.57 and runs every transaction in
-LiteSVM, then on a throwaway local validator bound to 127.0.0.1. There it runs each transaction a second time in
-LiteSVM, with copies of the validator's SPL Token, Token-2022 and Memo programs, and checks that the validator
-reports the same compute units. It prints a summary and writes every transaction to [litesvm.jsonl](litesvm.jsonl)
-and [localnet.jsonl](localnet.jsonl), the records of the run measured below. It needs what `scripts/localnet.sh`
+The script builds the program and hook with the Solana platform tools v1.57. Standalone LiteSVM runs the
+transfers, including the oversized case with a separate instruction to create the associated token account.
+A throwaway local validator on IPv4 and IPv6 loopback runs the cases that fit. Each validator transaction also
+runs in a LiteSVM mirror with copies of the validator's SPL Token, Token-2022 and Memo programs. The script checks
+compute units against that mirror. Other layouts are sized only. The records are in [litesvm.jsonl](litesvm.jsonl)
+and [localnet.jsonl](localnet.jsonl). It needs what `scripts/localnet.sh`
 needs: Rust, the platform tools, the Agave command-line tools and macOS. Cargo runs offline: fetch the pinned crates
 first with `cargo fetch` at the root of the repository, whose workspace holds `client/`, and with
 `cargo fetch --manifest-path examples/token-transfer/program/Cargo.toml`, and the same for `hook/`.
@@ -73,7 +74,7 @@ first with `cargo fetch` at the root of the repository, whose workspace holds `c
 
 `B34_37C`, measured with `bash scripts/sample.sh` ([localnet.jsonl](localnet.jsonl), [litesvm.jsonl](litesvm.jsonl)):
 program built with the platform tools v1.57, run on a local Agave 4.5.0-rc.1 test validator with its own SPL Token,
-Token-2022 and Memo programs, which reported the same compute units as LiteSVM 0.18 for every transaction. Eight
+Token-2022 and Memo programs, which reported the same compute units as its LiteSVM 0.18 mirror. Eight
 transfers of each kind, each with a fresh hedged signature; the median is the higher of the two middle values.
 
 | Transfer | Bytes (of 4,096) | Left (with a priority fee) | Compute units, median (range) | Wallet and verification | Of which verification | Token program | Cost units |
@@ -91,8 +92,9 @@ transfers of each kind, each with a fresh hedged signature; the median is the hi
   3,692-byte signature. Left: what remains of the 4,096 bytes; in parentheses, with a priority fee (8 bytes).
 - Wallet and verification: the compute units of the transaction less those of the token program, and less those
   of the Memo program in the memo row (3,589). The wallet's own share, besides verification (request parsing,
-  hashing and the calls to the other programs), measured on the same transactions in the LiteSVM part of the run, is
-  about 1,850 to 2,100 units for a token transfer, 450 for SOL and 3,000 with a memo.
+  hashing and calls to other programs), is measured separately in standalone LiteSVM. Its `rest_median` is the
+  upper median of each reference transaction's compute units less its token cost and the verifier cost from its
+  paired instrumented run. This remainder includes Memo and account creation when present.
 - Of which verification: the verifier call alone, measured in LiteSVM with a build that logs the compute units
   around it (`--features measure`).
 - Token program: the compute units the token program reports, the transfer hook included (56 units in the hook
@@ -120,6 +122,10 @@ transfers of each kind, each with a fresh hedged signature; the median is the hi
 second.
 
 ### On devnet
+
+Set `TPS_KEYS` to the directory containing `devnet-payer.json` and `devnet-program.json`. If the deployed program
+matches the build, the script reuses it. Otherwise it uses `devnet-buffer.json` in the same directory to deploy or
+upgrade before measuring. Medians use the higher middle value, with two-transaction cases counted separately.
 
 Measured on devnet on 19 December 2026, `B34_37C`, with `TPS_DEVNET=1 TPS_PARTS=devnet bash scripts/tps.sh`: the
 program, deployed at `5Lps1YY5ibGB7gqcuSQxoJkCDwZnYoheqW4daueHce3M`, received one transaction at a time, each
@@ -150,26 +156,31 @@ units). The RPC refused, as too large, the two transactions that create the reci
 ## What fits in one transaction
 
 Every transfer of the table fits, with 8 to 147 bytes left. A memo takes 33 bytes for the Memo program, then its
-own length: on `TransferChecked`, up to 14 bytes, or 6 with a priority fee. A transfer hook fits only if it uses no
-account: the 14 bytes left hold no further account, and its validation account alone is 19 bytes too many. The
-cases below were measured in bytes with `bash scripts/sample.sh`, `B34_37C`, and not sent. Where two figures are
-given, they are for `Transfer` and `TransferChecked`, the same with either token program.
+own length: on `TransferChecked`, up to 14 bytes, or 6 with a priority fee. A hook can read the source, mint,
+destination and authority. The 14 bytes left cannot hold another distinct address and its index (33 bytes).
+Resolving extra accounts requires the validation list. The local sample ran the separate account creation
+instruction with the transfer in standalone LiteSVM only. The remaining layouts are size estimates. Paired
+figures are for `Transfer` and `TransferChecked`, the same with either token program.
 
 | Case | Bytes | Left of 4,096 |
 | --- | ---: | ---: |
-| Transfer hook with its validation account, which a hook that reads accounts needs (33 bytes more per account it reads) | 4,115 | −19 |
+| Transfer hook with its validation account, before any extra accounts | 4,115 | −19 |
 | Recipient's associated token account created in its own instruction | 4,154, 4,156 | −58, −60 |
 | The same account created by the wallet, through the associated token account program | 4,148, 4,149 | −52, −53 |
 | The same, the recipient paying the fee | 4,115, 4,116 | −19, −20 |
 | A token account for the recipient, at an address the wallet derives, funded by the wallet | 4,113, 4,114 | −17, −18 |
 | The same, the recipient paying the fee | 4,082, 4,083 | 14, 13 |
-| Confidential transfer, its three proofs verified beforehand (computed) | about 4,175 | about −79 |
+| Confidential transfer, its three proofs verified beforehand (computed) | 4,303 | −207 |
 
 One case fits: the recipient sends the transaction and pays its fee, so its address is already in the
 transaction, and the wallet creates the recipient's token account at an address derived from the recipient and the
 mint, not at the associated token account address that wallets and explorers look up. The example measures the
 bytes of that transaction and does not implement the creation. Otherwise the recipient's account is created first,
 in its own transaction.
+
+For the [typed-signer estimate](../../README.md#throughput-on-solana), the two Ed25519 SOL transfers in
+[devnet.jsonl](devnet.jsonl) each leave 228 − 64 = 164 message bytes, including both limits. Adding a typed signer
+to this proxy gives 3,890 bytes for `B34_37C` and 3,898 for ML-DSA-44.
 
 Shortening the request does not close the other gaps:
 
@@ -183,16 +194,18 @@ Transactions of 8,192 bytes, proposed for version 1 in
 [SIMD-0742](../../docs/REFERENCES.md#simd-0742-increase-txv1-size-limit-to-8192-bytes) (a draft), would hold every
 case of the table.
 
-Token-2022's confidential `Transfer` carries the source's new decryptable balance, 36 bytes, in place of the amount
-and the decimals, and takes three zero-knowledge proofs: equality, ciphertext validity and range. The ZK ElGamal
-proof program verifies each one, in the same transaction or beforehand into a context account. With all three
-verified beforehand, the transfer still names the three context accounts: about 4,049 − 9 + 36 + 3 × 33 = 4,175
-bytes, 79 over. The other common extensions add nothing to the transaction: they act through the mint or the accounts.
+For confidential `Transfer` (Token-2022 interface 4.0.0), the estimate keeps the wallet tag and replaces the
+amount and decimals with a 36-byte decryptable balance and two 64-byte auditor ciphertexts. Three context accounts
+hold the preverified equality, ciphertext validity and range proofs. The wallet supplies the three zero proof
+offsets in the inner instruction. The outer transaction takes 4,049 − 9 + 36 + 128 + 3 × 33 = 4,303 bytes,
+207 over the limit.
+
+The other common extensions add nothing to the transaction: they act through the mint or the accounts.
 A non-transferable mint, for example, refuses every transfer.
 
 ## What it is not
 
-An example, not a wallet, and nobody outside this project has reviewed it. It leaves out what a wallet must add:
+The example leaves out several features a wallet needs.
 
 - **Upgrade authority.** The scripts deploy the program upgradeable, with an ordinary Ed25519 key as its upgrade
   authority. Whoever holds that key can replace the program and move every wallet's funds, which the post-quantum

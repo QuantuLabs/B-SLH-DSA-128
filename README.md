@@ -127,15 +127,15 @@ tokens on one `B34_37C` signature in one version-1 transaction:
 | SPL Token `Transfer` | 4,015 | 57,491 | 60,376 | 828 | 4,140 / 3,816 | 1,656 | 8,280 / 7,631 |
 | SPL Token `TransferChecked` | 4,049 | 57,617 | 60,502 | 826 | 4,130 / 3,806 | 1,652 | 8,260 / 7,613 |
 
-- Bytes, compute units (median of eight transfers) and cost units: measured locally on an Agave
-  4.5.0-rc.1 test validator, which reports the same compute units as LiteSVM (`bash scripts/sample.sh`;
-  every transaction is in
-  [examples/token-transfer/localnet.jsonl](examples/token-transfer/localnet.jsonl)).
-- Per block: computed, 50 million cost units (the mainnet block limit) or 100 million (twice that)
-  divided by the cost units of one transfer. Measured locally by filling the blocks of a local
-  validator (`bash scripts/tps.sh`): full blocks held 853 SOL or 828 `Transfer` transfers under
-  50 million, and 1,707 SOL transfers under 100 million (cost units vary by a few tens with the
-  signature).
+Run `python3 scripts/tps_model.py` from the repository root to reproduce the table. All medians
+here and on devnet use the higher of the two middle observations.
+
+- Bytes, compute units and cost units come from eight transfers per row on a local Agave 4.5.0-rc.1
+  validator ([localnet.jsonl](examples/token-transfer/localnet.jsonl)). Each matched its LiteSVM
+  mirror in compute units. The table uses median compute and cost units.
+- Per block, divide 50 million cost units (the mainnet limit) or 100 million by the median cost
+  and round down. These rates assume independent writable accounts. The model also prints each
+  operation's ceiling for one wallet under the 20 million cost unit limit per writable account.
 - Per second: computed, transfers per block divided by the slot time, 200 ms (nominal) / 217 ms (the
   mainnet average on 18 December 2026, from `getRecentPerformanceSamples`).
 
@@ -152,9 +152,10 @@ not a rate.
 
 If validators checked the scheme themselves, as typed transaction signers would allow
 ([SIMD-0759](docs/REFERENCES.md#simd-0759-typed-transaction-signers)), bytes would limit throughput
-instead. A transfer would take 3,882 bytes, against 3,890 for ML-DSA-44, so about 21,000 transfers per
-second in Anza's post-quantum prototype cluster (computed: 21,000 × 3,890 / 3,882, from Anza's
-ML-DSA-44 figure). Anza reports 21,000 per second with ML-DSA-44 and 11,000 with SLH-DSA-SHA2-128s on
+instead. Using a 164-byte v1 System transfer message with both limits as a proxy, adding a typed
+signer gives 3,890 bytes for `B34_37C` and 3,898 for ML-DSA-44. Scaling Anza's ML-DSA-44 rate by
+bytes gives 21,000 × 3,898 / 3,890 ≈ 21,043 transfers per second on its prototype cluster.
+Anza reports 21,000 per second with ML-DSA-44 and 11,000 with SLH-DSA-SHA2-128s on
 that cluster (post on X, 16 December 2026), and about 18,400 where Falcon-512 signs transactions and
 block data ([Anza blog, 3 December 2026](https://www.anza.xyz/blog/solanas-post-quantum-path-in-the-ai-era));
 these figures are Anza's, not reproduced here
@@ -173,9 +174,9 @@ example `TPS_PARTS=speed,model bash scripts/tps.sh`. Each part writes its record
 - `slots` and `load`: the slot times of a throwaway local validator, then its full blocks under a
   sustained rate of transfers: SOL and `Transfer` at 50 million cost units per block, SOL at 100 million.
 - `devnet`: the devnet run above, sent only with `TPS_DEVNET=1`.
-- `model`: `scripts/tps_model.py` reads the records of the other parts and prints the computed figures
-  with their inputs: the per-block and per-second limits by compute and by bytes, the full blocks of
-  the load runs, and the scaling of Anza's figures by bytes per transfer.
+- `model` runs `python3 scripts/tps_model.py` with the run directory as an extra argument to include
+  fresh measurements separately. Run `python3 scripts/tps_model.py` alone for the published localnet
+  table, devnet samples and typed-signer estimates without starting a validator.
 
 ## Use
 
