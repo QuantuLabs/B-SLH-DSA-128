@@ -37,7 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parent
 TOOLCHAIN = Path.home() / ".elan/toolchains/leanprover--lean4---v4.36.0/bin"
 RSS_LIMIT_KIB = 10_000_000
-RETRIES = 2
+RETRIES = 6
 FORBIDDEN = re.compile(
     r"\b(sorry|admit|axiom|sorryAx|native_decide|bv_decide|ofReduceBool|ofReduceNat|unsafe|partial|opaque|"
     r"implemented_by|extern|skipKernelTC|set_option)\b|\+\s*native\b")
