@@ -67,7 +67,7 @@ const OPS: [&str; 11] = [
 /// Operations that succeed: the first eight.
 const TRANSFERS: usize = 8;
 /// Wallet tag of each operation.
-const TAGS: [u8; 11] = [1, 2, 3, 2, 3, 4, 3, 3, 2, 2, 3];
+const TAGS: [u8; 11] = [1, 2, 3, 2, 4, 4, 4, 4, 2, 2, 4];
 /// Transfer fee of the fee mint: 0.5 %, at most one token.
 const FEE_BPS: u64 = 50;
 const MAX_FEE: u64 = 1_000_000;
@@ -189,7 +189,7 @@ fn memo_of(op: usize) -> &'static [u8] {
 
 /// The fee the fee mint withholds from `amount`.
 fn fee_of(op: usize, amount: u64) -> u64 {
-    if TAGS[op] == 4 {
+    if op == 5 {
         (amount * FEE_BPS).div_ceil(10_000).min(MAX_FEE)
     } else {
         0
@@ -843,6 +843,7 @@ impl Env {
     /// a changed signature, all refused; the signed request, accepted; then its replay, refused.
     fn negatives<'a>(&mut self, req: Req<'a>, sig: &[u8], other: Option<&'a Wallet>, other_dest: Address, roles: &[(Address, &str)]) {
         let refused = json!({"InstructionError": [0, {"Custom": INVALID_SIGNATURE}]});
+        let incorrect_program = json!({"InstructionError": [0, "IncorrectProgramId"]});
         let mut changed = sig.to_vec();
         *changed.last_mut().expect("signature") ^= 1;
         let mut cases = vec![
@@ -856,7 +857,7 @@ impl Env {
             let mut ix = req.ix(self, sig);
             let token = ix.accounts.iter_mut().find(|a| a.pubkey == token_of(req.op)).expect("token program");
             token.pubkey = if token.pubkey == TOKEN { TOKEN_2022 } else { TOKEN };
-            cases.push(("other_token_program", ix, &refused));
+            cases.push(("other_token_program", ix, if req.tag() >= 3 { &incorrect_program } else { &refused }));
         }
         if !memo_of(req.op).is_empty() {
             let mut ix = req.ix(self, sig);
@@ -1410,4 +1411,116 @@ fn load(env: (Env, Vec<Value>), k: usize, m: usize, op: usize, gap: Duration) ->
     env.record(summary);
     env.record(json!({"fails": fails, "first_logs": first_logs}));
     std::process::exit(if complete { 0 } else { 1 });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn signed_checked(
+        env: &Env,
+        wallet: &Wallet,
+        source: Address,
+        destination: Address,
+        amount: u64,
+        nonce: u64,
+        fee: Option<u64>,
+    ) -> Instruction {
+        let tag = if fee.is_some() { 4 } else { 3 };
+        let mut fields = amount.to_le_bytes().to_vec();
+        fields.push(DECIMALS);
+        if let Some(fee) = fee {
+            fields.extend_from_slice(&fee.to_le_bytes());
+        }
+        let nonce_le = nonce.to_le_bytes();
+        let tag_byte = [tag];
+        let message = sha(&[
+            DOMAIN,
+            env.program.as_ref(),
+            wallet.state.as_ref(),
+            &nonce_le,
+            &tag_byte,
+            source.as_ref(),
+            destination.as_ref(),
+            TOKEN_2022.as_ref(),
+            env.mint_fee.as_ref(),
+            &fields,
+        ]);
+        let signature = wallet.signer.sign(CONTEXT, &message, None).expect("sign");
+        Instruction {
+            program_id: env.program,
+            accounts: vec![
+                AccountMeta::new(wallet.state, false),
+                AccountMeta::new(source, false),
+                AccountMeta::new_readonly(env.mint_fee, false),
+                AccountMeta::new(destination, false),
+                AccountMeta::new_readonly(TOKEN_2022, false),
+            ],
+            data: [&tag_byte[..], &fields, &signature].concat(),
+        }
+    }
+
+    #[test]
+    fn fee_change_after_signing() {
+        let elf = std::env::var("WALLET_ELF").expect("WALLET_ELF");
+        let out = "/dev/null";
+        let payer = Keypair::new();
+        let program = Address::new_from_array([0x77; 32]);
+        let lane = lane("probe", &elf, program, &payer.pubkey());
+        let mut env = Env::new(payer, program, vec![lane], None, out);
+        let wallet = keygen(&env, "fee-change", 0xabcdee);
+        let owner = Address::new_from_array(sha(&[b"security fee recipient 2"]));
+        let source = ata_of(&wallet.state, &env.mint_fee, &TOKEN_2022);
+        let destination = ata_of(&owner, &env.mint_fee, &TOKEN_2022);
+
+        let mut fee_config = vec![26, 0, 1];
+        fee_config.extend_from_slice(env.payer.pubkey().as_ref());
+        fee_config.push(1);
+        fee_config.extend_from_slice(env.payer.pubkey().as_ref());
+        fee_config.extend_from_slice(&0u16.to_le_bytes());
+        fee_config.extend_from_slice(&1_000u64.to_le_bytes());
+        env.setup("create mutable fee mint", &create_mint(&env, "mint fee", &TOKEN_2022, 278, &[fee_config]));
+        env.setup(
+            "fund mutable fee wallet",
+            &[
+                init_ix(&env, &wallet),
+                pay(&env.payer.pubkey(), &wallet.state, 2_000_000_000),
+                ata_create(&env.payer.pubkey(), &wallet.state, &env.mint_fee, &TOKEN_2022),
+                mint_to(&env, &TOKEN_2022, &env.mint_fee, &source, 10_000),
+                ata_create(&env.payer.pubkey(), &owner, &env.mint_fee, &TOKEN_2022),
+            ],
+        );
+        assert_eq!(env.failures, 0);
+        let plain_checked = signed_checked(&env, &wallet, source, destination, 1_000, 0, None);
+        let refused = env.send(&[plain_checked], &[]);
+        assert_eq!(refused.res[0].err, json!({"InstructionError": [0, "IncorrectProgramId"]}));
+        assert_eq!(env.nonce(&wallet), 0);
+        let fee_checked = signed_checked(&env, &wallet, source, destination, 1_000, 0, Some(0));
+
+        let mut change_data = vec![26, 5];
+        change_data.extend_from_slice(&10_000u16.to_le_bytes());
+        change_data.extend_from_slice(&1_000u64.to_le_bytes());
+        let change_fee = Instruction {
+            program_id: TOKEN_2022,
+            accounts: vec![
+                AccountMeta::new(env.mint_fee, false),
+                AccountMeta::new_readonly(env.payer.pubkey(), true),
+            ],
+            data: change_data,
+        };
+        env.setup("increase fee to 100 percent", &[change_fee]);
+        assert_eq!(env.failures, 0);
+        let svm = &mut env.lanes[0].svm;
+        let clock_id: Address = "SysvarC1ock11111111111111111111111111111111".parse().unwrap();
+        let mut clock = svm.get_account(&clock_id).unwrap();
+        let epoch = u64::from_le_bytes(clock.data[16..24].try_into().unwrap());
+        clock.data[16..24].copy_from_slice(&(epoch + 2).to_le_bytes());
+        svm.set_account(clock_id, clock).unwrap();
+
+        let explicit = env.send(&[fee_checked], &[]);
+        assert!(explicit.res[0].logs.iter().any(|log| log.contains("Calculated fee does not match expected fee")));
+        assert_eq!(env.nonce(&wallet), 0);
+        assert_eq!(env.balance(5, &destination), 0);
+        assert_eq!(env.balance(5, &source), 10_000);
+    }
 }
