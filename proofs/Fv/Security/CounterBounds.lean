@@ -499,7 +499,8 @@ theorem prob_unifDigestVec_wots_exact {p : Params} (hv : p.Valid) :
   rfl
 
 /-- Exact WOTS+C per-trial success probability for `B34_37C`:
-`1380068283921956377946093925910180 / 2^128` (about `2^(−17.91)`). -/
+`1380068283921956377946093925910180 / 2^128` (about `2^(−17.91)`). For this probability `p`,
+the expected number of valid counters among `2^32` is `2^32 p` (about 17,419), as for `B32_37`. -/
 theorem B34_37C_wots_trial_exact :
     prob unifDigestVec (fun v => (digits B34_37C v.toList).isSome = true) =
       ofFrac 1380068283921956377946093925910180 (2 ^ 128) (Nat.two_pow_pos 128) := by
@@ -754,8 +755,9 @@ theorem prob_sampleRejTraces_fail_le (p : Params) (m : Nat) :
 
 /-! ## Section 4: Exact failure probability of WOTS+C counter searches -/
 
-/-- Exact failure probability of one `searchWotsCtr` run of budget `m`:
-`(Pr[one trial fails])^m`. -/
+/-- With success probability `p`, a search limited to `m` trials fails with probability `(1 − p)^m`.
+The selection criterion `2^32 p ≥ 2^8` bounds the untruncated mean `1/p ≤ 2^24`. The full search
+limit is `2^32` trials. -/
 theorem prob_searchWotsCtr_fail_exact (p : Params) :
     ∀ (m c : Nat) (seed' P : Bytes) (j g : Nat) (rej : List (Bytes × Vector UInt8 32)),
       prob (searchWotsCtr p seed' j g P c m rej) (·.isNone = true) =
@@ -1120,8 +1122,8 @@ theorem prob_msgSearchFailed_le {p : Params} (hv : p.Valid) {seed : Bytes}
     exact le_trans (prob_msg_ctr_fail_real_with_rej_le hv hseed hrej hmaxM Q q A)
       (add_le_add (le_refl _) (prob_sampleRejTraces_fail_le p maxMsgCtr q))
 
-/-- Generic bound on `Pr[win ∨ anySearchFailed]` in `sufCmaGameUniformPubFull` (counting ANY
-failed WOTS+C or message-counter search as an adversary win, with zero extra `Q / 2^128` loss). -/
+/-- In the full specification game, the bound on `Pr[win ∨ anySearchFailed]` depends on both
+search limits. Counting either search failure as a win adds no further `Q / 2^128` term. -/
 theorem rom_suf_cma_security_uniform_pub_or_fail {p : Params} (hv : p.Valid) {seed : Bytes}
     (hseed : seed.length = 16) {maxWotsCtr maxMsgCtr : Nat}
     (hmaxW : maxWotsCtr ≤ 2 ^ 32) (hmaxM : maxMsgCtr ≤ 2 ^ 32)
@@ -1270,8 +1272,8 @@ private theorem B32_37_base_le {Q q : Nat} (hq : q ≤ 2 ^ 32) :
   have hnum : 12 * Q + 3408 + (Q + 1) = 13 * Q + 3409 := by omega
   rw [hnum]; exact le_refl _
 
-/-- **`B34_37C` SUF-CMA bound counting any failed counter search as an adversary win**
-(`maxWotsCtr = maxMsgCtr = 2^32`, `q ≤ 2^34`):
+/-- **`B34_37C` win or search failure in the full specification game**
+(`maxWotsCtr = maxMsgCtr = 2^32`, `q ≤ 2^34` (about 17.2 billion)):
 `Pr[win ∨ anySearchFailed] ≤ (13·Q + 3441) / 2^130 + 1 / 2^8157`. -/
 theorem B34_37C_suf_cma_uniform_pub_or_fail_tight {seed : Bytes} (hseed : seed.length = 16)
     {Q q : Nat} (hq : q ≤ 2 ^ 34) (A : Bytes → Adv Q q) :
@@ -1290,8 +1292,8 @@ theorem B34_37C_suf_cma_uniform_pub_or_fail_tight {seed : Bytes} (hseed : seed.l
     (le_trans (add_le_add B34_37C_wots_search_fail_le hm)
       (ofFrac_add_pow_le (a := 8158) (b := 16348) (c := 8157) (by decide) (by decide)))
 
-/-- **`B32_37` SUF-CMA bound counting any failed counter search as an adversary win**
-(`maxWotsCtr = maxMsgCtr = 2^32`, `q ≤ 2^32`):
+/-- **`B32_37` win or search failure in the full specification game**
+(`maxWotsCtr = maxMsgCtr = 2^32`, `q ≤ 2^32` (about 4.3 billion)):
 `Pr[win ∨ anySearchFailed] ≤ (13·Q + 3409) / 2^130 + 1 / 2^8159`. -/
 theorem B32_37_suf_cma_uniform_pub_or_fail_tight {seed : Bytes} (hseed : seed.length = 16)
     {Q q : Nat} (hq : q ≤ 2 ^ 32) (A : Bytes → Adv Q q) :
@@ -1425,8 +1427,9 @@ private theorem one_le_prod_add_comp {a b ca cb : NNQ} (ha : a + ca = 1) (hb : b
   rw [hre] at h1
   exact h1 ▸ hle
 
-/-- At `maxWotsCtr = maxMsgCtr = 2^32`, `replayAdv ctx msg` (`ctx.length ≤ 255`) receives an
-accepting signature in `sufCmaGameUniformPubFull` for `B34_37C` with probability at least `1 − 1 / 2^8191`. -/
+/-- For `B34_37C` at `maxWotsCtr = maxMsgCtr = 2^32`, `replayAdv ctx msg` makes one signing
+query with `ctx.length ≤ 255` and no hash queries. In `sufCmaGameUniformPubFull`, `Fv.verify`
+accepts the replay with probability at least `1 − 1 / 2^8191`. -/
 theorem B34_37C_replayAdv_uniformPub_verifies_ge {seed : Bytes} (hseed : seed.length = 16)
     {ctx msg : Bytes} (hctx : ctx.length ≤ 255) :
     (1 : NNQ) ≤
@@ -1455,8 +1458,9 @@ theorem B34_37C_replayAdv_uniformPub_verifies_ge {seed : Bytes} (hseed : seed.le
       (ofFrac_add_pow_le (a := 8192) (b := 16348) (c := 8191) (by decide) (by decide))))
   exact hrew ▸ hres
 
-/-- At `maxWotsCtr = maxMsgCtr = 2^32`, `replayAdv ctx msg` (`ctx.length ≤ 255`) receives an
-accepting signature in `sufCmaGameUniformPubFull` for `B32_37` with probability at least `1 − 1 / 2^8191`. -/
+/-- For `B32_37` at `maxWotsCtr = maxMsgCtr = 2^32`, `replayAdv ctx msg` makes one signing
+query with `ctx.length ≤ 255` and no hash queries. In `sufCmaGameUniformPubFull`, `Fv.verify`
+accepts the replay with probability at least `1 − 1 / 2^8191`. -/
 theorem B32_37_replayAdv_uniformPub_verifies_ge {seed : Bytes} (hseed : seed.length = 16)
     {ctx msg : Bytes} (hctx : ctx.length ≤ 255) :
     (1 : NNQ) ≤

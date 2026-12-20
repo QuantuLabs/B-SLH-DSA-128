@@ -322,8 +322,7 @@ private theorem layers_log_tweakInput (p : Params) (seed : Bytes) (idx : Nat) :
           · exact layers_log_tweakInput p seed idx (j + 1) (s + hj) (t' :: ts') Ls _ u hnext
 
 /-- Every post-derivation hash input of `verifyT` (i.e. every entry of `log.tail`, covering
-verification steps 1–3) is a tweak input under `boundSeed p (pk.take 16)` with address type in 0–6
-(not type 9). -/
+verification steps 1–3) is a tweak input under `boundSeed p (pk.take 16)` with address type other than 9. -/
 theorem verifyT_log_tail_tweakInput (p : Params) (pk ctx msg sig : Bytes) :
     ∀ u ∈ (verifyT p pk ctx msg sig).log.tail,
       ∃ a payload, a ≠ .params ∧ u = tweakInput (boundSeed p (pk.take 16)) a payload := by

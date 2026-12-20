@@ -206,8 +206,8 @@ def honestChildren (seed : Bytes) (adrs : Nat → Nat → Adrs) (leaf : Nat → 
   ((List.range (2 ^ b)).map fun c =>
     (treeNode seed adrs leaf (bs.take k).reverse (m * 2 ^ b + c)).val).flatten
 
-/-- The unique honest payload determined by `(p, seed, skSeed, wctr)` at address `a` (for every key-determined
-hash role; `none` for Type 6 `msgDigest`, whose input varies with the signed message). -/
+/-- The honest payload for key-determined roles using the derived seed. Returns `none` for the
+message digest (type 6) and for parameter binding (type 9), which uses `bindInput` with the raw seed. -/
 def honestPayload (p : Params) (seed skSeed : Bytes) (wctr : Nat → Nat → Bytes → Bytes) : Adrs → Option Bytes
   | .wotsHash j g i pos =>
     some (chain seed j g i (wotsSecret seed skSeed j g i) 0 pos).val

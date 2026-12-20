@@ -196,7 +196,7 @@ theorem hmacBlock_not_adrs (pad : UInt8) (hpad : pad = 0x36 ∨ pad = 0x5c) (key
   · exact (key _ ht).1 h0
   · exact (key _ ht).2 h0
 
-/-- No hash input of the scheme (`PK.seed ∥ ADRS ∥ payload`) is an HMAC-SHA-256 input with a 16-byte key. -/
+/-- No hash input of the scheme (`seed ∥ ADRS ∥ payload`) is an HMAC-SHA-256 input with a 16-byte key. -/
 theorem tweakInput_ne_hmac (seed : Bytes) (hs : seed.length = 16) (a : Adrs) (payload : Bytes)
     (pad : UInt8) (hpad : pad = 0x36 ∨ pad = 0x5c) (key : Bytes) (hk : key.length = 16) (rest : Bytes) :
     tweakInput seed a payload ≠ hmacBlock pad key ++ rest := by

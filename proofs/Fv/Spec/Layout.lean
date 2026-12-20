@@ -57,7 +57,7 @@ def Fits (a : Adrs) : Prop :=
   match a.fields with
   | (_, layer, index, b7, b8) => layer < 2 ^ 8 ∧ index < 2 ^ 40 ∧ b7 < 2 ^ 8 ∧ b8 < 2 ^ 32
 
-/-- The addresses that parameters `p` can use (SPEC "Hashing", with `s_j = h_0 + … + h_{j−1}`): key
+/-- An upper bound on the addresses used with `p` (SPEC "Hashing", with `s_j = h_0 + … + h_{j−1}`): key
 indices `g_j < 2^(h − s_j)`, chains `< l`, chain positions `< w − 1`, tree levels `1 … h_j − q_j` with
 node indices below `2^(h_j − s(t))`, FORS levels `0 … a − fq` with node indices below `k·2^(a − s(t))`. -/
 def InDomain (p : Params) : Adrs → Prop

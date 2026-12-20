@@ -5,8 +5,8 @@ import Fv.Spec.Sets
 /-! # In-game completeness, oracle faithfulness, replay resistance, and non-vacuity
 
 Soundness and faithfulness properties of the fixed-table SUF-CMA game (`sufCmaGame`, and
-`sufCmaGameFull`, which returns its whole outcome). No such statement is proved for
-`sufCmaGameRealMsgCtr` or `sufCmaGameUniformPub`:
+`sufCmaGameFull`, which returns its whole outcome). For the uniform game after successful key
+generation and the real message-counter game, see `Fv.Security.UniformCorrectness`.
 
 1. **In-game completeness & oracle faithfulness** (`sufCmaGame_faithful_complete`):
    with probability `1` in `sufCmaGameFull`, there is one total `Fv.HashModel`
@@ -125,8 +125,8 @@ def realInnerFull (p : Params) (seed skSeed : Bytes) (Y_pub Y_sec : Adrs → Vec
       (detReal p seed skSeed Y_pub Y_sec wctr st.signed) st.ctx st.msg st.sig st.tbl) fun vr =>
   .pure (st, vr)
 
-/-- Complete real SUF-CMA game returning `(skSeed, Y_sec, st, vr)` so the realized `HashModel` and
-every signing/verification transcript can be inspected directly. -/
+/-- The full game returns `(skSeed, Y_sec, st, vr)` with the distinct successful signing entries,
+the oracle tables and the final verification trace. Cache hits and refusals have no separate entries. -/
 def sufCmaGameFull (p : Params) (seed : Bytes) (Y_pub : Adrs → Vector UInt8 32)
     (wctr : Nat → Nat → Bytes → Bytes) (Q q : Nat) (A : Bytes → Adv Q q) :
     Dist (Bytes × (Adrs → Vector UInt8 32) × GameState × VerifyOutcome) :=

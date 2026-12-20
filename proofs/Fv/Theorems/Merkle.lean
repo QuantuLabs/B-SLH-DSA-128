@@ -240,7 +240,7 @@ theorem climb_binding (seed : Bytes) (adrs : Nat → Nat → Adrs) :
         (by simp only [List.length_drop, pathLen] at p2 ⊢; omega) ht h
       exact ⟨u, v, List.mem_cons_of_mem _ hm, hc⟩
 
-/-- Binding of a node with its path: two different (node, path) pairs, of the lengths the verifier reads,
+/-- For one tree and arity schedule, two different (node, path) pairs of the lengths the verifier reads
 that climb from the same position to the same node give two distinct inputs with the same truncated hash
 at the same step of the two transcripts. -/
 theorem climb_binding_pair (seed : Bytes) (adrs : Nat → Nat → Adrs) :
