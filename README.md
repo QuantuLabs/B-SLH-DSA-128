@@ -73,9 +73,9 @@ SLH-DSA-SHA2-128s.
 
 ## Signature budget
 
-One key covers 2^34 signing operations, about 17.2 billion, or roughly 136 per second for four
-years. Every computation of the randomizer, the value that varies the message digest, counts
-across all copies of the key: retries, failed attempts and unpublished signatures included. The
+The budget of 2^34 signing operations per key lasts about four years at 136 operations per second.
+Every computation of the randomizer, the value that varies the message digest, counts across all
+copies of the key: retries, failed attempts and unpublished signatures included. The
 signer keeps no count, and the verifier cannot tell a forgery after overuse from a genuine
 signature.
 
