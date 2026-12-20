@@ -2,7 +2,7 @@
 //! transaction.
 //!
 //! State, the PDA of `"wallet" ∥ set ∥ public key`, 42 bytes: public key (32) ∥ set (1) ∥ bump (1) ∥ nonce (u64 LE).
-//! Set byte 0 is `B34_37C` and 1 is `B32_37`, as in the verify program.
+//! Set byte 0 is `B_SLH_DSA_128` and 1 is `B32_37`, as in the verify program.
 //!
 //! Instruction data starts with a tag:
 //! - 0 `init`: set ∥ public key. Accounts: payer (signer, writable), state (writable), System program.
@@ -33,8 +33,8 @@ use pinocchio::{
     AccountView, Address, ProgramResult,
 };
 use pinocchio_system::instructions::{Allocate, Assign, Transfer as Pay};
-pub use slh_dsa_fv::sets::ALL as SETS;
-use slh_dsa_fv::verify;
+pub use b_slh_dsa_128::sets::ALL as SETS;
+use b_slh_dsa_128::verify;
 use solana_sha256_hasher::hashv;
 
 #[cfg(target_os = "solana")]
@@ -44,7 +44,7 @@ mod entry {
 }
 pinocchio::no_allocator!();
 
-pub const DOMAIN: &[u8] = b"slh-dsa-fv token-transfer sample";
+pub const DOMAIN: &[u8] = b"b-slh-dsa-128 token-transfer sample";
 /// Signing context of every request.
 pub const CONTEXT: &[u8] = b"token-transfer sample";
 pub const SEED: &[u8] = b"wallet";

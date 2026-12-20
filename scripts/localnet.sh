@@ -12,8 +12,8 @@ elf=$(bash "$repo/scripts/build-sbf.sh" | sed -n 1p)
 cargo build --release --offline --locked --manifest-path "$repo/bench/Cargo.toml" --bin localnet
 client=(cargo run -q --release --offline --locked --manifest-path "$repo/bench/Cargo.toml" --bin localnet --)
 
-mkdir -p "$HOME/.cache/slh-dsa-fv-localnet"
-work=$(mktemp -d "$HOME/.cache/slh-dsa-fv-localnet/run.XXXXXX")
+mkdir -p "$HOME/.cache/b-slh-dsa-128-localnet"
+work=$(mktemp -d "$HOME/.cache/b-slh-dsa-128-localnet/run.XXXXXX")
 pid=
 cleanup() {
   status=$?

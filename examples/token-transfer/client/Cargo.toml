@@ -19,5 +19,5 @@ solana-transaction = { version = "=4.3.0", features = ["wincode"] }
 solana-transaction-error = { version = "=3.4.0", features = ["serde"] }
 wincode = "=0.6.3"
 sha2 = "=0.10.9"
-slh-dsa-fv-sign = { path = "../../../sign" }
+b-slh-dsa-128-sign = { path = "../../../sign" }
 token-transfer-sample = { path = "../program" }

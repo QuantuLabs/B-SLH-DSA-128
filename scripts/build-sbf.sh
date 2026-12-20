@@ -15,7 +15,7 @@ if grep -q "maximum allowed frame space" "$log"; then
   echo "a stack frame exceeds the 4,096-byte limit" >&2
   exit 1
 fi
-elf="$CARGO_TARGET_DIR/slh_dsa_fv_program.so"
+elf="$CARGO_TARGET_DIR/b_slh_dsa_128_program.so"
 echo "$elf"
 wc -c < "$elf" | tr -d ' '
 if command -v shasum > /dev/null; then shasum -a 256 "$elf"; else sha256sum "$elf"; fi | cut -d' ' -f1

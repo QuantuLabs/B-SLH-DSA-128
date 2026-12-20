@@ -9,8 +9,8 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use litesvm::LiteSVM;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use slh_dsa_fv::sets::ALL;
-use slh_dsa_fv_sign::Signer as FvSigner;
+use b_slh_dsa_128::sets::ALL;
+use b_slh_dsa_128_sign::Signer as FvSigner;
 use solana_account::Account;
 use solana_address::Address;
 use solana_hash::Hash;
@@ -30,7 +30,7 @@ use std::{
 
 const MAX_WIRE: u64 = 4096;
 const CASES: usize = 8;
-const CTX: &[u8; 16] = b"slh-dsa-fv-local";
+const CTX: &[u8; 16] = b"b-slh-dsa-128-local";
 /// Context of the signature verified from an account, as in the bench.
 const CTX255: [u8; 255] = [0xc5; 255];
 const STAGED_LAMPORTS: u64 = 1_000_000_000;

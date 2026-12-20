@@ -1,18 +1,18 @@
 [package]
-name = "slh-dsa-fv-sign"
+name = "b-slh-dsa-128-sign"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
 
 [dependencies]
-slh-dsa-fv = { path = "../verify" }
+b-slh-dsa-128 = { path = "../verify" }
 sha2 = { version = "=0.10.9", features = ["asm", "compress"] }
 getrandom = "=0.2.17"
 rayon = "=1.11.0"
 zeroize = "=1.8.2"
 
 [dev-dependencies]
-slh-dsa-fv = { path = "../verify", features = ["count"] }
+b-slh-dsa-128 = { path = "../verify", features = ["count"] }
 hex = "=0.4.3"
 hmac = "=0.12.1"

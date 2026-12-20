@@ -18,10 +18,10 @@ const fn set(h: [u8; 2], q: [u8; 2], k: u8, a: u8, fq: u8, z: u8, lgw: u8, l: u8
     }
 }
 
-pub const B34_37C: Params = set([13, 22], [0, 2], 8, 15, 0, 19, 4, 32, 136);
+pub const B_SLH_DSA_128: Params = set([13, 22], [0, 2], 8, 15, 0, 19, 4, 32, 136);
 pub const B32_37: Params = set([12, 21], [0, 4], 8, 15, 0, 19, 4, 32, 136);
 
-const _: () = assert!(B34_37C.is_valid() && B34_37C.signature_len() == 3692 && B34_37C.hash_calls() == 430);
+const _: () = assert!(B_SLH_DSA_128.is_valid() && B_SLH_DSA_128.signature_len() == 3692 && B_SLH_DSA_128.hash_calls() == 430);
 const _: () = assert!(B32_37.is_valid() && B32_37.signature_len() == 3692 && B32_37.hash_calls() == 426);
 
 pub const TOY_A: Params = set([3, 4], [1, 2], 3, 3, 1, 4, 2, 64, 96);
@@ -34,4 +34,4 @@ const _: () = assert!(TOY_A.is_valid() && TOY_B.is_valid() && TOY_C.is_valid() &
 pub const TOYS: [(&str, &Params); 4] = [("TOY_A", &TOY_A), ("TOY_B", &TOY_B), ("TOY_C", &TOY_C), ("TOY_D", &TOY_D)];
 
 /// Full sets, in the order of the program's set byte.
-pub const ALL: [(&str, &Params); 2] = [("B34_37C", &B34_37C), ("B32_37", &B32_37)];
+pub const ALL: [(&str, &Params); 2] = [("B_SLH_DSA_128", &B_SLH_DSA_128), ("B32_37", &B32_37)];

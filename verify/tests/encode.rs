@@ -1,5 +1,5 @@
-use slh_dsa_fv::sets::{ALL, TOYS};
-use slh_dsa_fv::Params;
+use b_slh_dsa_128::sets::{ALL, TOYS};
+use b_slh_dsa_128::Params;
 
 /// The `Params` value whose encoding is `e`.
 fn decode(e: &[u8; 13]) -> Params {

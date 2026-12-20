@@ -1,8 +1,8 @@
 #![allow(dead_code)]
-use slh_dsa_fv::Params;
-use slh_dsa_fv_sign::Signer;
+use b_slh_dsa_128::Params;
+use b_slh_dsa_128_sign::Signer;
 
-pub use slh_dsa_fv::sets::{ALL as FULL, TOYS};
+pub use b_slh_dsa_128::sets::{ALL as FULL, TOYS};
 
 /// JSON line of the fixed-seed deterministic test vector of `p` (`rand = PK.seed`).
 pub fn vector_line(name: &str, p: &Params) -> String {

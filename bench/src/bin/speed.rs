@@ -1,4 +1,4 @@
-//! Native verification speed, on this machine, of B34_37C and of the post-quantum signatures Anza ran as native
+//! Native verification speed, on this machine, of B_SLH_DSA_128 and of the post-quantum signatures Anza ran as native
 //! transaction signatures (ML-DSA-44, SLH-DSA-SHA2-128s, Falcon-512), all timed the same way: thread CPU time on one
 //! core, then all cores together (wall time and summed thread CPU time).
 //!
@@ -7,8 +7,8 @@
 
 use fips204::{ml_dsa_44, traits::Signer as _, traits::Verifier as _};
 use fips205::{slh_dsa_sha2_128s, traits::Signer as _, traits::Verifier as _};
-use slh_dsa_fv::{sets::B34_37C, verify};
-use slh_dsa_fv_sign::Signer;
+use b_slh_dsa_128::{sets::B_SLH_DSA_128, verify};
+use b_slh_dsa_128_sign::Signer;
 use std::{fs::File, io::Write, thread, time::Instant};
 
 extern "C" {
@@ -64,15 +64,15 @@ fn msgs(n: usize) -> Vec<[u8; 32]> {
 }
 
 fn ours(n: usize) -> Lane {
-    let signer = Signer::new(&B34_37C, [1; 16], [2; 16], [3; 16]);
+    let signer = Signer::new(&B_SLH_DSA_128, [1; 16], [2; 16], [3; 16]);
     let pk = signer.public_key();
     let m = msgs(n);
     let sigs: Vec<Vec<u8>> = m.iter().map(|x| signer.sign(b"", x, None).expect("sign")).collect();
     let mut bad = sigs[0].clone();
     bad[100] ^= 1;
-    assert!(!verify(&B34_37C, &pk, &[], &m[0], &bad));
-    Lane { scheme: "B34_37C", imp: "this repository, Rust", pk: 32, sig: sigs[0].len(), n,
-        verify: Box::new(move |i| verify(&B34_37C, &pk, &[], &m[i], &sigs[i])) }
+    assert!(!verify(&B_SLH_DSA_128, &pk, &[], &m[0], &bad));
+    Lane { scheme: "B_SLH_DSA_128", imp: "this repository, Rust", pk: 32, sig: sigs[0].len(), n,
+        verify: Box::new(move |i| verify(&B_SLH_DSA_128, &pk, &[], &m[i], &sigs[i])) }
 }
 
 fn ml_dsa(n: usize) -> Lane {

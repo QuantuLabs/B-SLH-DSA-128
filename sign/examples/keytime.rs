@@ -3,9 +3,9 @@
 
 use rayon::ThreadPoolBuilder;
 use sha2::digest::generic_array::GenericArray;
-use slh_dsa_fv::hash::{N, PREFIX};
-use slh_dsa_fv::{sets::ALL, Params};
-use slh_dsa_fv_sign::Signer;
+use b_slh_dsa_128::hash::{N, PREFIX};
+use b_slh_dsa_128::{sets::ALL, Params};
+use b_slh_dsa_128_sign::Signer;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;

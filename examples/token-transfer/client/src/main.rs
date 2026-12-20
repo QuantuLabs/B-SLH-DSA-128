@@ -22,7 +22,7 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use litesvm::LiteSVM;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use slh_dsa_fv_sign::Signer as FvSigner;
+use b_slh_dsa_128_sign::Signer as FvSigner;
 use solana_address::Address;
 use solana_hash::Hash;
 use solana_instruction::{AccountMeta, Instruction};

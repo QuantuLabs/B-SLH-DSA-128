@@ -2,7 +2,7 @@
 //!
 //! Instruction data: `set (1) ∥ len(ctx) (1) ∥ ctx ∥ public key (32) ∥ message (32) ∥ signature`.
 //! With one account, the signature is that account's data and the instruction data ends after the message.
-//! Set byte 0 selects `B34_37C`, 1 selects `B32_37`; any other value is invalid instruction data.
+//! Set byte 0 selects `B_SLH_DSA_128`, 1 selects `B32_37`; any other value is invalid instruction data.
 #![cfg_attr(target_os = "solana", no_std)]
 
 use pinocchio::{
@@ -10,7 +10,7 @@ use pinocchio::{
     error::ProgramError,
     ProgramResult,
 };
-use slh_dsa_fv::{sets::ALL, verify};
+use b_slh_dsa_128::{sets::ALL, verify};
 
 #[cfg(target_os = "solana")]
 mod entry {

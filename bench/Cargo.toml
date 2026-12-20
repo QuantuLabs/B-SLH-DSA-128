@@ -1,5 +1,5 @@
 [package]
-name = "slh-dsa-fv-bench"
+name = "b-slh-dsa-128-bench"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
@@ -21,8 +21,8 @@ solana-transaction-error = { version = "=3.4.0", features = ["serde"] }
 wincode = "=0.6.3"
 sha2 = "=0.10.9"
 rayon = "=1.11.0"
-slh-dsa-fv = { path = "../verify" }
-slh-dsa-fv-sign = { path = "../sign" }
+b-slh-dsa-128 = { path = "../verify" }
+b-slh-dsa-128-sign = { path = "../sign" }
 fips204 = { version = "=0.4.6", default-features = false, features = ["default-rng", "ml-dsa-44"] }
 fips205 = { version = "=0.5.0", default-features = false, features = ["default-rng", "slh-dsa-sha2-128s"] }
 

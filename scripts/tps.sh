@@ -2,20 +2,20 @@
 # Throughput of the token-transfer example: native verification speed, a sustained-rate run on a throwaway local
 # validator (IPv4 and IPv6 loopback, ports 38001-38100, 38899-38900, 39900), the devnet measurement, and the model.
 # Usage: bash scripts/tps.sh. Environment:
-#   TPS_OUT       output directory (default ~/.cache/slh-dsa-fv-tps/run-REV, REV from git describe --dirty)
+#   TPS_OUT       output directory (default ~/.cache/b-slh-dsa-128-tps/run-REV, REV from git describe --dirty)
 #   TPS_PARTS     parts to run, among speed,slots,load,devnet,model (default all)
 #   TPS_WALLETS   wallets of each local run (default 48), TPS_PER_WALLET transfers each (default 200), sent one nonce
 #                 level at a time, TPS_GAP_US microseconds apart (default 3000)
 #   TPS_TICKS     ticks per slot of the raised run (default 45)
 #   TPS_DEVNET    1 to send the devnet part, "local" to rehearse it on the local validator (default: skip); the devnet
 #                 part writes its landed transactions to examples/token-transfer/devnet.jsonl
-#   TPS_KEYS      directory with devnet-payer.json and devnet-program.json (default ~/.cache/slh-dsa-fv-tps/keys).
+#   TPS_KEYS      directory with devnet-payer.json and devnet-program.json (default ~/.cache/b-slh-dsa-128-tps/keys).
 #                 Unless the deployed bytes match, devnet deploys or upgrades first using devnet-buffer.json.
-#   CARGO_TARGET_DIR  cargo's target directory (default ~/.cache/slh-dsa-fv-tps/target)
+#   CARGO_TARGET_DIR  cargo's target directory (default ~/.cache/b-slh-dsa-128-tps/target)
 set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-cache="$HOME/.cache/slh-dsa-fv-tps"
+cache="$HOME/.cache/b-slh-dsa-128-tps"
 rev=$(git -C "$repo" describe --always --dirty)
 out="${TPS_OUT:-$cache/run-$rev}"
 parts="${TPS_PARTS:-speed,slots,load,devnet,model}"

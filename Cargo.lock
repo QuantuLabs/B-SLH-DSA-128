@@ -376,6 +376,53 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
+name = "b-slh-dsa-128"
+version = "0.1.0"
+dependencies = [
+ "sha2 0.10.9",
+ "solana-sha256-hasher",
+]
+
+[[package]]
+name = "b-slh-dsa-128-bench"
+version = "0.1.0"
+dependencies = [
+ "b-slh-dsa-128",
+ "b-slh-dsa-128-sign",
+ "base64",
+ "cc",
+ "fips204",
+ "fips205",
+ "litesvm",
+ "rayon",
+ "serde_json",
+ "sha2 0.10.9",
+ "solana-account",
+ "solana-address 2.7.0",
+ "solana-hash",
+ "solana-instruction 3.5.1",
+ "solana-keypair",
+ "solana-message",
+ "solana-signer",
+ "solana-transaction",
+ "solana-transaction-error",
+ "wincode",
+]
+
+[[package]]
+name = "b-slh-dsa-128-sign"
+version = "0.1.0"
+dependencies = [
+ "b-slh-dsa-128",
+ "getrandom 0.2.17",
+ "hex",
+ "hmac 0.12.1",
+ "rayon",
+ "sha2 0.10.9",
+ "zeroize",
+]
+
+[[package]]
 name = "base16ct"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2219,53 +2266,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "slh-dsa-fv"
-version = "0.1.0"
-dependencies = [
- "sha2 0.10.9",
- "solana-sha256-hasher",
-]
-
-[[package]]
-name = "slh-dsa-fv-bench"
-version = "0.1.0"
-dependencies = [
- "base64",
- "cc",
- "fips204",
- "fips205",
- "litesvm",
- "rayon",
- "serde_json",
- "sha2 0.10.9",
- "slh-dsa-fv",
- "slh-dsa-fv-sign",
- "solana-account",
- "solana-address 2.7.0",
- "solana-hash",
- "solana-instruction 3.5.1",
- "solana-keypair",
- "solana-message",
- "solana-signer",
- "solana-transaction",
- "solana-transaction-error",
- "wincode",
-]
-
-[[package]]
-name = "slh-dsa-fv-sign"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.2.17",
- "hex",
- "hmac 0.12.1",
- "rayon",
- "sha2 0.10.9",
- "slh-dsa-fv",
- "zeroize",
-]
-
-[[package]]
 name = "smallvec"
 version = "1.16.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3878,11 +3878,11 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 name = "token-transfer-client"
 version = "0.1.0"
 dependencies = [
+ "b-slh-dsa-128-sign",
  "base64",
  "litesvm",
  "serde_json",
  "sha2 0.10.9",
- "slh-dsa-fv-sign",
  "solana-address 2.7.0",
  "solana-hash",
  "solana-instruction 3.5.1",
@@ -3899,10 +3899,10 @@ dependencies = [
 name = "token-transfer-sample"
 version = "0.1.0"
 dependencies = [
+ "b-slh-dsa-128",
  "pinocchio",
  "pinocchio-system",
  "pinocchio-token",
- "slh-dsa-fv",
  "solana-address 2.7.0",
  "solana-sha256-hasher",
 ]

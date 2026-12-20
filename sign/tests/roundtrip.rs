@@ -1,9 +1,9 @@
 mod common;
 
 use common::*;
-use slh_dsa_fv::sets::{TOY_A, TOY_B, TOY_C};
-use slh_dsa_fv::{verify, Params, CALLS};
-use slh_dsa_fv_sign::{SignError, Signer};
+use b_slh_dsa_128::sets::{TOY_A, TOY_B, TOY_C};
+use b_slh_dsa_128::{verify, Params, CALLS};
+use b_slh_dsa_128_sign::{SignError, Signer};
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::time::Instant;
