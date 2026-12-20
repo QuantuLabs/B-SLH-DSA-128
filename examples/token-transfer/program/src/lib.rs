@@ -10,7 +10,7 @@
 //!   token program.
 //! - 3 `TransferChecked`: amount ∥ decimals ∥ memo ∥ signature. Accounts: state (writable), source (writable), mint,
 //!   destination (writable), token program. With Token-2022 the wallet calls `TransferCheckedWithFee` with an expected
-//!   fee of 0, so the destination receives exactly the amount or the transfer fails.
+//!   fee of 0, so a transfer between two different accounts credits exactly the amount, or fails.
 //! - 4 Token-2022 `TransferCheckedWithFee`: amount ∥ decimals ∥ fee (u64 LE) ∥ memo ∥ signature. Accounts as for 3.
 //!
 //! The token program is SPL Token or Token-2022. The memo may be empty. When it is not, the next account is the SPL Memo
