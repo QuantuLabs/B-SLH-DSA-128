@@ -7,9 +7,8 @@ regime, raise_block_limits_to_100m) and of the Anza thread of 2026-12-16.
 import glob
 import json
 import os
-import statistics
 import sys
-from statistics import median_high as med
+from statistics import mean as avg, median_high as med
 
 SLOT_S = 0.2                       # reduce_slot_time_to_200ms
 MAINNET_SLOT_S = 0.217             # mainnet average on 18 December 2026 (getRecentPerformanceSamples)
@@ -98,6 +97,10 @@ def published_local(rs):
         if not positive(summary.get("cost_units_median")) or any(
                 not positive((c.get("extra") or {}).get("cost_units")) for c in cases):
             raise ValueError(f"transfer {op}: expected positive cost units")
+        rows_b = {r.get("tx_bytes") for r in sample if r.get("group") == "transfer"}
+        if (med([c["extra"]["cost_units"] for c in cases]) != summary["cost_units_median"]
+                or med([c.get("cu") for c in cases]) != summary.get("cu_median") or rows_b != {summary.get("tx_bytes")}):
+            raise ValueError(f"transfer {op}: summary disagrees with its cases")
         local.append(summary)
     print("## B34_37C, localnet.jsonl (upper medians, independent writable accounts)\n")
     print("| Transfer | Bytes | Compute units | Cost units | Per block, 50M | Per second | Per block, 100M | Per second |")
@@ -114,17 +117,18 @@ def published_local(rs):
 
 
 def published_devnet(rs):
-    required = {"transfer": ("sol", "transfer", "transfer_checked", "t22_transfer_checked", "t22_fee"),
-                "ata_2tx": ("transfer", "transfer_checked")}
+    required = {("transfer", op): list(range(10))
+                for op in ("sol", "transfer", "transfer_checked", "t22_transfer_checked", "t22_fee")}
+    required["ata_2tx", "transfer"] = [0, 2, 4, 6, 8]
+    required["ata_2tx", "transfer_checked"] = [1, 3, 5, 7, 9]
     samples = {}
-    for group, ops in required.items():
-        for op in ops:
-            sample = [r for r in rs if r.get("what") == group and r.get("op") == op and r.get("set") == "B34_37C"]
-            if not sample or any(r.get("err", True) is not None for r in sample):
-                raise ValueError(f"{group} {op}: missing or failed sample")
-            if not all(positive(r.get("cost_units")) for r in sample):
-                raise ValueError(f"{group} {op}: expected positive cost units")
-            samples[group, op] = sample
+    for (group, op), cases in required.items():
+        sample = [r for r in rs if r.get("what") == group and r.get("op") == op and r.get("set") == "B34_37C"]
+        if sorted(r.get("case", -1) for r in sample) != cases or any(r.get("err", True) is not None for r in sample):
+            raise ValueError(f"{group} {op}: missing, duplicate or failed cases")
+        if not all(positive(r.get("cost_units")) for r in sample):
+            raise ValueError(f"{group} {op}: expected positive cost units")
+        samples[group, op] = sample
     print("\nB34_37C, devnet.jsonl (upper medians by sample and operation):")
     for r in rs:
         if "oversized" in r:
@@ -147,7 +151,7 @@ def published():
                     reason = str(r["failure"]).split("\n", 1)[0]
                     raise ValueError(f"failed capture: {reason}")
             show(rs)
-        except (OSError, ValueError, KeyError, TypeError) as e:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             print(f"{path}: B34_37C published results unavailable: {e}", file=sys.stderr)
             ok = False
     return ok
@@ -281,7 +285,7 @@ def load(run):
         dp = datapoints(os.path.join(run, f"validator-{tag}.datapoints"))
         full = [r for r in rs if "block" in r and r.get("cost_units", 0) >= 0.9 * limit]
         n = len(full)
-        mean = lambda key: statistics.mean([r[key] for r in full]) if full else 0
+        mean = lambda key: avg([r[key] for r in full]) if full else 0
         def total(key):
             values = [dp.get(r["block"], {}).get(key) for r in full]
             return sum(values) if values and None not in values else None
