@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verifies signatures on a throwaway local validator (127.0.0.1 only, ports 18001-18100, 18899-18900, 19900)
+# Verifies signatures on a throwaway local validator (IPv4 and IPv6 loopback, ports 18001-18100, 18899-18900, 19900)
 # and runs the same transactions in LiteSVM. Usage: bash scripts/localnet.sh [SET...]
 set -euo pipefail
 
@@ -60,7 +60,7 @@ for i in $(seq 120); do
   sleep 0.5
 done
 if lsof -nP -a -p "$pid" -i | tail -n +2 | grep -v -E -- '(127\.0\.0\.1|\[::1\]):' >&2; then
-  echo "the validator has a socket outside 127.0.0.1" >&2
+  echo "the validator has a socket outside loopback" >&2
   exit 1
 fi
 [ "$(lsof -nP -t -iTCP:18899 -sTCP:LISTEN)" = "$pid" ]

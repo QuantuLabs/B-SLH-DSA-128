@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Token-transfer example: builds the wallet and the transfer hook of examples/token-transfer, measures them in LiteSVM,
-# then on a throwaway local validator (127.0.0.1 only, ports 28001-28100, 28899-28900, 29900).
+# then on a throwaway local validator (IPv4 and IPv6 loopback, ports 28001-28100, 28899-28900, 29900).
 # Usage: bash scripts/sample.sh. Scratch files go under SAMPLE_CACHE (default ~/.cache).
 set -euo pipefail
 
@@ -89,7 +89,7 @@ for i in $(seq 120); do
   sleep 0.5
 done
 if lsof -nP -a -p "$pid" -i | tail -n +2 | grep -v -E -- '(127\.0\.0\.1|\[::1\]):' >&2; then
-  echo "the validator has a socket outside 127.0.0.1" >&2
+  echo "the validator has a socket outside loopback" >&2
   exit 1
 fi
 [ "$(lsof -nP -t -iTCP:28899 -sTCP:LISTEN)" = "$pid" ]

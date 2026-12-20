@@ -2,11 +2,11 @@
 //! authorised by a B-SLH-DSA-128 signature in one version-1 transaction, and the requests the wallet must refuse.
 //!
 //! Usage:
-//! - `token-transfer-client litesvm <OUT> <HOOK_ELF> <LABEL=WALLET_ELF>...`: runs every transaction in one LiteSVM per
-//!   lane, the first lane being the reference, with the transfer hook of `../hook`. A lane whose label starts with
+//! - `token-transfer-client litesvm <OUT> <HOOK_ELF> <LABEL=WALLET_ELF>...`: runs the executable cases in one LiteSVM per
+//!   lane, the first lane being the reference, with the transfer hook of `../hook`. The lane labelled
 //!   `measure` runs a wallet built with `--features measure`, which logs the compute units around the verifier.
-//! - `token-transfer-client localnet <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF> <HOOK_ID>`: lands every
-//!   transaction that fits on a local validator (127.0.0.1 only) and runs it in a LiteSVM mirror.
+//! - `token-transfer-client localnet <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF> <HOOK_ID>`: lands the cases
+//!   that fit on a local validator (127.0.0.1 only) and runs them in a LiteSVM mirror.
 //! - `token-transfer-client devnet <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF>`: about 100 spaced
 //!   transactions on devnet (genesis checked) or a local rehearsal, each mirrored in LiteSVM.
 //! - `token-transfer-client load <OUT> <RPC_URL> <PAYER_KEYPAIR> <WALLET_ID> <WALLET_ELF> <WALLETS> <PER_WALLET> <OP>
@@ -14,7 +14,8 @@
 //!   for each of WALLETS wallets with their own fee payers, sends them one nonce level at a time, GAP_US
 //!   microseconds apart, as fast as the RPC accepts, then reads every block of the run.
 //!
-//! On a validator, each transaction carries the compute unit and loaded-data limits of its LiteSVM simulation.
+//! Localnet and devnet set both limits from each transaction's LiteSVM simulation. Load setup uses
+//! 1,400,000 compute units and 64 MiB of loaded data. All load transfers share the first transfer's limits.
 #![allow(clippy::needless_range_loop)]
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -31,12 +32,11 @@ use solana_signer::Signer;
 use solana_transaction::versioned::VersionedTransaction;
 use std::{
     cell::Cell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::File,
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
     process::Command,
-    sync::Barrier,
     thread::{self, sleep},
     time::{Duration, Instant},
 };
@@ -581,6 +581,7 @@ fn main() {
             let mut elfs = vec![json!({"hook": elf_info(hook)})];
             for spec in specs {
                 let (label, w) = spec.split_once('=').expect(usage);
+                assert!(!label.starts_with("measure") || label == "measure", "use the exact label measure");
                 let mut l = lane(label, w, program, &payer.pubkey());
                 l.svm.add_program(hook_id, &std::fs::read(hook).expect("hook ELF")).expect("load hook");
                 lanes.push(l);
@@ -927,7 +928,7 @@ impl Env {
     fn row(&mut self, group: &'static str, set: usize, op: usize, case: usize, s: &Sent, sig_len: usize) {
         let cu: Vec<(String, u64)> = s.res.iter().map(|r| (r.label.clone(), r.cu)).collect();
         let verify: Vec<(String, u64)> =
-            s.res.iter().filter(|r| r.label.starts_with("measure")).filter_map(|r| Some((r.label.clone(), verify_cu(&r.logs)?))).collect();
+            s.res.iter().filter(|r| r.label == "measure").filter_map(|r| Some((r.label.clone(), verify_cu(&r.logs)?))).collect();
         let token: Vec<(String, u64)> = s.res.iter().map(|r| (r.label.clone(), consumed(&r.logs, &token_of(op)))).collect();
         let cost = s.res.iter().find(|r| r.label == "chain").map(|r| u(&r.extra["cost_units"]));
         let results: Vec<Value> = s
@@ -975,7 +976,12 @@ impl Env {
                     let (min, med, max) = if cu.is_empty() { (0, 0, 0) } else { (*cu.iter().min().unwrap(), median(&cu), *cu.iter().max().unwrap()) };
                     let vmed = med_of(&pick("measure", |r| &r.verify));
                     let tmed = med_of(&pick(&reference, |r| &r.token));
-                    let rest = if vmed > 0 { med.saturating_sub(vmed + tmed) } else { 0 };
+                    let rest = med_of(&rows.iter().filter_map(|r| {
+                        let total = r.cu.iter().find(|x| x.0 == reference)?.1;
+                        let token = r.token.iter().find(|x| x.0 == reference)?.1;
+                        let verify = r.verify.iter().find(|x| x.0 == "measure")?.1;
+                        Some(total.saturating_sub(verify + token))
+                    }).collect::<Vec<_>>());
                     let cost = med_of(&rows.iter().filter_map(|r| r.cost).collect::<Vec<_>>());
                     let others: Vec<u64> = labels.iter().skip(1).map(|l| med_of(&pick(l, |r| &r.cu))).collect();
                     summaries.push(json!({"summary": group, "op": OPS[op], "set": SETS[set].0,
@@ -1129,6 +1135,10 @@ fn devnet(mut env: Env, elfs: Vec<Value>, genesis: String) -> ! {
         let r = env.rpc("sendTransaction", json!([B64.encode(&wire), {"encoding": "base64", "skipPreflight": true}]));
         eprintln!("{} with account creation in the same transaction, {} bytes: {}", OPS[op], wire.len(), r);
         env.record(json!({"oversized": OPS[op], "tx_bytes": wire.len(), "rpc": r}));
+        let message = r["error"]["message"].as_str().unwrap_or_default().to_ascii_lowercase();
+        if !message.contains("too large") {
+            env.fail(format!("{} expected a size rejection: {r}", OPS[op]));
+        }
         sleep(env.pause);
     }
 
@@ -1164,19 +1174,24 @@ struct Conn {
 impl Conn {
     fn new(url: &str) -> Conn {
         let host = url.strip_prefix("http://").expect("http URL").trim_end_matches('/').to_string();
-        let stream = TcpStream::connect(&host).expect("connect");
+        let timeout = Duration::from_secs(10);
+        let stream = TcpStream::connect_timeout(&host.parse().expect("local address"), timeout).expect("connect");
+        stream.set_read_timeout(Some(timeout)).expect("read timeout");
+        stream.set_write_timeout(Some(timeout)).expect("write timeout");
         stream.set_nodelay(true).expect("nodelay");
         Conn { stream: BufReader::new(stream), host }
     }
 
-    fn call(&mut self, body: &str) -> Value {
+    fn call(&mut self, body: &str) -> std::io::Result<Value> {
         let head = format!("POST / HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", self.host, body.len());
         let s = self.stream.get_mut();
-        s.write_all(head.as_bytes()).and_then(|_| s.write_all(body.as_bytes())).expect("send");
+        s.write_all(head.as_bytes()).and_then(|_| s.write_all(body.as_bytes()))?;
         let (mut len, mut chunked, mut line) = (0, false, String::new());
         loop {
             line.clear();
-            self.stream.read_line(&mut line).expect("read");
+            if self.stream.read_line(&mut line)? == 0 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
             let l = line.to_ascii_lowercase();
             if l == "\r\n" {
                 break;
@@ -1190,10 +1205,12 @@ impl Conn {
         if chunked {
             loop {
                 line.clear();
-                self.stream.read_line(&mut line).expect("read");
+                if self.stream.read_line(&mut line)? == 0 {
+                    return Err(std::io::ErrorKind::UnexpectedEof.into());
+                }
                 let n = usize::from_str_radix(line.trim(), 16).expect("chunk");
                 let mut chunk = vec![0; n + 2];
-                self.stream.read_exact(&mut chunk).expect("read");
+                self.stream.read_exact(&mut chunk)?;
                 if n == 0 {
                     break;
                 }
@@ -1201,9 +1218,9 @@ impl Conn {
             }
         } else {
             body.resize(len, 0);
-            self.stream.read_exact(&mut body).expect("read");
+            self.stream.read_exact(&mut body)?;
         }
-        serde_json::from_slice(&body).expect("JSON")
+        Ok(serde_json::from_slice(&body)?)
     }
 }
 
@@ -1276,48 +1293,51 @@ fn load(env: (Env, Vec<Value>), k: usize, m: usize, op: usize, gap: Duration) ->
             (B64.encode(&wire), tx.signatures[0].to_string(), wire.len())
         })
         .collect();
-    let slot = |env: &Env| u(&env.rpc("getSlot", json!([{"commitment": "processed"}]))["result"]);
+    let slot = |env: &Env| u(&env.rpc("getSlot", json!([{"commitment": "confirmed"}]))["result"]);
     let load0 = load_avg();
     let (slot0, t0) = (slot(&env), Instant::now());
     const THREADS: usize = 8;
-    let barrier = Barrier::new(THREADS);
-    let sent: Vec<(usize, Value)> = thread::scope(|s| {
-        let hs: Vec<_> = (0..THREADS)
-            .map(|t| {
-                let (txs, barrier, url) = (&txs, &barrier, &url);
-                s.spawn(move || {
-                    let mut c = Conn::new(url);
+    let mut connections: Vec<_> = (0..THREADS).map(|_| Conn::new(&url)).collect();
+    let mut sent = Vec::with_capacity(txs.len());
+    for level in (0..txs.len()).step_by(k) {
+        thread::scope(|s| {
+            let mut workers = Vec::new();
+            for (t, c) in connections.iter_mut().enumerate() {
+                let txs = &txs;
+                workers.push(s.spawn(move || {
                     let mut out = Vec::new();
-                    for level in (0..txs.len()).step_by(k) {
-                        for j in (level + t..level + k).step_by(THREADS) {
-                            let body = json!({"jsonrpc": "2.0", "id": j, "method": "sendTransaction",
-                                "params": [txs[j].0, {"encoding": "base64", "skipPreflight": true}]});
-                            out.push((j, c.call(&body.to_string())));
-                        }
-                        barrier.wait();
-                        sleep(gap);
+                    for j in (level + t..level + k).step_by(THREADS) {
+                        let body = json!({"jsonrpc": "2.0", "id": j, "method": "sendTransaction",
+                            "params": [txs[j].0, {"encoding": "base64", "skipPreflight": true}]});
+                        out.push(c.call(&body.to_string()).expect("sendTransaction"));
                     }
                     out
-                })
-            })
-            .collect();
-        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
-    });
+                }));
+            }
+            for worker in workers {
+                sent.extend(worker.join().unwrap());
+            }
+        });
+        sleep(gap);
+    }
     let send_s = t0.elapsed().as_secs_f64();
-    let refused: Vec<&Value> = sent.iter().filter(|x| x.1["result"].is_null()).map(|x| &x.1["error"]).collect();
+    let refused: Vec<&Value> = sent.iter().filter(|x| x["result"].is_null()).map(|x| &x["error"]).collect();
     eprintln!("sent {} in {send_s:.2} s, {} refused by the RPC", sent.len(), refused.len());
 
-    let mut seen: HashMap<String, (f64, Value)> = HashMap::new();
+    let mut seen = HashSet::new();
+    let mut confirmed_ok = 0;
     while seen.len() < txs.len() && t0.elapsed().as_secs_f64() < send_s + 90.0 {
         for chunk in txs.chunks(256) {
-            let sigs: Vec<&str> = chunk.iter().map(|x| x.1.as_str()).filter(|x| !seen.contains_key(*x)).collect();
+            let sigs: Vec<&str> = chunk.iter().map(|x| x.1.as_str()).filter(|x| !seen.contains(*x)).collect();
             if sigs.is_empty() {
                 continue;
             }
             let r = env.rpc("getSignatureStatuses", json!([sigs]));
             for (sig, st) in sigs.iter().zip(r["result"]["value"].as_array().expect("statuses")) {
-                if !st.is_null() {
-                    seen.insert(sig.to_string(), (t0.elapsed().as_secs_f64(), st["err"].clone()));
+                if matches!(st["confirmationStatus"].as_str(), Some("confirmed" | "finalized"))
+                    && seen.insert(*sig) && st["err"].is_null()
+                {
+                    confirmed_ok += 1;
                 }
             }
         }
@@ -1326,16 +1346,20 @@ fn load(env: (Env, Vec<Value>), k: usize, m: usize, op: usize, gap: Duration) ->
     let (slot1, wall) = (slot(&env), t0.elapsed().as_secs_f64());
     let load1 = load_avg();
     let ours: HashMap<&str, usize> = txs.iter().enumerate().map(|(j, x)| (x.0.as_str(), j)).collect();
-    let blocks = env.rpc("getBlocks", json!([slot0, slot1]))["result"].as_array().expect("blocks").clone();
+    let blocks = env.rpc("getBlocks", json!([slot0, slot1, {"commitment": "confirmed"}]))["result"].as_array().expect("blocks").clone();
     let (mut first, mut last, mut ok, mut failed, mut errors) = (u64::MAX, 0, 0, 0, HashMap::<String, usize>::new());
     let (mut fails, mut first_logs) = (Vec::new(), Vec::new());
     let mut per_block = Vec::new();
+    let mut missing = Vec::new();
     for b in blocks.iter().map(u) {
         let r = env.rpc("getBlock", json!([b, {"encoding": "base64", "transactionDetails": "full", "rewards": false,
             "maxSupportedTransactionVersion": 1, "commitment": "confirmed"}]));
-        let txs_b = r["result"]["transactions"].as_array().cloned().unwrap_or_default();
+        let Some(txs_b) = r["result"]["transactions"].as_array() else {
+            missing.push(b);
+            continue;
+        };
         let (mut n, mut n_ok, mut cu_sum, mut cost_sum, mut bytes) = (0, 0, 0, 0, 0);
-        for t in &txs_b {
+        for t in txs_b {
             let b64 = t["transaction"][0].as_str().unwrap_or_default();
             cu_sum += u(&t["meta"]["computeUnitsConsumed"]);
             cost_sum += u(&t["meta"]["costUnits"]);
@@ -1370,15 +1394,17 @@ fn load(env: (Env, Vec<Value>), k: usize, m: usize, op: usize, gap: Duration) ->
     let busy: Vec<&Value> = per_block.iter().filter(|b| u(&b["ours"]) > 0).collect();
     let max = |key: &str| busy.iter().map(|b| u(&b[key])).max().unwrap_or(0);
     let tps = ok as f64 / (span as f64 * slot_ms / 1000.0).max(1e-9);
-    let summary = json!({"summary": "load", "op": OPS[op], "wallets": k, "per_wallet": m, "transactions": txs.len(),
+    let complete = missing.is_empty() && ok == confirmed_ok && ok + failed == seen.len() && seen.len() == txs.len();
+    let summary = json!({"summary": "load", "complete": complete, "missing_blocks": missing, "confirmed_ok": confirmed_ok,
+        "op": OPS[op], "wallets": k, "per_wallet": m, "transactions": txs.len(),
         "tx_bytes": txs[0].2, "cu_limit": cu, "loaded_limit": data, "sign_s": sign_s, "send_s": send_s, "gap_us": gap.as_micros(),
         "send_rate": txs.len() as f64 / send_s, "rpc_refused": refused.len(),
         "landed_ok": ok, "landed_failed": failed, "errors": errors, "not_seen": txs.len() - seen.len(), "slots": [slot0, slot1],
-        "wall_s": wall, "slot_ms": slot_ms, "blocks_with_ours": busy.len(), "span_slots": span, "tps_ok": tps,
+        "wall_s": wall, "slot_ms": slot_ms, "blocks_with_ours": busy.len(), "span_slots": span, "tps_ok": complete.then_some(tps),
         "max_ours_per_block": max("ours_ok"), "max_cu_per_block": max("cu"), "max_cost_units_per_block": max("cost_units"),
         "max_bytes_per_block": max("bytes"), "load_avg": [load0, load1]});
     println!("{summary}");
     env.record(summary);
     env.record(json!({"fails": fails, "first_logs": first_logs}));
-    std::process::exit(0);
+    std::process::exit(if complete { 0 } else { 1 });
 }
