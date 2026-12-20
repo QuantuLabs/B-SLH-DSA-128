@@ -94,8 +94,10 @@ A transfer hook is a program the mint selects to run during a transfer.
   message does not name them.
 - **Account permissions.** The program refuses a request that lists the state among them, or as the source or the
   destination: the state reaches the token program only as the authority, read-only. The source and the destination
-  go writable and the mint read-only, whatever the transaction marks. Token-2022 calls the hook program that the
-  mint names, and passes it the wallet's state read-only, without its signature.
+  go writable, and the mint read-only in the account the program names. Solana merges the privileges of repeated
+  accounts, so the same mint repeated among the accounts that follow carries whatever the transaction marks.
+  Token-2022 calls the hook program that the mint names, and passes it the wallet's state read-only, without its
+  signature.
 - **Account limit.** The program reads the first 10
   accounts of an instruction and ignores the others: that leaves a hook on `TransferChecked` 5 accounts, its program
   and validation account included, and 4 with a memo. `hook/` is a hook that accepts every transfer and reads no
@@ -331,6 +333,9 @@ This example demonstrates transfers. It is not a wallet. Nobody outside this pro
 
 A wallet deployment also addresses the following points.
 
+- **Sample keys.** The client derives its signing keys from small fixed numbers, and on devnet from the slot
+  the run starts at. Anyone can recompute them. They exist to make a run reproducible: never fund one of these
+  wallets with anything whose safety depends on the key staying secret.
 - **Upgrade authority.** The scripts deploy the program upgradeable, with an ordinary Ed25519 key as its upgrade
   authority. Whoever holds that key can replace the program and move every wallet's funds, which the post-quantum
   signature does not protect. A wallet deploys its program immutable, or puts the upgrade authority under the same

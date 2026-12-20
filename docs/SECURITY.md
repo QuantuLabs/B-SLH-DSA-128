@@ -410,9 +410,11 @@ What the design provides:
 - Computations on secret values (secret values, chains, trees, HMAC) are fixed sequences of SHA-256
   compressions. SHA-256 has no data-dependent branches or memory indices, in software or with the ARMv8
   SHA-2 instructions that the signer uses when the CPU has them.
-- The two counter searches take a time that depends on R, P_j and the counters found. All are public: R
-  and the counters are in the signature, and every verifier recomputes P_j. An attempt costs one or two
-  compressions according to the public lengths of the context and the message ([Signing](SPEC.md#signing)).
+- The two counter searches take a time that depends on R, P_j and the counters found. For a signature the
+  signer releases, all are public: R and the counters are in the signature, and every verifier recomputes
+  P_j. An attempt costs one or two compressions according to the public lengths of the context and the
+  message ([Signing](SPEC.md#signing)). A call that fails a check of section 8.2 returns no signature, so
+  the values its searches took are not published; the timing of those calls has not been evaluated.
 - The FORS instance, the trees and the cache entries that a signature uses follow from its message digest,
   which is public.
 
