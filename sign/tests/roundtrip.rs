@@ -152,10 +152,19 @@ fn invalid_params_rejected() {
     assert!(!Params { tree_heights: [9, 32], tree_quat: [0, 0], ..a }.is_valid());
 }
 
+fn vectors() -> &'static str {
+    let file = include_str!("../../vectors/vectors.jsonl");
+    assert_eq!(file.lines().count(), TOYS.len() + FULL.len());
+    for ((name, _), line) in TOYS.into_iter().chain(FULL).zip(file.lines()) {
+        assert!(line.starts_with(&format!("{{\"set\":\"{name}\",")), "{name}");
+    }
+    file
+}
+
 #[test]
 fn vectors_regression() {
     let _g = LOCK.lock().unwrap();
-    let file = include_str!("../../vectors/vectors.jsonl");
+    let file = vectors();
     for ((name, p), line) in TOYS.into_iter().zip(file.lines()) {
         assert_eq!(vector_line(name, p), line, "{name}");
     }
@@ -181,7 +190,7 @@ fn full_sets() {
             negatives(p, &pk, b"ctx", msg, &sig, false);
         }
     }
-    let file = include_str!("../../vectors/vectors.jsonl");
+    let file = vectors();
     for ((name, p), line) in FULL.into_iter().zip(file.lines().skip(TOYS.len())) {
         assert_eq!(vector_line(name, p), line, "{name}");
     }
