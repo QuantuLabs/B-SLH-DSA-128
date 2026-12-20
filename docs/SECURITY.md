@@ -374,7 +374,7 @@ For every signature, the signer performs these checks:
 - Cost: about 90% more CPU per signature, of which +54% for the second lower tree, +23% for the
   second FORS trees and +12% for the re-scans (measured with the `keytime` example on builds that add
   one check at a time). The signing times in the
-  [README](../README.md#the-numbers) include the checks.
+  [README](../README.md#signing-and-key-generation) include the checks.
 - Tests: `faulty_signature_is_withheld` (a corrupted cache makes signing fail),
   `second_computations_agree`, `counter_check_accepts_only_the_first_counter` and
   `changed_p1_path_is_rejected` in `sign/src/lib.rs`. The last test flips a tree node
