@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Throughput of the token-transfer example: native verification speed, a sustained-rate run on a throwaway local
-# validator (127.0.0.1 only, ports 38001-38100, 38899-38900, 39900), the devnet measurement, and the model.
+# validator (IPv4 and IPv6 loopback, ports 38001-38100, 38899-38900, 39900), the devnet measurement, and the model.
 # Usage: bash scripts/tps.sh. Environment:
 #   TPS_OUT       output directory (default ~/.cache/slh-dsa-fv-tps/run-REV, REV from git describe --dirty)
 #   TPS_PARTS     parts to run, among speed,slots,load,devnet,model (default all)
@@ -9,7 +9,8 @@
 #   TPS_TICKS     ticks per slot of the raised run (default 45)
 #   TPS_DEVNET    1 to send the devnet part, "local" to rehearse it on the local validator (default: skip); the devnet
 #                 part writes its landed transactions to examples/token-transfer/devnet.jsonl
-#   TPS_KEYS      throwaway keys: devnet-payer.json, devnet-program.json (default ~/.cache/slh-dsa-fv-tps/keys)
+#   TPS_KEYS      directory with devnet-payer.json and devnet-program.json (default ~/.cache/slh-dsa-fv-tps/keys).
+#                 Unless the deployed bytes match, devnet deploys or upgrades first using devnet-buffer.json.
 #   CARGO_TARGET_DIR  cargo's target directory (default ~/.cache/slh-dsa-fv-tps/target)
 set -euo pipefail
 
@@ -28,7 +29,7 @@ url=http://127.0.0.1:38899
 ports=(-iTCP:38001-38100 -iUDP:38001-38100 -iTCP:38899-38900 -iUDP:38899-38900 -iTCP:39900 -iUDP:39900)
 has() { [[ ",$parts," == *",$1,"* ]]; }
 log() { echo "$(date '+%H:%M:%S') $*" | tee -a "$out/tps.log" >&2; }
-mkdir -p "$out"
+mkdir -p "$cache" "$out"
 
 ex="$repo/examples/token-transfer"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$cache/target}"
@@ -94,7 +95,7 @@ start() {
     sleep 0.5
   done
   if lsof -nP -a -p "$pid" -i | tail -n +2 | grep -v -E -- '(127\.0\.0\.1|\[::1\]):' >&2; then
-    echo "the validator has a socket outside 127.0.0.1" >&2
+    echo "the validator has a socket outside loopback" >&2
     return 1
   fi
   [ "$(lsof -nP -t -iTCP:38899 -sTCP:LISTEN)" = "$pid" ]
@@ -147,12 +148,15 @@ if has load; then
 fi
 
 # The landed transactions of a devnet run, one per line: id, slot, what it did, bytes, compute units on the cluster and
-# in LiteSVM, cost units, fee and error.
+# in LiteSVM, cost units, fee and error. Keep oversized RPC responses as separate rows.
 landed() {
   python3 -I - "$1" <<'EOF'
 import json, sys
 for line in open(sys.argv[1]):
     r = json.loads(line)
+    if "oversized" in r:
+        print(json.dumps(r))
+        continue
     c = next((x for x in r.get("results", []) if x["lane"] == "chain" and (x.get("extra") or {}).get("signature")), None)
     if c:
         l, e = next((x for x in r["results"] if x["lane"] == "litesvm"), {}), c["extra"]
