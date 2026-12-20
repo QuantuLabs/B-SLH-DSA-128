@@ -1,17 +1,17 @@
-import Fv.Spec.Verify
-import Fv.Spec.Sets
-import Fv.Sha256
+import BSlhDsa128.Spec.Verify
+import BSlhDsa128.Spec.Sets
+import BSlhDsa128.Sha256
 import Lean.Data.Json
 
 /-! # Vector replay
 
-`fv_vectors FILE` reads one JSON object per line (parameters, public key, context, message, signature, in
+`b_slh_dsa_128_vectors FILE` reads one JSON object per line (parameters, public key, context, message, signature, in
 hexadecimal, and the hash calls of the Rust verifier) and checks, with SHA-256 as the hash: the signature
 is accepted with exactly `hashCalls` hash evaluations, the number in the file. The replay flips one
 rotating bit per signature byte and checks rejection of each edit and of the message, context, public
 key and length mutations below. -/
 
-open Fv Lean
+open BSlhDsa128 Lean
 
 instance : HashModel := ⟨Sha256.hash⟩
 
@@ -109,14 +109,14 @@ def checkLine (j : Json) (name : String) (p : Params) : IO Nat := do
 def main (args : List String) : IO UInt32 := do
   let path ← match args with
     | [path] => pure path
-    | _ => throw (IO.userError "usage: fv_vectors FILE.jsonl")
+    | _ => throw (IO.userError "usage: b_slh_dsa_128_vectors FILE.jsonl")
   let lines := ((← IO.FS.readFile path).splitOn "\n").filter (· ≠ "")
   let rows ← lines.mapM fun line => do
     let j ← ok (Json.parse line)
     let name ← ok (do (← field j "set").getStr?)
     return (j, name, ← ok (paramsOf j))
   let expected := [("TOY_A", Sets.TOY_A), ("TOY_B", Sets.TOY_B), ("TOY_C", Sets.TOY_C),
-    ("TOY_D", Sets.TOY_D), ("B34_37C", Sets.B34_37C), ("B32_37", Sets.B32_37)]
+    ("TOY_D", Sets.TOY_D), ("B_SLH_DSA_128", Sets.B_SLH_DSA_128)]
   unless rows.map Prod.snd = expected do
     throw (IO.userError "unexpected vector names, parameters or order")
   let mut total := 0

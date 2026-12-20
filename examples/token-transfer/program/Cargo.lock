@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "b-slh-dsa-128"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+ "solana-sha256-hasher",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -212,14 +220,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5f179d4e11094a893b82fff208f74d448a7512f99f5a0acbd5c679b705f83ed9"
 
 [[package]]
-name = "slh-dsa-fv"
-version = "0.1.0"
-dependencies = [
- "sha2",
- "solana-sha256-hasher",
-]
-
-[[package]]
 name = "solana-account-view"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -312,10 +312,10 @@ dependencies = [
 name = "token-transfer-sample"
 version = "0.1.0"
 dependencies = [
+ "b-slh-dsa-128",
  "pinocchio",
  "pinocchio-system",
  "pinocchio-token",
- "slh-dsa-fv",
  "solana-address",
  "solana-sha256-hasher",
 ]

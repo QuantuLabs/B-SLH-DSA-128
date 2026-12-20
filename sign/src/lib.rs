@@ -4,8 +4,8 @@ mod lanes;
 
 use lanes::{block44, step, step4, Search, State};
 use rayon::prelude::*;
-use slh_dsa_fv::hash::*;
-use slh_dsa_fv::{bits, verify, words, wots_sum, Params};
+use b_slh_dsa_128::hash::*;
+use b_slh_dsa_128::{bits, verify, words, wots_sum, Params};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use zeroize::Zeroizing;
@@ -231,11 +231,20 @@ impl Signer {
             if j + 1 < d {
                 let to = sh.levels() - 1;
                 let lv = self.tree_part(j, tree, 0, 1 << sh.h, to, false);
-                if self.tree_part(j, tree, 0, 1 << sh.h, to, true)[to] != lv[to] {
+                let next_pj = lv[to].as_flattened().to_vec();
+                if self.tree_part(j, tree, 0, 1 << sh.h, to, true)[to].as_flattened() != next_pj {
                     return Err(SignError::SelfCheckFailed);
                 }
+                #[cfg(test)]
+                let mut lv = lv;
+                #[cfg(test)]
+                tests::FLIP_P1_SIBLING.with(|fault| {
+                    if fault.get() {
+                        lv[to][1 - ((leaf >> sh.s(to)) as usize)][0] ^= 1;
+                    }
+                });
                 auth(sh, leaf, |t, m| lv[t][m as usize], &mut sig);
-                pj = lv[to].as_flattened().to_vec();
+                pj = next_pj;
             } else {
                 let first = (leaf >> sh.s(self.cut)) << sh.s(self.cut);
                 let sub = if self.cut > 0 { self.tree_part(j, 0, first, 1 << sh.s(self.cut), self.cut, false) } else { Vec::new() };
@@ -535,10 +544,24 @@ fn auth(sh: Shape, pos: u64, get: impl Fn(usize, u64) -> Node, out: &mut Vec<u8>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    thread_local! { pub(super) static FLIP_P1_SIBLING: Cell<bool> = const { Cell::new(false) }; }
+
+    #[test]
+    fn changed_p1_path_is_rejected() {
+        let s = Signer::new(&b_slh_dsa_128::sets::TOY_A, [1; 16], [2; 16], [3; 16]);
+        FLIP_P1_SIBLING.set(true);
+        let faulty = s.sign(b"", b"m", Some([4; 16]));
+        FLIP_P1_SIBLING.set(false);
+        assert_eq!(faulty, Err(SignError::SelfCheckFailed));
+        let sig = s.sign(b"", b"m", Some([4; 16])).unwrap();
+        assert!(verify(&s.p, &s.public_key(), b"", b"m", &sig));
+    }
 
     #[test]
     fn faulty_signature_is_withheld() {
-        let mut s = Signer::new(&slh_dsa_fv::sets::TOY_A, [1; 16], [2; 16], [3; 16]);
+        let mut s = Signer::new(&b_slh_dsa_128::sets::TOY_A, [1; 16], [2; 16], [3; 16]);
         assert!(s.sign(b"", b"m", None).is_ok());
         let below_root = s.top.len() - 1;
         s.top[..below_root].iter_mut().flatten().for_each(|n| n[0] ^= 1);
@@ -547,7 +570,7 @@ mod tests {
 
     #[test]
     fn second_computations_agree() {
-        for (name, p) in slh_dsa_fv::sets::TOYS {
+        for (name, p) in b_slh_dsa_128::sets::TOYS {
             let s = Signer::new(p, [1; 16], [2; 16], [3; 16]);
             let md = words(&[0xa5; 32]);
             let g0 = bits(&md, p.fors_trees as usize * p.fors_height as usize, p.height() as usize);
@@ -562,7 +585,7 @@ mod tests {
 
     #[test]
     fn counter_check_accepts_only_the_first_counter() {
-        for (name, p) in slh_dsa_fv::sets::TOYS {
+        for (name, p) in b_slh_dsa_128::sets::TOYS {
             let s = Signer::new(p, [1; 16], [2; 16], [3; 16]);
             let (j, pj) = (p.layers as usize - 1, [7u8; 32]);
             let meets = |c: u32| {

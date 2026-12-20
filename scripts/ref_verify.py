@@ -216,9 +216,12 @@ def changes(p, pk, ctx, M, sig):
 
 def main(path):
     ok = True
+    expected = ["TOY_A", "TOY_B", "TOY_C", "TOY_D", "B_SLH_DSA_128"]
     vectors = changed = 0
     for line in open(path):
         v = json.loads(line)
+        if vectors >= len(expected) or v["set"] != expected[vectors]:
+            sys.exit("unexpected vector set or order")
         p = params(v)
         pk, ctx, M, sig = (bytes.fromhex(v[x]) for x in ("pk", "ctx", "msg", "sig"))
         accepted, calls = verify(p, pk, ctx, M, sig)
@@ -231,6 +234,7 @@ def main(path):
             if verify(*case)[0]:
                 print(f"{v['set']}: ACCEPTED with {label}")
                 ok = False
+    ok &= vectors == len(expected)
     print(f"{vectors} vectors, {changed} changed inputs: {'all as expected' if ok else 'FAILURES'}")
     return 0 if ok else 1
 

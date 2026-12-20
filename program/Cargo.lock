@@ -3,6 +3,22 @@
 version = 4
 
 [[package]]
+name = "b-slh-dsa-128"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+ "solana-sha256-hasher",
+]
+
+[[package]]
+name = "b-slh-dsa-128-program"
+version = "0.1.0"
+dependencies = [
+ "b-slh-dsa-128",
+ "pinocchio",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -83,22 +99,6 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
-]
-
-[[package]]
-name = "slh-dsa-fv"
-version = "0.1.0"
-dependencies = [
- "sha2",
- "solana-sha256-hasher",
-]
-
-[[package]]
-name = "slh-dsa-fv-program"
-version = "0.1.0"
-dependencies = [
- "pinocchio",
- "slh-dsa-fv",
 ]
 
 [[package]]

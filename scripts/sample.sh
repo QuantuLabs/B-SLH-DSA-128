@@ -7,7 +7,7 @@ set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 ex="$repo/examples/token-transfer"
 cache="${SAMPLE_CACHE:-$HOME/.cache}"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$cache/slh-dsa-fv-target-sample}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$cache/b-slh-dsa-128-target-sample}"
 export NO_DNA=1
 unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 bin=$(dirname -- "$(realpath -- "$(command -v solana-test-validator)")")
@@ -36,11 +36,12 @@ wallet="$CARGO_TARGET_DIR/sample/token_transfer_sample.so"
 hook="$CARGO_TARGET_DIR/sample-hook/token_transfer_hook.so"
 cargo build --release --offline --locked --manifest-path "$ex/client/Cargo.toml"
 client="$CARGO_TARGET_DIR/release/token-transfer-client"
+WALLET_ELF="$wallet" cargo test --release --offline --locked --manifest-path "$ex/client/Cargo.toml" -- --ignored
 "$client" litesvm "$ex/litesvm.jsonl" "$hook" "litesvm=$wallet" \
   "measure=$CARGO_TARGET_DIR/sample-measure/token_transfer_sample.so"
 
-mkdir -p "$cache/slh-dsa-fv-localnet"
-work=$(mktemp -d "$cache/slh-dsa-fv-localnet/sample.XXXXXX")
+mkdir -p "$cache/b-slh-dsa-128-localnet"
+work=$(mktemp -d "$cache/b-slh-dsa-128-localnet/sample.XXXXXX")
 pid=
 cleanup() {
   status=$?

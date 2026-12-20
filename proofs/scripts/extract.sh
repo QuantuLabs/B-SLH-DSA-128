@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Usage: scripts/extract.sh --write|--check [SCRATCH]
 # Translates verify/ to Lean with Charon 0.1.324 and Aeneas nightly-2026.11.25-fb44cb4 (both on PATH):
-# proofs/Fv/Extracted/Types.lean and Funs.lean. `--write` replaces them, `--check` compares them with a fresh
+# proofs/BSlhDsa128/Extracted/Types.lean and Funs.lean. `--write` replaces them, `--check` compares them with a fresh
 # translation. The crate is copied unchanged into SCRATCH (default proofs/.lake/extract, with the workspace's
 # Cargo.lock) and built offline.
 # `hash::sha256` and `hash::sha256_to` are kept opaque (their bodies are the Solana syscall or the `sha2` crate);
 # Aeneas lists them in FunsExternal_Template.lean, and the script checks that they are the only external functions.
-# Fv/Extracted/FunsExternal.lean, written by hand, defines them from the parameter `Fv.HashModel`, which Funs.lean
+# BSlhDsa128/Extracted/FunsExternal.lean, written by hand, defines them from the parameter `BSlhDsa128.HashModel`, which Funs.lean
 # receives as a section variable. Each generated file starts with the digest of the verify/ sources
 # (scripts/sources.py), which check.py compares with verify/ as it is.
 # Runs killed by a signal are retried up to six times. Nothing is written outside SCRATCH, except by --write.
@@ -45,9 +45,9 @@ cp Cargo.lock "$scratch/crate/Cargo.lock"
   --opaque crate::hash::sha256 --opaque crate::hash::sha256_to --exclude crate::hash::sha256_uncounted \
   --dest-file "$scratch/verify.llbc" -- --offline --lib)
 retry aeneas -backend lean -abort-on-error -warnings-as-errors -no-progress-bar -split-files \
-  -subdir Fv/Extracted -use-lean-modules false -dest "$scratch/out" "$scratch/verify.llbc"
+  -subdir BSlhDsa128/Extracted -use-lean-modules false -dest "$scratch/out" "$scratch/verify.llbc"
 
-python3 -I - "$scratch/out/Fv/Extracted" "$digest" <<'PY'
+python3 -I - "$scratch/out/BSlhDsa128/Extracted" "$digest" <<'PY'
 import re, sys
 from pathlib import Path
 out, digest = Path(sys.argv[1]), sys.argv[2]
@@ -65,19 +65,19 @@ for name in ["Types", "Funs"]:
     f = out / f"{name}.lean"
     src = f.read_text()
     if name == "Funs":
-        needle = "\nnamespace slh_dsa_fv\n"
+        needle = "\nnamespace b_slh_dsa_128\n"
         if src.count(needle) != 1:
             sys.exit("unexpected generated namespace")
-        src = src.replace(needle, needle + "\nset_option linter.concreteInstances false\nvariable [Fv.HashModel]\n")
+        src = src.replace(needle, needle + "\nset_option linter.concreteInstances false\nvariable [BSlhDsa128.HashModel]\n")
     f.write_text(header + src)
 PY
 
 for name in Types Funs; do
   if [[ $mode == --write ]]; then
-    mkdir -p "$proofs/Fv/Extracted"
-    cp "$scratch/out/Fv/Extracted/$name.lean" "$proofs/Fv/Extracted/$name.lean"
+    mkdir -p "$proofs/BSlhDsa128/Extracted"
+    cp "$scratch/out/BSlhDsa128/Extracted/$name.lean" "$proofs/BSlhDsa128/Extracted/$name.lean"
   else
-    cmp "$scratch/out/Fv/Extracted/$name.lean" "$proofs/Fv/Extracted/$name.lean"
+    cmp "$scratch/out/BSlhDsa128/Extracted/$name.lean" "$proofs/BSlhDsa128/Extracted/$name.lean"
   fi
 done
-echo "Fv/Extracted/Types.lean and Funs.lean ${mode#--}: verify/ sources $digest"
+echo "BSlhDsa128/Extracted/Types.lean and Funs.lean ${mode#--}: verify/ sources $digest"

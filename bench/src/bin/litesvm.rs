@@ -2,8 +2,8 @@ use litesvm::LiteSVM;
 use rayon::ThreadPoolBuilder;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use slh_dsa_fv::sets::ALL;
-use slh_dsa_fv_sign::Signer as FvSigner;
+use b_slh_dsa_128::sets::ALL;
+use b_slh_dsa_128_sign::Signer as BSlhSigner;
 use solana_account::Account;
 use solana_address::Address;
 use solana_instruction::{error::InstructionError, AccountMeta, Instruction};
@@ -105,8 +105,8 @@ impl Bench {
     }
 }
 
-fn head(set: u8, ctx: &[u8], pk: &[u8; 32], msg: &[u8; 32]) -> Vec<u8> {
-    [&[set, ctx.len() as u8][..], ctx, pk, msg].concat()
+fn head(ctx: &[u8], pk: &[u8; 32], msg: &[u8; 32]) -> Vec<u8> {
+    [&[ctx.len() as u8][..], ctx, pk, msg].concat()
 }
 
 fn message(i: usize) -> [u8; 32] {
@@ -177,7 +177,7 @@ fn main() {
         }
         let id = id as u8;
         let (t, cpu, heap0) = (Instant::now(), cpu_s(), mark());
-        let signer = keygen_pool.install(|| FvSigner::new(p, [id + 1; 16], [id + 0x11; 16], [id + 0x21; 16]));
+        let signer = keygen_pool.install(|| BSlhSigner::new(p, [id + 1; 16], [id + 0x11; 16], [id + 0x21; 16]));
         let keygen_ms = t.elapsed().as_secs_f64() * 1e3;
         let keygen_cpu_s = cpu_s() - cpu;
         let (keygen_peak, held) = (PEAK.load(Relaxed) - heap0, HEAP.load(Relaxed) - heap0);
@@ -193,7 +193,7 @@ fn main() {
             let sig = signer.sign(b"", &msg, Some(seed)).expect("sign");
             let ms = t.elapsed().as_secs_f64() * 1e3;
             sign_ms.push(ms);
-            let s = b.send(&head(id, b"", &pk, &msg), &sig, None);
+            let s = b.send(&head(b"", &pk, &msg), &sig, None);
             let accepted = s.error.is_none();
             if !accepted {
                 failures += 1;
@@ -208,7 +208,7 @@ fn main() {
             last = Some((msg, sig, s.tx_bytes));
         }
         let staged_sig = signer.sign(&CTX255, &message(0), Some(seed)).expect("sign");
-        let staged_head = head(id, &CTX255, &pk, &message(0));
+        let staged_head = head(&CTX255, &pk, &message(0));
         let s = b.send(&staged_head, &staged_sig, Some(true));
         if s.error.is_some() {
             failures += 1;
@@ -246,11 +246,10 @@ fn main() {
         let mut staged_flipped = staged_sig.clone();
         staged_flipped[staged_sig.len() / 2] ^= 1;
         let negatives = [
-            ("flipped_bit", head(id, b"", &pk, &msg), flipped, stage, &invalid_sig),
-            ("wrong_message", head(id, b"", &pk, &message(count)), sig.clone(), stage, &invalid_sig),
-            ("wrong_public_key", head(id, b"", &wrong_pk, &msg), sig.clone(), stage, &invalid_sig),
-            ("unknown_set", head(ALL.len() as u8, b"", &pk, &msg), sig.clone(), stage, &invalid_data),
-            ("truncated", head(id, b"", &pk, &msg)[..40].to_vec(), Vec::new(), Some(false), &invalid_data),
+            ("flipped_bit", head(b"", &pk, &msg), flipped, stage, &invalid_sig),
+            ("wrong_message", head(b"", &pk, &message(count)), sig.clone(), stage, &invalid_sig),
+            ("wrong_public_key", head(b"", &wrong_pk, &msg), sig.clone(), stage, &invalid_sig),
+            ("truncated", head(b"", &pk, &msg)[..40].to_vec(), Vec::new(), Some(false), &invalid_data),
             ("staged_flipped_bit", staged_head, staged_flipped, Some(true), &invalid_sig),
         ];
         for (case, h, s_bytes, force, expected) in negatives {

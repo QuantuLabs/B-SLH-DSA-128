@@ -1,11 +1,11 @@
-name = "slh-dsa-fv-proofs"
-defaultTargets = ["Fv", "fv_vectors"]
+name = "b-slh-dsa-128-proofs"
+defaultTargets = ["BSlhDsa128", "b_slh_dsa_128_vectors"]
 moreLeanArgs = ["-DwarningAsError=true", "-M8192", "-j1"]
 
 [[lean_lib]]
-name = "Fv"
-globs = ["Fv.Sha256", "Fv.Spec.+", "Fv.Theorems.+", "Fv.Loop.+", "Fv.Security.+"]
+name = "BSlhDsa128"
+globs = ["BSlhDsa128.Sha256", "BSlhDsa128.Spec.+", "BSlhDsa128.Theorems.+", "BSlhDsa128.Loop.+", "BSlhDsa128.Security.+"]
 
 [[lean_exe]]
-name = "fv_vectors"
+name = "b_slh_dsa_128_vectors"
 root = "RunVectors"

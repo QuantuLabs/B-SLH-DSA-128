@@ -1,5 +1,5 @@
 [package]
-name = "slh-dsa-fv-program"
+name = "b-slh-dsa-128-program"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
@@ -9,7 +9,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-slh-dsa-fv = { path = "../verify" }
+b-slh-dsa-128 = { path = "../verify" }
 pinocchio = { version = "=0.10.2", default-features = false }
 
 [lints.rust]
