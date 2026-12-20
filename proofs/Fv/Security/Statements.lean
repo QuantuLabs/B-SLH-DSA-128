@@ -9,12 +9,10 @@ import Fv.Security.CounterBounds
 
 /-! # Pinned statements and definitions
 
-Each theorem below restates, in full, either the exact definition of a core specification/game
-object (`rfl` pins) or the exact type of a main theorem of `Fv/Theorems/Binding` and `Fv/Security`
-(proved by that theorem alone), so a change to a pinned definition or statement makes this module fail
-to build. Only what is restated here is pinned: an `rfl` pin unfolds one definition, so the definitions
-it calls (for example `runAdvReal`, `runAdvRealMsgCtr`, `searchWotsCtr`, `isFreshForgery`, `verifyT`)
-and theorems not listed here can change without failing it. -/
+Each `rfl` pin checks definitional equality with the displayed expression. Each other pin restates
+a theorem type and proves it with the named theorem alone. Dependencies named on both sides can
+change together without breaking a pin. Only the definitions and statements restated here are
+checked here. The Rust game statements are checked separately in `scripts/Audit.lean.in`. -/
 
 namespace Fv
 namespace Security
