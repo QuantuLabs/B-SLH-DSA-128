@@ -5,9 +5,10 @@ This Lean 4 development covers B-SLH-DSA-128 verification as described in the
 (`BSlhDsa128/Spec`), its theorems (`BSlhDsa128/Theorems`) and a security bound
 (`BSlhDsa128/Security`).
 
-Charon and Aeneas translate the Rust verifier in `verify/src` to Lean
-(`BSlhDsa128/Extracted`). Refinement proofs show that the translation computes
-the specification (`BSlhDsa128/Refine`, `BSlhDsa128/Loop`).
+Charon and Aeneas translate the Rust verifier in `verify/src` and the Solana
+program wrapper in `program/src` to Lean (`BSlhDsa128/Extracted`). Refinement
+proofs show that both translations compute the specification
+(`BSlhDsa128/Refine`, `BSlhDsa128/Loop`).
 
 The hash function is a parameter (`BSlhDsa128.HashModel`). Every theorem holds
 for every hash function except the SHA-256 examples and the security bound.
@@ -26,13 +27,16 @@ for every hash function except the SHA-256 examples and the security bound.
    FORS openings and the parameter binding bind their values.
 3. **Refinement** ([details](#refinement-of-the-rust-verifier)). The Rust `verify`, as translated, never
    panics and returns what `BSlhDsa128.verify` returns for its parameter set (false if not canonically encoded).
+   The translated Solana program entrypoint `b_slh_dsa_128_program.process` never panics and accepts an
+   instruction if and only if it parses under SPEC "Solana program" (inline or staged form) and
+   `BSlhDsa128.verify` accepts for `B_SLH_DSA_128`.
 4. **Security** ([details](#security-bound)). Where SHA-256 is a random oracle, an adversary with Q hash
    queries and at most 2^34 signing queries (about 17.2 billion) outputs a new accepted B-SLH-DSA-128 (context,
    message, signature) triple with probability at most (13Q + 3441)/2^130: about 126.3 bits.
 
-`proofs/scripts/check.py` rebuilds 56 modules with warnings as errors and rejects
-`sorry`, `axiom`, `native_decide` and related shortcuts. It checks 7360 declarations.
-The 330 listed theorems, including those cited here, depend only on `propext`,
+`proofs/scripts/check.py` rebuilds 61 modules with warnings as errors and rejects
+`sorry`, `axiom`, `native_decide` and related shortcuts. It checks 7791 declarations.
+The 341 listed theorems, including those cited here, depend only on `propext`,
 `Classical.choice` and `Quot.sound`.
 
 ## Refinement of the Rust verifier
@@ -67,6 +71,25 @@ second tree with one layer.
 | `hash.rs` `set_adrs`, `set_b7`, `set_b8` | `BSlhDsa128.Refine.write_adrs_encode` | proved for `28 ≤ buf.length` and matching `Adrs` fields |
 | `hash.rs` `sha256`, `sha256_to` | modelled by hand ([trusted](#trusted-not-proved)); `sha256_uncounted` and the counter of the feature `count` are not translated | trusted |
 | `sets.rs` | `BSlhDsa128.Refine.sets_B_SLH_DSA_128_spec`, `BSlhDsa128.Refine.sets_ALL_spec`, `BSlhDsa128.Sets.checked` | proved; `BSlhDsa128/Spec/Sets.lean` is generated from `sets.rs` and compared |
+
+**Solana program wrapper.** `proofs/BSlhDsa128/Refine/Program.lean` proves total correctness of the
+translated entrypoint `b_slh_dsa_128_program.process` (`program/src/lib.rs`) for every hash function,
+instruction byte slice and account list:
+
+- `BSlhDsa128.Refine.process_refines` proves that `b_slh_dsa_128_program.process` terminates without panic
+  and returns `Err err` when `BSlhDsa128.Refine.parseProgramIx` rejects the instruction, `Ok ()` when it
+  parses and `BSlhDsa128.verify` accepts with `BSlhDsa128.Sets.B_SLH_DSA_128`, and `Err (Custom 1)` when it
+  parses and verification returns false.
+- `BSlhDsa128.Refine.process_refines_rust_verify` states the same equality directly against the translated
+  Rust verifier `BSlhDsa128.Refine.runRustVerify` with `b_slh_dsa_128.sets.B_SLH_DSA_128`.
+- `BSlhDsa128.Refine.process_ok_iff` composes with the verifier refinement: `b_slh_dsa_128_program.process`
+  returns `Ok ()` if and only if the instruction parses under SPEC "Solana program" and `BSlhDsa128.verify`
+  accepts with `BSlhDsa128.Sets.B_SLH_DSA_128`.
+- `BSlhDsa128.Refine.process_inline_ok_iff` and `BSlhDsa128.Refine.process_staged_ok_iff` specialize the
+  equivalence to the inline form (zero accounts, `len(ctx) ∥ ctx ∥ pk ∥ msg ∥ sig`) and the staged form (one
+  non-duplicated borrowable account carrying `sig`, exact header `len(ctx) ∥ ctx ∥ pk ∥ msg` with no trailing
+  bytes). `BSlhDsa128.Refine.process_duplicated_rejects` and `BSlhDsa128.Refine.process_many_accounts_rejects`
+  prove that duplicated accounts and two or more accounts always return `InvalidInstructionData`.
 
 ## Security bound
 
@@ -251,12 +274,17 @@ For every hash function. A collision is two different inputs whose outputs agree
 
 - Lean's kernel and the axioms `propext`, `Classical.choice` and `Quot.sound`; the replay runs compiled code.
 - That `BSlhDsa128/Spec` says what SPEC says: a transcription, checked by reading and by the replay.
-- That Charon 0.1.324 and Aeneas (nightly 2026-11-25) translate `verify/src` faithfully, and the prebuilt
-  Aeneas library and Mathlib that `proofs/vendor` links to, which Lean imports without rechecking them.
+- That Charon 0.1.324 and Aeneas (nightly 2026-11-25) translate `verify/src` and `program/src` faithfully,
+  and the prebuilt Aeneas library and Mathlib that `proofs/vendor` links to, which Lean imports without
+  rechecking them.
 - That the `sol_sha256` syscall (the `sha2` crate on a host) behaves as the hand-written model of `hash::sha256`
   and `hash::sha256_to` in `BSlhDsa128/Extracted/FunsExternal.lean`: SHA-256 of the parts, written at `out[o..o + 32]`.
+- That Pinocchio's `lazy_program_entrypoint!` macro, `InstructionContext` and `AccountView` behave as the
+  hand-written model in `BSlhDsa128/Extracted/Program/TypesExternal.lean` and
+  `BSlhDsa128/Extracted/Program/FunsExternal.lean` (remaining account count, sequential account consumption,
+  `instruction_data` access, and shared data borrow returning `AccountBorrowFailed` when unborrowable).
 - The Rust compiler and the SBF code generation: the theorems are about the source as translated.
-- The program (`program/src/lib.rs`) and the signer (`sign/`): not translated; their tests cover them.
+- The signer (`sign/`): not translated; its tests cover it.
 
 ## Not proved
 
@@ -287,8 +315,8 @@ Prerequisites:
   into an empty `UNPACK_DIR`. For reuse it checks the recorded digest and presence of `lib/lean/Aeneas.olean`.
   It links `aeneas-lean`, `aeneas-build` and `lean-packages` under `proofs/vendor/`. The proof build only
   reads through these links. The target permissions are unchanged.
-- To regenerate and compare both extracted files byte for byte, run `proofs/scripts/extract.sh --check`
-  with a clean `verify/`, Charon `0.1.324` (commit `695be3d6292e988eedd8afcb7a709146a0ff4f01`),
+- To regenerate and compare all extracted files byte for byte, run `proofs/scripts/extract.sh --check`
+  with clean `verify/` and `program/`, Charon `0.1.324` (commit `695be3d6292e988eedd8afcb7a709146a0ff4f01`),
   Aeneas `nightly-2026.11.25-fb44cb4` and Rust `nightly-2026-09-17`.
 
 Run the full check:
@@ -300,15 +328,17 @@ It runs one Lean process at a time, compiles the Aeneas-dependent modules direct
 ends with:
 
     PASS 5 vectors, 10469 mutations rejected
-    Audited 7360 declarations in 56 modules; 330 listed theorems depend on propext, Classical.choice, Quot.sound only.
+    Audited 7791 declarations in 61 modules; 341 listed theorems depend on propext, Classical.choice, Quot.sound only.
     LEAN.md matches the run: its names exist, its theorems are in the lists, its counts are these.
     CHECK PASSED
 
-The check compares both `BSlhDsa128/Extracted` header digests with the current verifier sources and compares
-`BSlhDsa128/Spec/Sets.lean` with the rendering of `verify/src/sets.rs`. It checks this page's backticked
-names in the `BSlhDsa128` and `b_slh_dsa_128` namespaces and the five run totals shown above.
+The check compares the `BSlhDsa128/Extracted` header digests with the current `verify/` and `program/`
+sources and compares `BSlhDsa128/Spec/Sets.lean` with the rendering of `verify/src/sets.rs`. It checks
+this page's backticked names in the `BSlhDsa128`, `b_slh_dsa_128` and `b_slh_dsa_128_program` namespaces
+and the five run totals shown above.
 
 `BSlhDsa128/Security/Statements.lean` pins the 17 definitions and 36 theorem types restated there by definitional
-equality. The Aeneas-dependent check in `scripts/Audit.lean.in` pins the two Rust theorem types named
-[above](#security-bound), the `_tight` bound and the general game equality. Shared dependencies
-can change on both sides of a pin.
+equality. The Aeneas-dependent check in `scripts/Audit.lean.in` pins the two Rust security theorem types named
+[above](#security-bound) (the `_tight` bound and the general game equality) together with the two Solana
+program theorem types (`BSlhDsa128.Refine.process_refines_rust_verify` and `BSlhDsa128.Refine.process_ok_iff`).
+Shared dependencies can change on both sides of a pin.

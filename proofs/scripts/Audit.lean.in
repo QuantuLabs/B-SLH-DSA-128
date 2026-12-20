@@ -8,7 +8,7 @@ uninterpreted constant, it is kernel-checked and has no implementation override 
 
 namespace BSlhDsa128.Refine
 
-open Aeneas Aeneas.Std Result WP
+open Aeneas Aeneas.Std Result WP b_slh_dsa_128_program
 open BSlhDsa128.Security BSlhDsa128.Security.NNQ BSlhDsa128.Security.Dist
 
 example : ∀ {p : Params}, p.Valid → ∀ {rustSet : Result b_slh_dsa_128.Params},
@@ -25,6 +25,24 @@ example : ∀ {seed : Bytes}, seed.length = 16 → ∀ {maxWotsCtr maxMsgCtr Q q
         seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
       ofFrac (13 * Q + 3441) (2 ^ 130) (Nat.two_pow_pos 130) :=
   @B_SLH_DSA_128_rust_suf_cma_uniform_pub_tight
+
+example : ∀ [HashModel] (context : pinocchio.entrypoint.lazy.InstructionContext),
+    b_slh_dsa_128_program.process context =
+      .ok (match parseProgramIx context with
+        | .error err => core.result.Result.Err err
+        | .ok ix =>
+          if (runRustVerify b_slh_dsa_128.sets.B_SLH_DSA_128 ix.pk ix.ctx ix.msg ix.sig).reducesTo true then
+            core.result.Result.Ok ()
+          else
+            core.result.Result.Err (solana_program_error.ProgramError.Custom 1#u32)) :=
+  @process_refines_rust_verify
+
+example : ∀ [HashModel] (context : pinocchio.entrypoint.lazy.InstructionContext),
+    b_slh_dsa_128_program.process context = .ok (core.result.Result.Ok ()) ↔
+      ∃ ix : ParsedProgramIx,
+        parseProgramIx context = .ok ix ∧
+        BSlhDsa128.verify BSlhDsa128.Sets.B_SLH_DSA_128 ix.pk ix.ctx ix.msg ix.sig = true :=
+  @process_ok_iff
 
 end BSlhDsa128.Refine
 
