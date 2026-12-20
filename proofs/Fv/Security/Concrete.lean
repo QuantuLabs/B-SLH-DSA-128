@@ -25,8 +25,11 @@ are separate calculations.
   - SUF-CMA advantage in the fixed-table game `sufCmaGame` `≤ (13·Q + 3409) / 2^130 ≤ (4·Q + 853) / 2^128`
     (accounting for all 426 calls including the step-0 seed-derivation call).
 
-The same bounds for the random-oracle game `sufCmaGameUniformPub` are `B34_37C_suf_cma_uniform_pub` and
-`B32_37_suf_cma_uniform_pub` (`Fv.Security.UniformOracle`). -/
+`Fv.Security.UniformOracle` proves the same bounds for the random-oracle game `sufCmaGameUniformPub`.
+- `B34_37C_suf_cma_uniform_pub_tight` gives `(13·Q + 3441) / 2^130` and
+  `B34_37C_suf_cma_uniform_pub` gives `(4·Q + 861) / 2^128`.
+- `B32_37_suf_cma_uniform_pub_tight` gives `(13·Q + 3409) / 2^130` and
+  `B32_37_suf_cma_uniform_pub` gives `(4·Q + 853) / 2^128`. -/
 
 namespace Fv
 namespace Security

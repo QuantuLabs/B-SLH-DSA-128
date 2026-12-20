@@ -14,9 +14,10 @@ one kernel-checked theorem per production parameter set:
 - `sufCmaGameUniformPubRust`: the same game as `Fv.Security.sufCmaGameUniformPub`, except that the
   final win check runs the extracted Rust verifier `slh_dsa_fv.verify` with `rustSet` on the game's
   realized oracle `mkHashModel p seed skSeed Y_pub Y_sec wctr st.signed vr.tblFinal`.
-- `sufCmaGameUniformPubRust_eq`: winning probabilities agree when the final message fits in a Rust
-  slice for every public-key byte string and every answer branch, including unreachable ones.
-  Signing queries may still use arbitrary messages.
+- `sufCmaGameUniformPubRust_eq`: for either production set with its matching Rust constant and a
+  16-byte seed, winning probabilities agree when the final message fits in a Rust slice for every
+  public-key byte string and every answer branch, including unreachable ones. Signing queries may
+  still use arbitrary messages.
 - With both search limits at most `2^32`, the winning probability is at most
   `(13·Q + 3441) / 2^130` for `B34_37C` at `q ≤ 2^34` (about 17.2 billion) and
   `(13·Q + 3409) / 2^130` for `B32_37` at `q ≤ 2^32` (about 4.3 billion). -/
@@ -345,8 +346,10 @@ private theorem expect_eq_of_prob_one_le_one {α : Type} {d : Dist α} {P : α �
     rwa [hn0, add_zero] at h1
   exact nnq_le_antisymm (hle f g hf hfg) (hle g f hg fun a hp => (hfg a hp).symm)
 
-/-- The two games have equal winning probabilities if the output message fits in a Rust slice
-for every public-key byte string and every branch of the answer tree, including unreachable ones. -/
+/-- Assume `p.Valid`, `p.sigLen ≤ Usize.max`, a 16-byte seed and a Rust set constant that returns
+a canonical `rp` with `toSpec rp = p`. The two games have equal winning probabilities if the output
+message fits in a Rust slice for every public-key byte string and every branch of the answer tree,
+including unreachable ones. -/
 theorem sufCmaGameUniformPubRust_eq {p : Params} (hv : p.Valid) {rustSet : Result slh_dsa_fv.Params}
     (hset : rustSet ⦃ rp => canonical rp = true ∧ toSpec rp = p ⦄)
     (hsigMax : p.sigLen ≤ Usize.max)

@@ -35,7 +35,7 @@ per-set SUF-CMA bounds so that a failed counter search is NOT silently counted a
      `B32_37_suf_cma_uniform_pub_add_wots_fail`: `Pr[win] + Pr[wotsSearchFailed] ≤ (13·Q + 3409) / 2^130 + 1 / 2^16350`;
      `B34_37C_suf_cma_uniform_pub_add_any_fail`: `Pr[win] + Pr[anySearchFailed] ≤ (17·Q + 3441) / 2^130 + 1 / 2^8157`;
      `B32_37_suf_cma_uniform_pub_add_any_fail`: `Pr[win] + Pr[anySearchFailed] ≤ (17·Q + 3409) / 2^130 + 1 / 2^8159`.
-5. **Overwhelming replay acceptance at `2^32`**:
+5. **Overwhelming replay acceptance at `2^32` for contexts of at most 255 bytes**:
    `B34_37C_replayAdv_uniformPub_verifies_ge`, `B32_37_replayAdv_uniformPub_verifies_ge`:
    `1 ≤ Pr[replayAdv verifies] + 1 / 2^8191`. -/
 
