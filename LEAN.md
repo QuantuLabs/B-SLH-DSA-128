@@ -30,9 +30,9 @@ for every hash function except the SHA-256 examples and the security bound.
    queries and at most 2^34 signing queries (about 17.2 billion) outputs a new accepted B-SLH-DSA-128 (context,
    message, signature) triple with probability at most (13Q + 3441)/2^130: about 126.3 bits.
 
-`proofs/scripts/check.py` rebuilds 55 modules with warnings as errors and rejects
-`sorry`, `axiom`, `native_decide` and related shortcuts. It checks 7108 declarations.
-The 295 listed theorems, including those cited here, depend only on `propext`,
+`proofs/scripts/check.py` rebuilds 56 modules with warnings as errors and rejects
+`sorry`, `axiom`, `native_decide` and related shortcuts. It checks 7360 declarations.
+The 330 listed theorems, including those cited here, depend only on `propext`,
 `Classical.choice` and `Quot.sound`.
 
 ## Refinement of the Rust verifier
@@ -172,6 +172,50 @@ At `maxWotsCtr = maxMsgCtr = 2^32` (about 4.3 billion), `BSlhDsa128.Security.B_S
 confirms that signing the same `(ctx, msg)` twice (with at most 255 context bytes) yields two distinct
 randomisers and distinct signatures with probability at least `1 − 1/2^127`.
 
+**Randomiser as SPEC defines it (HMAC-SHA-256).** `proofs/BSlhDsa128/Security/HmacRandomiser.lean` replaces
+the ideal uniform `R` with the exact SPEC randomiser `BSlhDsa128.Security.specRandomiser`:
+
+    R = Trunc16(HMAC-SHA-256(SK.prf, rand (16) ∥ outer (4) ∥ 0x00 ∥ len(ctx) (1) ∥ ctx ∥ M))
+
+at `outer = 0`, where `SK.prf` is a fresh uniform 16-byte secret independent of `SK.seed` and the key
+tables, and both the inner hash (`BSlhDsa128.Security.hmacInnerInput`) and outer hash
+(`BSlhDsa128.Security.hmacOuterInput`) of HMAC-SHA-256 are queried on the game's single shared random oracle.
+By kernel reduction (`BSlhDsa128.Security.specRandomiser_vector_check`), `BSlhDsa128.Security.specRandomiser`
+with `BSlhDsa128.Sha256.hash` reproduces the 16-byte randomiser of `vectors/vectors.jsonl`.
+
+Both SPEC modes are proved for every valid `p`, 16-byte seed, search limits at most `2^32` (about 4.3 billion)
+and adaptive adversary with `Q` hash queries and `q` signing queries:
+
+- **Deterministic mode** (`BSlhDsa128.Security.sufCmaGameUniformPubHmacDet`, `rand = PK.seed`, no artificial
+  message cache; repeated `(ctx, msg)` queries settle identically through the oracle).
+  `BSlhDsa128.Security.rom_suf_cma_security_uniform_pub_hmac_det` proves
+  `Pr[win] ≤ (4Q + 2·hashCalls) / 2^128 + q·(q − 1) / 2^257 + (Q + 1) · ε(q)`.
+  The general theorem `BSlhDsa128.Security.rom_suf_cma_security_uniform_pub_hmac_fixed` proves the same
+  bound for any fixed 16-byte `rand` (including a stuck-constant random source).
+  For B-SLH-DSA-128 at `q ≤ 2^34` (about 17.2 billion),
+  `BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_uniform_pub_hmac_det_tight` gives:
+
+      Pr[win] ≤ (17Q + 3441) / 2^130 + q·(q − 1) / 2^257
+
+  The extra `Q / 2^128` (`4Q / 2^130`) accounts for guessing `SK.prf` via an HMAC-keyed hash query and
+  `q·(q − 1) / 2^257` is the birthday bound on inner 256-bit HMAC digests colliding.
+- **Hedged mode** (`BSlhDsa128.Security.sufCmaGameUniformPubHmacHedged`, drawing fresh uniform 16-byte
+  `rand` on every signing query). `BSlhDsa128.Security.rom_suf_cma_security_uniform_pub_hmac_hedged` proves
+  `Pr[win] ≤ (3Q + 2·hashCalls) / 2^128 + (q·Q + q·(q − 1)) / 2^128 + q·(q − 1) / 2^257 + (Q + 1) · ε(q)`.
+  For B-SLH-DSA-128 at `q ≤ 2^34` (about 17.2 billion),
+  `BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_uniform_pub_hmac_hedged_tight` gives:
+
+      Pr[win] ≤ (13Q + 3441) / 2^130 + q·Q / 2^128 + q·(q − 1) / 2^128 + q·(q − 1) / 2^257
+
+  Here `q·(q − 1) / 2^129` from repeating a fresh 16-byte `rand` combines with the `q·(q − 1) / 2^129`
+  randomiser-collision term into `q·(q − 1) / 2^128`, alongside `Q / 2^128` for guessing `SK.prf` and
+  `q·(q − 1) / 2^257` for inner-digest collisions.
+
+For both modes at `maxWotsCtr = maxMsgCtr = 2^32` (about 4.3 billion), one signing query with at most 255
+context bytes and no hash queries yields an accepted replay signature with probability at least
+`1 − 1/2^8191` (`BSlhDsa128.Security.B_SLH_DSA_128_hmacDet_replay_verifies_ge`,
+`BSlhDsa128.Security.B_SLH_DSA_128_hmacHedged_replay_verifies_ge`).
+
 **From the Rust verifier to the bound.** `BSlhDsa128.Refine.sufCmaGameUniformPubRust` (`proofs/BSlhDsa128/Refine/Security.lean`)
 is the same game as `BSlhDsa128.Security.sufCmaGameUniformPub`, except that its win check runs the translated Rust
 verifier `b_slh_dsa_128.verify` with `b_slh_dsa_128.sets.B_SLH_DSA_128` on the game's
@@ -218,7 +262,6 @@ For every hash function. A collision is two different inputs whose outputs agree
 
 - SHA-256 as it is: the bound treats it as a random oracle, with no Merkle–Damgård or compression structure.
 - Several keys (multi-user security) and quantum adversaries.
-- HMAC-SHA-256: the game draws R uniformly, an ideal randomiser; `SK.prf` is not in it.
 - The number of hash calls the Rust verifier makes: tested with the vectors (feature `count`);
   `BSlhDsa128.Refine.verify_accept_hash_calls` counts those of the specification.
 
@@ -257,7 +300,7 @@ It runs one Lean process at a time, compiles the Aeneas-dependent modules direct
 ends with:
 
     PASS 5 vectors, 10469 mutations rejected
-    Audited 7108 declarations in 55 modules; 295 listed theorems depend on propext, Classical.choice, Quot.sound only.
+    Audited 7360 declarations in 56 modules; 330 listed theorems depend on propext, Classical.choice, Quot.sound only.
     LEAN.md matches the run: its names exist, its theorems are in the lists, its counts are these.
     CHECK PASSED
 
@@ -265,7 +308,7 @@ The check compares both `BSlhDsa128/Extracted` header digests with the current v
 `BSlhDsa128/Spec/Sets.lean` with the rendering of `verify/src/sets.rs`. It checks this page's backticked
 names in the `BSlhDsa128` and `b_slh_dsa_128` namespaces and the five run totals shown above.
 
-`BSlhDsa128/Security/Statements.lean` pins the 12 definitions and 29 theorem types restated there by definitional
+`BSlhDsa128/Security/Statements.lean` pins the 17 definitions and 36 theorem types restated there by definitional
 equality. The Aeneas-dependent check in `scripts/Audit.lean.in` pins the two Rust theorem types named
 [above](#security-bound), the `_tight` bound and the general game equality. Shared dependencies
 can change on both sides of a pin.

@@ -7,6 +7,7 @@ import BSlhDsa128.Security.UniformOracle
 import BSlhDsa128.Security.UniformCorrectness
 import BSlhDsa128.Security.CounterBounds
 import BSlhDsa128.Security.Hedged
+import BSlhDsa128.Security.HmacRandomiser
 
 /-! # Pinned statements and definitions
 
@@ -124,6 +125,37 @@ theorem pinned_sufCmaGameUniformPubHedged_def (p : Params) (seed : Bytes)
          | none => .pure false
          | some (Y_pub, wctr, rejWots) =>
            sufCmaGameRealHedgedWithRej p seed Y_pub wctr rejWots maxMsgCtr Q q A) :=
+  rfl
+
+theorem pinned_hmacInnerInput_def (key msg : Bytes) :
+    hmacInnerInput key msg = hmacBlock 0x36 key ++ msg :=
+  rfl
+
+theorem pinned_hmacOuterInput_def (key inner : Bytes) :
+    hmacOuterInput key inner = hmacBlock 0x5c key ++ inner :=
+  rfl
+
+theorem pinned_randomiserMsg_def (rand : Bytes) (outer : Nat) (ctx msg : Bytes) :
+    randomiserMsg rand outer ctx msg =
+      rand ++ be outer 4 ++ [0, UInt8.ofNat ctx.length] ++ ctx ++ msg :=
+  rfl
+
+theorem pinned_sufCmaGameUniformPubHmacDet_def (p : Params) (seed : Bytes)
+    (maxWotsCtr maxMsgCtr Q q : Nat) (A : Bytes → Adv Q q) :
+    sufCmaGameUniformPubHmacDet p seed maxWotsCtr maxMsgCtr Q q A =
+      (.bind (samplePubWithWotsCtr p maxWotsCtr) fun
+         | none => .pure false
+         | some (Y_pub, wctr, rejWots) =>
+           sufCmaGameRealHmacFixedWithRej p seed seed Y_pub wctr rejWots maxMsgCtr Q q A) :=
+  rfl
+
+theorem pinned_sufCmaGameUniformPubHmacHedged_def (p : Params) (seed : Bytes)
+    (maxWotsCtr maxMsgCtr Q q : Nat) (A : Bytes → Adv Q q) :
+    sufCmaGameUniformPubHmacHedged p seed maxWotsCtr maxMsgCtr Q q A =
+      (.bind (samplePubWithWotsCtr p maxWotsCtr) fun
+         | none => .pure false
+         | some (Y_pub, wctr, rejWots) =>
+           sufCmaGameRealHmacHedgedWithRej p seed Y_pub wctr rejWots maxMsgCtr Q q A) :=
   rfl
 
 /-! ## Pinned security, binding, correctness, and uniform-oracle theorems -/
@@ -359,6 +391,72 @@ theorem pinned_B_SLH_DSA_128_hedged_sign_twice_distinct_ge : ∀ {seed : Bytes},
               e1.record.r ≠ e2.record.r ∧ e1.parts.bytes ≠ e2.parts.bytes) +
       ofFrac 1 (2 ^ 127) (Nat.two_pow_pos 127) :=
   @B_SLH_DSA_128_hedged_sign_twice_distinct_ge
+
+theorem pinned_specRandomiser_vector_check :
+    @specRandomiser ⟨Sha256.hash⟩ (List.replicate 16 0x02) (List.replicate 16 0x03) 0
+      [0x66, 0x76, 0x2d, 0x74, 0x65, 0x73, 0x74]
+      ((List.range 32).map UInt8.ofNat) =
+      [0x5c, 0x41, 0xcd, 0xff, 0xe7, 0x86, 0xaf, 0xa3, 0x4d, 0x73, 0xaa, 0x9f, 0x0d, 0x57, 0x9b, 0xec] :=
+  specRandomiser_vector_check
+
+theorem pinned_rom_suf_cma_security_uniform_pub_hmac_det : ∀ {p : Params}, p.Valid →
+    ∀ {seed : Bytes}, seed.length = 16 → ∀ {maxWotsCtr maxMsgCtr : Nat},
+    maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 → ∀ (Q q : Nat) (A : Bytes → Adv Q q),
+    prob (sufCmaGameUniformPubHmacDet p seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
+      ofFrac (4 * Q + 2 * p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) +
+      ofFrac (q * (q - 1)) (2 ^ 257) (Nat.two_pow_pos 257) +
+      ofNat (Q + 1) * epsBin q p.h p.a p.k p.z :=
+  @rom_suf_cma_security_uniform_pub_hmac_det
+
+theorem pinned_B_SLH_DSA_128_suf_cma_uniform_pub_hmac_det_tight : ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {maxWotsCtr maxMsgCtr Q q : Nat}, maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 →
+    q ≤ 2 ^ 34 → ∀ (A : Bytes → Adv Q q),
+    prob (sufCmaGameUniformPubHmacDet B_SLH_DSA_128 seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
+      ofFrac (17 * Q + 3441) (2 ^ 130) (Nat.two_pow_pos 130) +
+      ofFrac (q * (q - 1)) (2 ^ 257) (Nat.two_pow_pos 257) :=
+  @B_SLH_DSA_128_suf_cma_uniform_pub_hmac_det_tight
+
+theorem pinned_rom_suf_cma_security_uniform_pub_hmac_hedged : ∀ {p : Params}, p.Valid →
+    ∀ {seed : Bytes}, seed.length = 16 → ∀ {maxWotsCtr maxMsgCtr : Nat},
+    maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 → ∀ (Q q : Nat) (A : Bytes → Adv Q q),
+    prob (sufCmaGameUniformPubHmacHedged p seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
+      ofFrac (3 * Q + 2 * p.hashCalls) (2 ^ 128) (Nat.two_pow_pos 128) +
+      ofFrac (q * Q + q * (q - 1)) (2 ^ 128) (Nat.two_pow_pos 128) +
+      ofFrac (q * (q - 1)) (2 ^ 257) (Nat.two_pow_pos 257) +
+      ofNat (Q + 1) * epsBin q p.h p.a p.k p.z :=
+  @rom_suf_cma_security_uniform_pub_hmac_hedged
+
+theorem pinned_B_SLH_DSA_128_suf_cma_uniform_pub_hmac_hedged_tight : ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {maxWotsCtr maxMsgCtr Q q : Nat}, maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 →
+    q ≤ 2 ^ 34 → ∀ (A : Bytes → Adv Q q),
+    prob (sufCmaGameUniformPubHmacHedged B_SLH_DSA_128 seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
+      ofFrac (13 * Q + 3441) (2 ^ 130) (Nat.two_pow_pos 130) +
+      ofFrac (q * Q) (2 ^ 128) (Nat.two_pow_pos 128) +
+      ofFrac (q * (q - 1)) (2 ^ 128) (Nat.two_pow_pos 128) +
+      ofFrac (q * (q - 1)) (2 ^ 257) (Nat.two_pow_pos 257) :=
+  @B_SLH_DSA_128_suf_cma_uniform_pub_hmac_hedged_tight
+
+theorem pinned_B_SLH_DSA_128_hmacDet_replay_verifies_ge : ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {ctx msg : Bytes}, ctx.length ≤ 255 →
+    (1 : NNQ) ≤
+      prob (sufCmaGameUniformPubHmacDetFull B_SLH_DSA_128 seed (2 ^ 32) (2 ^ 32) 0 1 (fun _ => replayAdv ctx msg))
+        (fun
+          | none => False
+          | some (_, _, _, _, _, st, vr) =>
+            vr.ok = true ∧ isFreshForgery st.entries st.ctx st.msg st.sig = false) +
+      ofFrac 1 (2 ^ 8191) (Nat.two_pow_pos 8191) :=
+  @B_SLH_DSA_128_hmacDet_replay_verifies_ge
+
+theorem pinned_B_SLH_DSA_128_hmacHedged_replay_verifies_ge : ∀ {seed : Bytes}, seed.length = 16 →
+    ∀ {ctx msg : Bytes}, ctx.length ≤ 255 →
+    (1 : NNQ) ≤
+      prob (sufCmaGameUniformPubHmacHedgedFull B_SLH_DSA_128 seed (2 ^ 32) (2 ^ 32) 0 1 (fun _ => replayAdv ctx msg))
+        (fun
+          | none => False
+          | some (_, _, _, _, _, st, vr) =>
+            vr.ok = true ∧ isFreshForgery st.entries st.ctx st.msg st.sig = false) +
+      ofFrac 1 (2 ^ 8191) (Nat.two_pow_pos 8191) :=
+  @B_SLH_DSA_128_hmacHedged_replay_verifies_ge
 
 end Security
 end BSlhDsa128
