@@ -9,6 +9,7 @@ import json
 import os
 import statistics
 import sys
+from statistics import median_high as med
 
 SLOT_S = 0.2                       # reduce_slot_time_to_200ms
 MAINNET_SLOT_S = 0.217             # mainnet average on 18 December 2026 (getRecentPerformanceSamples)
@@ -34,10 +35,6 @@ def rows(path):
 
 def lane(r, name):
     return next((x for x in r.get("results", []) if x["lane"] == name), None)
-
-
-def med(v):
-    return sorted(v)[len(v) // 2]
 
 
 def anza_model():
@@ -82,10 +79,26 @@ def rpc_outcome(rpc):
     return f"{kind}: {message}"
 
 
-def published():
-    directory = os.path.join(os.path.dirname(__file__), "..", "examples", "token-transfer")
-    local = [r for r in rows(os.path.join(directory, "localnet.jsonl"))
-             if r.get("summary") == "transfer" and r["set"] == "B34_37C"]
+def positive(value):
+    return type(value) is int and value > 0
+
+
+def published_local(rs):
+    ops = ("sol", "transfer", "transfer_checked", "t22_transfer", "t22_transfer_checked", "t22_fee", "t22_hook", "t22_memo")
+    local = []
+    for op in ops:
+        sample = [r for r in rs if r.get("set") == "B34_37C" and r.get("op") == op]
+        summaries = [r for r in sample if r.get("summary") == "transfer"]
+        if len(summaries) != 1 or not positive(summaries[0].get("cases")):
+            raise ValueError(f"transfer {op}: missing or empty summary")
+        summary = summaries[0]
+        cases = [lane(r, "chain") for r in sample if r.get("group") == "transfer"]
+        if len(cases) != summary["cases"] or any(not c or c.get("err", True) is not None for c in cases):
+            raise ValueError(f"transfer {op}: missing or failed cases")
+        if not positive(summary.get("cost_units_median")) or any(
+                not positive((c.get("extra") or {}).get("cost_units")) for c in cases):
+            raise ValueError(f"transfer {op}: expected positive cost units")
+        local.append(summary)
     print("## B34_37C, localnet.jsonl (upper medians, independent writable accounts)\n")
     print("| Transfer | Bytes | Compute units | Cost units | Per block, 50M | Per second | Per block, 100M | Per second |")
     print("| --- | --- | --- | --- | --- | --- | --- | --- |")
@@ -98,17 +111,46 @@ def published():
     print("\nOne wallet, localnet estimates per block and per second at 200 ms / 217 ms:")
     for r in local:
         wallet(r["op"], r["cost_units_median"])
-    print("\nB34_37C, devnet.jsonl (upper medians by sample and operation):")
+
+
+def published_devnet(rs):
+    required = {"transfer": ("sol", "transfer", "transfer_checked", "t22_transfer_checked", "t22_fee"),
+                "ata_2tx": ("transfer", "transfer_checked")}
     samples = {}
-    for r in rows(os.path.join(directory, "devnet.jsonl")):
+    for group, ops in required.items():
+        for op in ops:
+            sample = [r for r in rs if r.get("what") == group and r.get("op") == op and r.get("set") == "B34_37C"]
+            if not sample or any(r.get("err", True) is not None for r in sample):
+                raise ValueError(f"{group} {op}: missing or failed sample")
+            if not all(positive(r.get("cost_units")) for r in sample):
+                raise ValueError(f"{group} {op}: expected positive cost units")
+            samples[group, op] = sample
+    print("\nB34_37C, devnet.jsonl (upper medians by sample and operation):")
+    for r in rs:
         if "oversized" in r:
             print(f"{r['oversized']} + account creation: {rpc_outcome(r['rpc'])}")
-        if r.get("what") in ("transfer", "ata_2tx") and r["set"] == "B34_37C" and not r["err"]:
-            samples.setdefault((r["what"], r["op"]), []).append(r)
     for (group, op), sample in samples.items():
         print(f"{group} {op} (n={len(sample)}): {sample[0]['tx_bytes']:,} bytes, "
               f"{med([r['cu'] for r in sample]):,} CU, {med([r['cost_units'] for r in sample]):,} cost units")
     print()
+
+
+def published():
+    directory = os.path.join(os.path.dirname(__file__), "..", "examples", "token-transfer")
+    ok = True
+    for name, show in (("localnet.jsonl", published_local), ("devnet.jsonl", published_devnet)):
+        path = os.path.join(directory, name)
+        try:
+            rs = rows(path)
+            for r in rs:
+                if "failure" in r:
+                    reason = str(r["failure"]).split("\n", 1)[0]
+                    raise ValueError(f"failed capture: {reason}")
+            show(rs)
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(f"{path}: B34_37C published results unavailable: {e}", file=sys.stderr)
+            ok = False
+    return ok
 
 
 def wallet(op, cost):
@@ -144,8 +186,8 @@ def devnet(run):
         print(f"| {what} | {e.get('signature', '')} | {e.get('slot', '')} | {r.get('tx_bytes', '')} | {c['cu']} |"
               f" {l['cu'] if l else ''} | {e.get('cost_units', '')} | {e.get('fee', '')} | {r.get('cu_limit', '')} |"
               f" {r.get('loaded_limit', '')} | {e.get('confirm_ms', '')} | {json.dumps(c.get('err')) if c.get('err') else ''} |")
-        if not e.get("cost_units") or e.get("fee") is None:
-            print(f"{p}: missing cost or fee for {what}, excluded from estimates", file=sys.stderr)
+        if not positive(e.get("cost_units")) or e.get("fee") is None:
+            print(f"{p}: missing or invalid cost or fee for {what}, excluded from estimates", file=sys.stderr)
             continue
         if r.get("group") in ("transfer", "ata_2tx") and not c.get("err"):
             per_op.setdefault((r["group"], r["op"]), []).append((r["tx_bytes"], c["cu"], e["cost_units"], e["fee"]))
@@ -277,11 +319,11 @@ def load(run):
 
 
 if __name__ == "__main__":
-    published()
+    ok = published()
     anza_model()
-    if len(sys.argv) == 1:
-        sys.exit(0)
-    run = sys.argv[1]
-    speed(run)
-    ceilings(devnet(run))
-    load(run)
+    if len(sys.argv) > 1:
+        run = sys.argv[1]
+        speed(run)
+        ceilings(devnet(run))
+        load(run)
+    sys.exit(0 if ok else 1)
