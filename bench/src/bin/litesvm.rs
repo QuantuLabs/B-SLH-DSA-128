@@ -56,7 +56,7 @@ fn mark() -> usize {
     now
 }
 
-fn mb(bytes: usize) -> f64 {
+fn mib(bytes: usize) -> f64 {
     bytes as f64 / (1 << 20) as f64
 }
 
@@ -261,7 +261,7 @@ fn main() {
                 eprintln!("{name} {case}: got {:?}, expected {:?}", s.error, expected);
             }
             record(row(json!({"set": name, "case": case, "sig_bytes": s_bytes.len(), "tx_bytes": s.tx_bytes, "staged": s.staged,
-                "cu": s.cu, "accepted": false, "error": format!("{:?}", s.error),
+                "cu": s.cu, "accepted": s.error.is_none(), "error": format!("{:?}", s.error),
                 "expected": ok, "elf_bytes": elf.len(), "elf_sha256": elf_sha256})));
         }
         let (cu_min, cu_max) = (*cus.iter().min().unwrap(), *cus.iter().max().unwrap());
@@ -271,20 +271,20 @@ fn main() {
         let summary = json!({"set": name, "summary": true, "count": count, "cu_min": cu_min, "cu_median": cu_median,
             "cu_max": cu_max, "tx_bytes": tx_bytes, "sig_bytes": sig.len(), "staged": staged_set, "hash_calls": hash_calls,
             "keygen_ms": keygen_ms, "keygen_cpu_s": keygen_cpu_s, "threads": threads, "sign_ms": sign_ms_median, "sign_p95_ms": sign_p95, "sign_max_ms": sign_max,
-            "passes": pass_stats, "keygen_peak_mb": mb(keygen_peak), "signer_mb": mb(held), "sign_transient_mb": mb(transient),
+            "passes": pass_stats, "keygen_peak_mib": mib(keygen_peak), "signer_mib": mib(held), "sign_transient_mib": mib(transient),
             "staged_ctx255_cu": staged_cu, "elf_bytes": elf.len(), "elf_sha256": elf_sha256});
         record(row(summary));
         let mut extra: String = pass_stats.iter().map(|s| format!(" | t{} {:.1}/{:.1}/{:.1}", s["threads"], s["median_ms"].as_f64().unwrap(),
             s["p95_ms"].as_f64().unwrap(), s["max_ms"].as_f64().unwrap())).collect();
         extra += &format!(" | staged ctx255 {staged_cu} CU");
         rows.push((name, [cu_min, cu_median, cu_max, tx_bytes as u64, sig.len() as u64, hash_calls as u64], staged_set,
-            [keygen_ms / 1e3, keygen_cpu_s, sign_ms_median, sign_p95, sign_max, mb(held + transient)], extra));
+            [keygen_ms / 1e3, keygen_cpu_s, sign_ms_median, sign_p95, sign_max, mib(held)], extra));
     }
 
     println!("ELF {} bytes, sha256 {elf_sha256}; signing on {threads} threads, then the passes (median/p95/max ms)", elf.len());
     println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9} {:>9} {:>9} {:>9} {:>9} {:>9}",
         "set", "cu_min", "cu_med", "cu_max", "tx_B", "sig_B", "staged", "hash", "keygen_s", "kg_cpu_s", "sign_ms", "p95_ms", "max_ms",
-        "signer_MB");
+        "signer_MiB");
     for (name, n, staged, t, extra) in rows {
         println!("{:<10} {:>9} {:>9} {:>9} {:>8} {:>9} {:>6} {:>6} {:>9.1} {:>9.0} {:>9.1} {:>9.1} {:>9.1} {:>9.1}{extra}",
             name, n[0], n[1], n[2], n[3], n[4], staged, n[5], t[0], t[1], t[2], t[3], t[4], t[5]);

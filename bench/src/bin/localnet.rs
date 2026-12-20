@@ -42,9 +42,8 @@ fn staged_address(id: u8) -> Address {
     Address::new_from_array(a)
 }
 
-/// The limits of the LiteSVM bench.
-fn bench_config() -> v1::TransactionConfig {
-    limits(1_400_000, 64 * 1024 * 1024)
+fn confirmed(c: &Value) -> bool {
+    c["rpc_error"].is_null() && c["cu"].is_u64() && c.get("err") == Some(&Value::Null)
 }
 
 fn limits(cu: u32, data: u32) -> v1::TransactionConfig {
@@ -115,7 +114,7 @@ impl Local {
                 return json!({"signature": sig, "rpc_error": r["error"]});
             }
             let m = &r["result"]["meta"];
-            if !m.is_null() {
+            if m.get("err").is_some() {
                 return json!({"signature": sig, "slot": r["result"]["slot"], "version": r["result"]["version"],
                     "cu": m["computeUnitsConsumed"], "cost_units": m["costUnits"], "fee": m["fee"], "err": m["err"],
                     "logs": if m["err"].is_null() { Value::Null } else { m["logMessages"].clone() },
@@ -204,6 +203,7 @@ fn send(url: &str, payer: &str, program: &str, elf_path: &str, file: &str) {
         .collect();
     let mut out = File::create(concat!(env!("CARGO_MANIFEST_DIR"), "/localnet.jsonl")).expect("measurements");
     let mut record = |v: &Value| writeln!(out, "{v}").expect("write");
+    let config = limits(1_400_000, 64 * 1024 * 1024);
     let mut failures = 0;
     let (mut summary, mut extra, mut staged) = (Vec::new(), Vec::new(), Vec::new());
     let custom1 = json!(TransactionError::InstructionError(0, InstructionError::Custom(1)));
@@ -219,12 +219,12 @@ fn send(url: &str, payer: &str, program: &str, elf_path: &str, file: &str) {
             let ctx: Vec<u8> = serde_json::from_value(case["ctx"].clone()).expect("context");
             let msg: [u8; 32] = serde_json::from_value(case["msg"].clone()).expect("message");
             let sig: Vec<u8> = serde_json::from_value(case["sig"].clone()).expect("signature");
-            let mut row = l.run(&ix_data(id, &ctx, &pk, &msg, &sig), vec![], bench_config());
+            let mut row = l.run(&ix_data(id, &ctx, &pk, &msg, &sig), vec![], config);
             let fits = u(&row["tx_bytes"]) <= MAX_WIRE;
             let bench_cu = bench.iter().find(|r| ctx.is_empty() && r["set"] == json!(name) && r["case"] == json!(i)).map(|r| r["cu"].clone());
             let ok = if fits {
                 let c = &row["chain"];
-                c["err"].is_null() && c["cu"].is_u64() && row["litesvm"]["err"].is_null() && c["cu"] == row["litesvm"]["cu"]
+                confirmed(c) && row["litesvm"]["err"].is_null() && c["cu"] == row["litesvm"]["cu"]
                     && bench_cu.as_ref().is_none_or(|b| *b == row["litesvm"]["cu"])
             } else {
                 !row["chain"]["rpc_error"].is_null()
@@ -246,10 +246,10 @@ fn send(url: &str, payer: &str, program: &str, elf_path: &str, file: &str) {
         let account: Address = st["account"].as_str().expect("account").parse().expect("account address");
         let stage = Account { lamports: STAGED_LAMPORTS, data: sig.clone(), owner: Address::default(), executable: false, rent_epoch: 0 };
         l.svm.set_account(account, stage).expect("stage");
-        let r = l.run(&ix_data(id, &ctx, &pk, &msg, &[]), vec![AccountMeta::new_readonly(account, false)], bench_config());
+        let r = l.run(&ix_data(id, &ctx, &pk, &msg, &[]), vec![AccountMeta::new_readonly(account, false)], config);
         let bench_cu = bench.iter().find(|b| b["set"] == json!(name) && b["case"] == json!("staged_ctx255")).map(|b| b["cu"].clone());
         let c = &r["chain"];
-        let ok = c["err"].is_null() && c["cu"].is_u64() && r["litesvm"]["err"].is_null() && c["cu"] == r["litesvm"]["cu"]
+        let ok = confirmed(c) && r["litesvm"]["err"].is_null() && c["cu"] == r["litesvm"]["cu"]
             && bench_cu.as_ref().is_none_or(|b| *b == r["litesvm"]["cu"]);
         if !ok {
             failures += 1;
@@ -276,7 +276,7 @@ fn send(url: &str, payer: &str, program: &str, elf_path: &str, file: &str) {
             ("truncated_signature", ix_data(id, b"", &pk, msg, &sig[..sig.len() - 16]), &custom1),
         ];
         for (case, data, expected) in negatives {
-            let r = l.run(&data, vec![], bench_config());
+            let r = l.run(&data, vec![], config);
             let ok = r["chain"]["err"] == *expected && r["litesvm"]["err"] == *expected && r["simulate"]["err"] == *expected;
             if !ok {
                 failures += 1;
@@ -299,7 +299,7 @@ fn send(url: &str, payer: &str, program: &str, elf_path: &str, file: &str) {
         ];
         for (case, config) in probes {
             let r = l.run(&good, vec![], config);
-            if case == "exact_limits" && !r["chain"]["err"].is_null() {
+            if case == "exact_limits" && !confirmed(&r["chain"]) {
                 failures += 1;
                 eprintln!("{name} {case}: {r}");
             }
@@ -314,7 +314,7 @@ fn send(url: &str, payer: &str, program: &str, elf_path: &str, file: &str) {
     println!("{:<8} {:>6} {:>6} {:>8} {:>6} {:>7} {:>7} {:>7} {:>7} {:>8} {:>5} {:>5} {:>9}",
         "set", "sig_B", "tx_B", "ctx16_B", "landed", "cu_min", "cu_med", "cu_max", "sim_med", "svm_med", "diff", "fee", "loaded_B");
     for (name, rows) in &summary {
-        let landed: Vec<&Value> = rows.iter().filter(|r| r["run"]["chain"]["cu"].is_u64() && r["run"]["chain"]["err"].is_null()).collect();
+        let landed: Vec<&Value> = rows.iter().filter(|r| confirmed(&r["run"]["chain"])).collect();
         let pick = |k: &str, w: &str| landed.iter().map(|r| u(&r["run"][k][w])).collect::<Vec<_>>();
         let chain = pick("chain", "cu");
         if chain.is_empty() {
