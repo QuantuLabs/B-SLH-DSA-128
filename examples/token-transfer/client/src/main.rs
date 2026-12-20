@@ -1363,13 +1363,15 @@ fn load(env: (Env, Vec<Value>), k: usize, m: usize, op: usize, gap: Duration) ->
         for t in txs_b {
             let b64 = t["transaction"][0].as_str().unwrap_or_default();
             let meta = &t["meta"];
-            let cu = meta["computeUnitsConsumed"].as_u64();
-            let cost = meta["costUnits"].as_u64();
-            cu_sum += cu.unwrap_or_default();
-            cost_sum += cost.unwrap_or_default();
+            let (Some(cu), Some(cost)) = (meta["computeUnitsConsumed"].as_u64(), meta["costUnits"].as_u64()) else {
+                missing_meta += 1;
+                continue;
+            };
+            cu_sum += cu;
+            cost_sum += cost;
             bytes += B64.decode(b64).map_or(0, |w| w.len());
             if let Some(&j) = ours.get(b64) {
-                let (Some(err), Some(_), Some(_)) = (meta.get("err"), cu, cost) else {
+                let Some(err) = meta.get("err") else {
                     missing_meta += 1;
                     continue;
                 };

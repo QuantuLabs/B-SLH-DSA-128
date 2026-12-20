@@ -25,8 +25,9 @@ Model
 * WOTS+C: l digits base w, fixed verifier step count T. Selection requires
   an unbounded mean w^l / N(T) at most 2^24. The counter allows 2^32 attempts.
 * One SHA-256 syscall costs 85 compute units plus max(10, b // 2) per
-  b-byte input slice. The model approximates the split into slices and
-  adds GLUE units for surrounding sBPF instructions (see bench/).
+  b-byte input slice. The model prices each four-child call at its
+  cheapest split and adds GLUE units for surrounding sBPF instructions
+  (see bench/).
 * Signer work is counted in SHA-256 compressions per signature. The top tree
   is built at key generation; the signer keeps its levels of at most
   2^CACHE_LEVELS nodes and rebuilds the rest. A lower tree, the FORS trees and
@@ -169,7 +170,7 @@ def evaluate(heights, quat, k, a, fq, z, wo):
     size = 20 + N * k * (1 + a + fq) + sum(4 + N * l + N * (x + q) for x, q in zip(heights, quat))
     calls = 2 + k * (a - fq) + sum(t + 2 + x - q for x, q in zip(heights, quat)) - (d - 1)
     units = cu(PREFIX + 13)  # parameter binding
-    units += 85 + (PREFIX + 2 * N + 2) // 2 + 32 // 2 + 10 + GLUE  # message digest, three input slices
+    units += 85 + (PREFIX + 2 * N + 2) // 2 + 10 + 32 // 2 + 10 + GLUE  # message digest: header, empty context, message, counter
     units += k * (cu(PREFIX + N) + (a - 2 * fq - 1) * cu(PREFIX + 2 * N) + fq * cu(PREFIX + 4 * N))
     for j, (x, q) in enumerate(zip(heights, quat)):
         fold = 1 if j < d - 1 else 0
