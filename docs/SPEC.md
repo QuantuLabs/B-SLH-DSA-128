@@ -98,7 +98,7 @@ invalid parameter set.
 | Public key | 32 B | 32 B | 32 B |
 | Signature | 3,692 B | 3,692 B | 7,856 B |
 | Verifier hash calls | 430 | 426 | about 2,100 |
-| FORS+C forgery bound at Q | 2^−130.79 | 2^−130.79 | 2^−133.75 |
+| FORS+C or FORS average ε(Q), approximate | 2^−130.79 | 2^−130.79 | 2^−133.75 |
 
 B34_37C is the base set. B32_37 has a budget four times smaller and a top tree
 half the size, so its key generation does about half the work.
@@ -465,17 +465,21 @@ per second it takes 1.4 and 5.4 years.
 The statement of the Overview rests on the following estimate. It is
 heuristic, as for SLH-DSA, and [SECURITY.md](SECURITY.md) gives the analysis.
 
-- After q signing operations under a key, a forgery through the FORS+C layer
-  succeeds per hash-oracle query (counted as in the Overview) with probability
+- For one key, draw a FORS instance and its k leaf indices independently
+  and uniformly q times. The FORS+C event occurs when a digest meets the
+  zero-bit condition and every selected leaf was revealed for its instance.
+  Averaged over the draws, its probability per hash-oracle query is
 
       ε(q) = 2^−z · Σ_{g ≥ 1} Bin(g; q, 2^−h) · (1 − (1 − 2^−a)^g)^k
 
-  where `Bin(g; q, 2^−h)` is the probability that g of the q signatures use
-  one given FORS instance. At Q, ε is 2^−130.79 for both sets, and 2^−133.75
-  for SLH-DSA-SHA2-128s at 2^64 signatures (about 18 billion billion).
+  where `Bin(g; q, 2^−h)` is the probability that g of the q draws select one
+  given FORS instance. The estimate uses the full budget Q for q, even though
+  a counted operation need not reveal new indices. ε(Q) is about 2^−130.79
+  for both sets and about 2^−133.75 for SLH-DSA-SHA2-128s at 2^64 signatures
+  (about 18 billion billion).
 - Both figures of the Overview add the 2^−128 chance per query of a generic
-  preimage to ε: `−log2(2^−128 + ε(Q))` is 127.81 for both sets and 127.97
-  for SLH-DSA-SHA2-128s.
+  preimage to ε. `−log2(2^−128 + ε(Q))` is about 127.81 for both sets and
+  about 127.97 for SLH-DSA-SHA2-128s.
 - Beyond the budget the estimate falls gradually: 126.41 at twice the budget
   and 122.51 at four times the budget, for both sets. SLH-DSA-SHA2-128s falls
   to 125.56 at 2^65 signatures (about 37 billion billion).

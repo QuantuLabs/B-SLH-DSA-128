@@ -80,20 +80,21 @@ the following properties.
 
 ## 3. The bound, term by term
 
-After q signing operations under one key, a forgery through the FORS+C layer succeeds per evaluation with
-probability ([Security](SPEC.md#security))
+For one key, draw a FORS instance and its k leaf indices independently and uniformly q times. Averaged
+over these draws, the probability of the [FORS+C event](SPEC.md#security) per evaluation is
 
     ε(q) = 2^−z · Σ_{g ≥ 1} Bin(g; q, 2^−h) · (1 − (1 − 2^−a)^g)^k
 
-- `Bin(g; q, 2^−h)` is the chance that exactly g of the q signatures used the FORS instance that the forged
+- `Bin(g; q, 2^−h)` is the chance that exactly g of the q draws used the FORS instance that the forged
   digest selects, one of 2^h;
 - `(1 − (1 − 2^−a)^g)^k` is the chance that each of the k indices of the forged digest, one per FORS tree of
-  2^a leaves, was revealed by one of those g signatures;
+  2^a leaves, was revealed by one of those g draws;
 - `2^−z` is the chance that the z designated bits of the forged digest are zero, as the verifier requires.
 
 The sum is the formula of the SPHINCS+ specification (§9.3.3), multiplied by the factor 2^−z of FORS+C
 ([REFERENCES](REFERENCES.md#the-sphincs-signature-framework)). The Lean development proves that it is the
-exact average probability of the event over uniform transcripts (section 9.6).
+exact average probability of the event over uniform transcripts (section 9.6). The estimate uses the
+full budget Q for q. A deployment counts every computation of R, even when it reveals no new indices.
 
 | | B34_37C | B32_37 |
 | --- | --- | --- |
@@ -103,7 +104,8 @@ exact average probability of the event over uniform transcripts (section 9.6).
 | k, a | 8, 15 | 8, 15 |
 | z | 19 | 19 |
 
-Q / 2^h, k, a and z are equal, so the two sets have the same terms (computed, log2 of each factor):
+The two sets have the same Q / 2^h, k, a and z, so their Poisson terms coincide. Their binomial terms
+agree to the precision shown below (computed, log2 of each factor).
 
 | g | Bin(g; Q, 2^−h) | (1 − (1 − 2^−a)^g)^k | Term, with 2^−19 |
 | --- | ---: | ---: | ---: |
@@ -559,9 +561,10 @@ Machine-checked, for every hash function unless stated:
   valid set yields a collision of the two binding inputs or a second preimage of PK.root (a deterministic
   statement, with no probability);
 - WOTS+C: two accepted digit vectors, one at most the other on every digit, are equal;
-- trees: two different nodes or paths that climb to the same node or folded top contain a hash collision,
-  for any schedule of arities; two different FORS signatures of one digest and instance that give the same
-  P_0 contain a collision;
+- two different well-formed openings at the same position in the same tree, with correctly sized paths
+  for the same arity schedule, contain a hash collision if they reach the same node or folded top.
+  Two different well-formed FORS signatures for one digest and one instance that give the same P_0
+  also contain a collision;
 - the number of hash calls of an accepting verification, the signature size, and completeness of the
   specified signer given the outcome of its counter searches;
 - forgery extraction: an accepted signature not produced by the signer yields a same-address collision
@@ -576,19 +579,20 @@ Machine-checked, for every hash function unless stated:
   oracle, the public key comes from the real WOTS+C counter searches and the signer draws a uniform R per
   new (context, message) and runs the real message-counter search, an adversary with Q hash queries and
   q signing queries outputs a new accepted (context, message, signature) triple with probability at most
-  (3Q + 2·hashCalls)·2^−128 + (Q + 1)·ε(q). For B34_37C at q ≤ 2^34 this is at most (13Q + 3441)·2^−130,
-  about 126.3 bits per hash query proved in this model, against about 127.8 estimated for the best known
-  attack (section 1); B32_37 has 3409 in place of 3441, at q ≤ 2^32;
+  (3Q + 2·hashCalls)·2^−128 + (Q + 1)·ε(q). For B34_37C at q ≤ 2^34 (about 17.2 billion), this is at most
+  (13Q + 3441)·2^−130, about 126.3 bits per hash query proved in this model, against about 127.8 estimated
+  for the best known attack (section 1). B32_37 has 3409 in place of 3441 at q ≤ 2^32 (about 4.3 billion);
 - the same bound for the Rust verifier, one theorem per set: in the game where the translated Rust
   verifier decides whether the adversary wins, the probability is again at most (13Q + 3441)·2^−130 for
   B34_37C and (13Q + 3409)·2^−130 for B32_37;
-- that the game is not vacuous: with probability 1, every signature its signer returns is the specified
-  signature and is accepted;
-- the counter searches, run up to 2^32 (about 4.3 billion) attempts: a WOTS+C search fails with probability
-  at most 2^−16348, and the probability that the adversary wins or that any counter search fails is at most
-  (13Q + 3441)·2^−130 + 2^−8157 for B34_37C ((13Q + 3409)·2^−130 + 2^−8159 for B32_37). This covers the
-  game's signer, which refuses a message whose message counter runs out where SPEC moves to the next
-  `outer`.
+- with probability 1, every signature returned in the full specification game matches the specified
+  signer's output and is accepted by `Fv.verify`. For both named sets the translated Rust verifier also
+  accepts it when the signed message fits its slice model;
+- with both search limits set to 2^32 (about 4.3 billion) attempts in the full specification game,
+  the probability that any WOTS+C search fails is at most 2^−16348. The probability of a win or any
+  search failure is at most (13Q + 3441)·2^−130 + 2^−8157 for B34_37C and (13Q + 3409)·2^−130 + 2^−8159
+  for B32_37. The game's signer refuses a message when its counter runs out, where SPEC moves to the
+  next `outer`.
 
 Not machine-checked:
 
