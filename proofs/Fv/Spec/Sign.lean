@@ -77,7 +77,9 @@ def signLayers (p : Params) (seed skSeed : Bytes) (wctr : Nat → Nat → Bytes 
     let cs := (digits p (hash (wotsDigestInput seed j g P c)).val).getD []
     ⟨c, wotsSigValues seed skSeed j g cs 0,
       authPath seed (treeAdrs j tr) (wotsLeaf p seed skSeed j tr hj) (sched hj qj) [] (g % 2 ^ hj)⟩ ::
-      signLayers p seed skSeed wctr idx (j + 1) (s + hj) ts (treeTop p seed skSeed j tr hj qj)
+      match ts with
+      | [] => []
+      | _ :: _ => signLayers p seed skSeed wctr idx (j + 1) (s + hj) ts (treeTop p seed skSeed j tr hj qj)
 
 /-- The signature fields for `msg` under `ctx` with randomizer `R` and message counter `ctr`, for the key
 `(SK.seed, PK.seed)`, using the bound seed `PK.seed′ = boundSeed p seed`. -/
