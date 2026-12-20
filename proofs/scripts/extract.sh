@@ -156,3 +156,125 @@ for name in Types Funs; do
   fi
 done
 echo "BSlhDsa128/Extracted/Program/Types.lean and Funs.lean ${mode#--}: program/ sources $prog_digest"
+
+# Translate the Aeneas-compatible core of sign/ into BSlhDsa128/Extracted/Sign/{Types,Funs}.lean.
+# sign/ is never modified; rayon/SIMD/atomic/early-return-in-loop items remain opaque or unextracted.
+[[ -z $(git status --porcelain -- sign) ]] || { echo "sign/ has uncommitted changes" >&2; exit 1; }
+sign_digest=$(python3 -I "$proofs/scripts/sources.py" --sign)
+rm -rf "$scratch/sign_ws" "$scratch/sign_out" "$scratch/sign.llbc"
+mkdir -p "$scratch/sign_ws"
+cp -R verify "$scratch/sign_ws/verify"
+cp -R sign "$scratch/sign_ws/sign"
+cp Cargo.lock "$scratch/sign_ws/Cargo.lock"
+printf '[workspace]\nresolver = "2"\nmembers = ["verify", "sign"]\n' > "$scratch/sign_ws/Cargo.toml"
+(cd "$scratch/sign_ws/sign" && retry charon cargo --preset=aeneas --sysroot default \
+  --start-from crate::Signer::sign \
+  --start-from crate::Signer::public_key \
+  --start-from crate::Signer::shape \
+  --start-from crate::Signer::prefix \
+  --start-from crate::Signer::pre \
+  --start-from crate::Signer::input \
+  --start-from crate::Signer::randomizer \
+  --start-from crate::Signer::fors_sk \
+  --start-from crate::Signer::chain \
+  --start-from crate::Signer::wots_search \
+  --start-from crate::Shape::levels \
+  --start-from crate::Shape::s \
+  --start-from crate::Shape::arity \
+  --start-from crate::trunc \
+  --start-from crate::lane_order \
+  --start-from crate::h4 \
+  --start-from crate::auth \
+  --start-from crate::lanes::State::new \
+  --start-from crate::lanes::State::update \
+  --start-from crate::lanes::State::finish \
+  --start-from crate::lanes::State::search \
+  --start-from crate::lanes::hash4 \
+  --start-from crate::lanes::block44 \
+  --start-from crate::lanes::step \
+  --opaque 'zeroize::*' \
+  --opaque 'sha2::*' \
+  --opaque 'rayon::*' \
+  --opaque 'getrandom::*' \
+  --opaque 'b_slh_dsa_128::*' \
+  --include 'b_slh_dsa_128::Params' \
+  --opaque 'crate::lanes::compress' \
+  --opaque 'crate::lanes::compress4' \
+  --opaque 'crate::lanes::digest' \
+  --opaque 'crate::lanes::put_value' \
+  --opaque 'crate::lanes::hmac' \
+  --opaque 'crate::_::signature' \
+  --exclude 'crate::lanes::arm' \
+  --dest-file "$scratch/sign.llbc" -- --offline --lib)
+retry aeneas -backend lean -abort-on-error -no-progress-bar -split-files \
+  -subdir BSlhDsa128/Extracted/Sign -use-lean-modules false -dest "$scratch/sign_out" "$scratch/sign.llbc"
+
+python3 -I - "$scratch/sign_out/BSlhDsa128/Extracted/Sign" "$sign_digest" <<'PY'
+import re, sys
+from pathlib import Path
+out, digest = Path(sys.argv[1]), sys.argv[2]
+type_decls = re.findall(r"^(?:axiom|opaque)\s+([^\n]*(?:\n +[^\n]*)*)", (out / "TypesExternal_Template.lean").read_text(), re.M)
+type_decls = [" ".join(d.split()) for d in type_decls]
+expected_types = [
+    "getrandom.error.Error : Type",
+    "zeroize.Zeroizing (Z : Type _) : Type",
+]
+if type_decls != expected_types:
+    sys.exit(f"unexpected sign external types: {type_decls}")
+fun_decls = re.findall(r"^(?:axiom|opaque)\s+([^\n]*(?:\n +[^\n]*)*)", (out / "FunsExternal_Template.lean").read_text(), re.M)
+fun_decls = [" ".join(d.split()) for d in fun_decls]
+expected_funs = [
+    "core.array.Array.map {T : Type _} {F : Type _} {U : Type _} {N : Std.Usize} (opsfunctionFnMutFTupleTUInst : core.ops.function.FnMut F T U) : Array T N → F → Result (Array U N)",
+    "core.mem.take {T : Type _} (defaultDefaultInst : core.default.Default T) : T → Result (T × T)",
+    "core.slice.Slice.last {T : Type _} : Slice T → Result (Option T)",
+    "core.slice.Slice.rotate_right {T : Type _} : Slice T → Std.Usize → Result (Slice T)",
+    "alloc.vec.Vec.Insts.CoreDefaultDefault.default (T : Type _) : Result (alloc.vec.Vec T)",
+    "b_slh_dsa_128.hash.N : Result Std.Usize",
+    "b_slh_dsa_128.hash.PREFIX : Result Std.Usize",
+    "b_slh_dsa_128.hash.WOTS_HASH : Result Std.U8",
+    "b_slh_dsa_128.hash.WOTS_DIGEST : Result Std.U8",
+    "b_slh_dsa_128.hash.WOTS_PRF : Result Std.U8",
+    "b_slh_dsa_128.hash.FORS_PRF : Result Std.U8",
+    "b_slh_dsa_128.hash.set_adrs : Slice Std.U8 → Std.U8 → Std.U8 → Std.U64 → Result (Slice Std.U8)",
+    "b_slh_dsa_128.hash.set_b7 : Slice Std.U8 → Std.U8 → Result (Slice Std.U8)",
+    "b_slh_dsa_128.hash.set_b8 : Slice Std.U8 → Std.U32 → Result (Slice Std.U8)",
+    "b_slh_dsa_128.verify : b_slh_dsa_128.Params → Array Std.U8 32#usize → Slice Std.U8 → Slice Std.U8 → Slice Std.U8 → Result Bool",
+    "getrandom.getrandom : Slice Std.U8 → Result ((core.result.Result Unit getrandom.error.Error) × (Slice Std.U8))",
+    "zeroize.Zeroize.Blanket.zeroize {Z : Type _} (DefaultIsZeroesInst : zeroize.DefaultIsZeroes Z) : Z → Result Z",
+    "Array.Insts.ZeroizeZeroize.zeroize {Z : Type _} {N : Std.Usize} (ZeroizeInst : zeroize.Zeroize Z) : Array Z N → Result (Array Z N)",
+    "core.option.Option.Insts.ZeroizeZeroize.zeroize {Z : Type _} (ZeroizeInst : zeroize.Zeroize Z) : Option Z → Result (Option Z)",
+    "alloc.vec.Vec.Insts.ZeroizeZeroize.zeroize {Z : Type _} (ZeroizeInst : zeroize.Zeroize Z) : alloc.vec.Vec Z → Result (alloc.vec.Vec Z)",
+    "zeroize.Zeroizing.new {Z : Type _} (ZeroizeInst : zeroize.Zeroize Z) : Z → Result (zeroize.Zeroizing Z)",
+    "zeroize.Zeroizing.Insts.CoreOpsDerefDeref.deref {Z : Type _} (ZeroizeInst : zeroize.Zeroize Z) : zeroize.Zeroizing Z → Result Z",
+    "zeroize.Zeroizing.Insts.CoreOpsDerefDerefMut.deref_mut {Z : Type _} (ZeroizeInst : zeroize.Zeroize Z) : zeroize.Zeroizing Z → Result (Z × (Z → zeroize.Zeroizing Z))",
+    "lanes.compress : Array Std.U32 8#usize → Array Std.U8 64#usize → Result (Array Std.U32 8#usize)",
+    "lanes.digest : Array Std.U32 8#usize → Result (Array Std.U8 32#usize)",
+    "lanes.compress4 : Array (Array Std.U32 8#usize) 4#usize → Array (Array Std.U8 64#usize) 4#usize → Result (Array (Array Std.U32 8#usize) 4#usize)",
+    "lanes.put_value : Array Std.U8 64#usize → Array Std.U32 8#usize → Result (Array Std.U8 64#usize)",
+    "lanes.hmac : Array Std.U8 16#usize → Slice (Slice Std.U8) → Result (Array Std.U8 32#usize)",
+    "Signer.signature : Signer → Slice Std.U8 → Slice Std.U8 → Array Std.U8 16#usize → Result (core.result.Result (zeroize.Zeroizing (alloc.vec.Vec Std.U8)) SignError)",
+]
+if fun_decls != expected_funs:
+    sys.exit(f"unexpected sign external functions: {fun_decls}")
+header = ("-- Generated by proofs/scripts/extract.sh from sign/.\n"
+          f"-- sign/ sources sha256 {digest}. Do not edit: rerun the script.\n")
+for name in ["Types", "Funs"]:
+    f = out / f"{name}.lean"
+    src = f.read_text()
+    if name == "Funs":
+        needle = "\nnamespace b_slh_dsa_128_sign\n"
+        if src.count(needle) != 1:
+            sys.exit("unexpected generated sign namespace")
+        src = src.replace(needle, needle + "\nset_option linter.concreteInstances false\nvariable [BSlhDsa128.HashModel] [b_slh_dsa_128_sign.SignEnv]\n")
+    f.write_text(header + src)
+PY
+
+for name in Types Funs; do
+  if [[ $mode == --write ]]; then
+    mkdir -p "$proofs/BSlhDsa128/Extracted/Sign"
+    cp "$scratch/sign_out/BSlhDsa128/Extracted/Sign/$name.lean" "$proofs/BSlhDsa128/Extracted/Sign/$name.lean"
+  else
+    cmp "$scratch/sign_out/BSlhDsa128/Extracted/Sign/$name.lean" "$proofs/BSlhDsa128/Extracted/Sign/$name.lean"
+  fi
+done
+echo "BSlhDsa128/Extracted/Sign/Types.lean and Funs.lean ${mode#--}: sign/ sources $sign_digest"

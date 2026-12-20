@@ -44,6 +44,66 @@ example : ∀ [HashModel] (context : pinocchio.entrypoint.lazy.InstructionContex
         BSlhDsa128.verify BSlhDsa128.Sets.B_SLH_DSA_128 ix.pk ix.ctx ix.msg ix.sig = true :=
   @process_ok_iff
 
+private abbrev auditU16 : Usize := 16#usize
+
+example : ∀ [HashModel] (self : b_slh_dsa_128_sign.Signer) (rand : Array U8 auditU16)
+    (outer : U32) (ctx msg : Slice U8), ctx.length ≤ 255 →
+    b_slh_dsa_128_sign.Signer.randomizer self rand outer ctx msg ⦃ r =>
+      b_slh_dsa_128.toBytes r.val =
+        BSlhDsa128.Security.specRandomiser
+          (b_slh_dsa_128.toBytes self.sk_prf.val.val)
+          (b_slh_dsa_128.toBytes rand.val)
+          outer.val
+          (b_slh_dsa_128.toBytes ctx.val)
+          (b_slh_dsa_128.toBytes msg.val) ⦄ :=
+  @signer_randomizer_spec
+
+example : ∀ (self : b_slh_dsa_128_sign.Signer) (j : Usize) (g : U64) (pj : Slice U8),
+    j.val < 256 → pj.length + 32 < 2 ^ 61 →
+    b_slh_dsa_128_sign.Signer.wots_search self j g pj ⦃ sr =>
+      ∀ ctr : U32,
+        evalSearch sr ctr =
+          BSlhDsa128.Sha256.hash
+            (BSlhDsa128.wotsDigestInput (b_slh_dsa_128.toBytes self.seed.val) j.val g.val
+              (b_slh_dsa_128.toBytes pj.val) (BSlhDsa128.be ctr.val 4)) ⦄ :=
+  @signer_wots_search_spec
+
+example : ∀ (self : b_slh_dsa_128_sign.Signer) (g0 pos : U64), pos.val < 2 ^ 32 →
+    b_slh_dsa_128_sign.Signer.fors_sk self g0 pos ⦃ r =>
+      b_slh_dsa_128.toBytes r.val =
+        @BSlhDsa128.forsSecret ⟨BSlhDsa128.Sha256.hash⟩
+          (b_slh_dsa_128.toBytes self.seed.val)
+          (b_slh_dsa_128.toBytes self.sk_seed.val.val)
+          g0.val pos.val ⦄ :=
+  @signer_fors_sk_spec
+
+example : ∀ (self : b_slh_dsa_128_sign.Signer) (j : U8) (g : U64) (i : U8) (steps : U64),
+    steps.val < 2 ^ 32 →
+    b_slh_dsa_128_sign.Signer.chain self j g i steps ⦃ r =>
+      b_slh_dsa_128.toBytes r.val =
+        (@BSlhDsa128.chain ⟨BSlhDsa128.Sha256.hash⟩
+          (b_slh_dsa_128.toBytes self.seed.val) j.val g.val i.val
+          (@BSlhDsa128.wotsSecret ⟨BSlhDsa128.Sha256.hash⟩
+            (b_slh_dsa_128.toBytes self.seed.val)
+            (b_slh_dsa_128.toBytes self.sk_seed.val.val) j.val g.val i.val)
+          0 steps.val).val ⦄ :=
+  @signer_chain_spec
+
+example : ∀ [HashModel] [b_slh_dsa_128_sign.SignEnv]
+    (self : b_slh_dsa_128_sign.Signer) (ctx msg : Slice U8) (rand : Option (Array U8 auditU16))
+    (last : alloc.vec.Vec (Array U8 auditU16)) (root : Array U8 auditU16),
+    self.top.val.getLast? = some last → last.val[0]? = some root →
+    ∀ (sig : alloc.vec.Vec U8),
+    b_slh_dsa_128_sign.Signer.sign self ctx msg rand = .ok (core.result.Result.Ok sig) →
+    ctx.length ≤ 255 ∧
+    canonical (b_slh_dsa_128_sign.toVerifyParams self.p) = true ∧
+    BSlhDsa128.verify (toSpec (b_slh_dsa_128_sign.toVerifyParams self.p))
+      (b_slh_dsa_128.toBytes self.pk_seed.val ++ b_slh_dsa_128.toBytes root.val)
+      (b_slh_dsa_128.toBytes ctx.val)
+      (b_slh_dsa_128.toBytes msg.val)
+      (b_slh_dsa_128.toBytes sig.val) = true :=
+  @signer_sign_ok_implies_verify
+
 end BSlhDsa128.Refine
 
 open Lean Elab Command in

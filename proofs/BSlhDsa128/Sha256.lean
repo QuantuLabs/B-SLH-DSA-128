@@ -24,8 +24,13 @@ private def constants : Array UInt32 := #[
   0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]
 
+/-- Initial SHA-256 hash state (FIPS 180-4 §5.3.3). -/
+def iv : Array UInt32 := #[
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+  0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
+
 /-- The compression function on one 64-byte block. -/
-private def compress (state : Array UInt32) (block : List UInt8) : Array UInt32 := Id.run do
+def compress (state : Array UInt32) (block : List UInt8) : Array UInt32 := Id.run do
   let mut w := ((List.range 16).map fun i => UInt32.ofNat (integer ((block.drop (4 * i)).take 4))).toArray
   for i in [16:64] do
     let x := w[i - 15]!
@@ -55,18 +60,21 @@ private def compress (state : Array UInt32) (block : List UInt8) : Array UInt32 
   return (#[a, b, c, d, e, f, g, h]).mapIdx fun i x => x + state[i]!
 
 /-- Hashes the 64-byte blocks of `xs`, `n` blocks at most. -/
-private def blocks (state : Array UInt32) : Nat → List UInt8 → Array UInt32
+def blocks (state : Array UInt32) : Nat → List UInt8 → Array UInt32
   | 0, _ => state
   | _ + 1, [] => state
   | n + 1, xs => blocks (compress state (xs.take 64)) n (xs.drop 64)
+
+/-- Big-endian 32-byte digest of an 8-word SHA-256 state. -/
+def stateDigest (state : Array UInt32) : Vector UInt8 32 :=
+  Vector.ofFn fun i => UInt8.ofNat (state[i.val / 4]!.toNat / 256 ^ (3 - i.val % 4) % 256)
 
 /-- SHA-256 for inputs shorter than `2^64` bits (`2^61` bytes). On longer byte lists this total
 function encodes only the low 64 bits of the bit length. -/
 def hash (input : List UInt8) : Vector UInt8 32 :=
   let padded := input ++ [128] ++ List.replicate ((119 - input.length % 64) % 64) 0 ++ be (input.length * 8) 8
-  let state := blocks #[0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
-    0x1f83d9ab, 0x5be0cd19] (padded.length / 64) padded
-  Vector.ofFn fun i => UInt8.ofNat (state[i.val / 4]!.toNat / 256 ^ (3 - i.val % 4) % 256)
+  let state := blocks iv (padded.length / 64) padded
+  stateDigest state
 
 /-- SHA-256 of the empty byte string. -/
 theorem hash_empty :

@@ -24,9 +24,16 @@ def program_digest():
     return _crate_digest("program")
 
 
+def sign_digest():
+    """Digest for the signer extraction headers. extract.sh --check compares the full translation."""
+    return _crate_digest("sign")
+
+
 if __name__ == "__main__":
     import sys
     if len(sys.argv) == 2 and sys.argv[1] == "--program":
         print(program_digest())
+    elif len(sys.argv) == 2 and sys.argv[1] == "--sign":
+        print(sign_digest())
     else:
         print(verify_digest())
