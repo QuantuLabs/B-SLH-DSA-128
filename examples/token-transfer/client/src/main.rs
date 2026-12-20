@@ -67,7 +67,7 @@ const OPS: [&str; 11] = [
 /// Operations that succeed: the first eight.
 const TRANSFERS: usize = 8;
 /// Wallet tag of each operation.
-const TAGS: [u8; 11] = [1, 2, 3, 2, 4, 4, 4, 4, 2, 2, 4];
+const TAGS: [u8; 11] = [1, 2, 3, 2, 3, 4, 3, 3, 2, 2, 3];
 /// Transfer fee of the fee mint: 0.5 %, at most one token.
 const FEE_BPS: u64 = 50;
 const MAX_FEE: u64 = 1_000_000;
@@ -189,7 +189,7 @@ fn memo_of(op: usize) -> &'static [u8] {
 
 /// The fee the fee mint withholds from `amount`.
 fn fee_of(op: usize, amount: u64) -> u64 {
-    if op == 5 {
+    if TAGS[op] == 4 {
         (amount * FEE_BPS).div_ceil(10_000).min(MAX_FEE)
     } else {
         0
@@ -857,7 +857,7 @@ impl Env {
             let mut ix = req.ix(self, sig);
             let token = ix.accounts.iter_mut().find(|a| a.pubkey == token_of(req.op)).expect("token program");
             token.pubkey = if token.pubkey == TOKEN { TOKEN_2022 } else { TOKEN };
-            cases.push(("other_token_program", ix, if req.tag() >= 3 { &incorrect_program } else { &refused }));
+            cases.push(("other_token_program", ix, if req.tag() == 4 { &incorrect_program } else { &refused }));
         }
         if !memo_of(req.op).is_empty() {
             let mut ix = req.ix(self, sig);
@@ -1493,10 +1493,13 @@ mod tests {
         );
         assert_eq!(env.failures, 0);
         let plain_checked = signed_checked(&env, &wallet, source, destination, 1_000, 0, None);
-        let refused = env.send(&[plain_checked], &[]);
-        assert_eq!(refused.res[0].err, json!({"InstructionError": [0, "IncorrectProgramId"]}));
-        assert_eq!(env.nonce(&wallet), 0);
-        let fee_checked = signed_checked(&env, &wallet, source, destination, 1_000, 0, Some(0));
+        let accepted = env.send(&[plain_checked], &[]);
+        assert_eq!(accepted.res[0].err, Value::Null);
+        assert_eq!(env.nonce(&wallet), 1);
+        assert_eq!(env.balance(5, &destination), 1_000);
+        assert_eq!(env.balance(5, &source), 9_000);
+        let plain_checked = signed_checked(&env, &wallet, source, destination, 1_000, 1, None);
+        let fee_checked = signed_checked(&env, &wallet, source, destination, 1_000, 1, Some(0));
 
         let mut change_data = vec![26, 5];
         change_data.extend_from_slice(&10_000u16.to_le_bytes());
@@ -1518,10 +1521,13 @@ mod tests {
         clock.data[16..24].copy_from_slice(&(epoch + 2).to_le_bytes());
         svm.set_account(clock_id, clock).unwrap();
 
-        let explicit = env.send(&[fee_checked], &[]);
-        assert!(explicit.res[0].logs.iter().any(|log| log.contains("Calculated fee does not match expected fee")));
-        assert_eq!(env.nonce(&wallet), 0);
-        assert_eq!(env.balance(5, &destination), 0);
-        assert_eq!(env.balance(5, &source), 10_000);
+        for ix in [plain_checked, fee_checked] {
+            let refused = env.send(&[ix], &[]);
+            assert_ne!(refused.res[0].err, Value::Null);
+            assert!(refused.res[0].logs.iter().any(|log| log.contains("Calculated fee does not match expected fee")));
+            assert_eq!(env.nonce(&wallet), 1);
+            assert_eq!(env.balance(5, &destination), 1_000);
+            assert_eq!(env.balance(5, &source), 9_000);
+        }
     }
 }

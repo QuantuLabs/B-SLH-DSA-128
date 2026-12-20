@@ -8,9 +8,9 @@
 //! - 1 SOL: amount (u64 LE) ∥ memo ∥ signature. Accounts: state (writable), destination (writable).
 //! - 2 `Transfer`: amount ∥ memo ∥ signature. Accounts: state (writable), source (writable), destination (writable),
 //!   token program.
-//! - 3 SPL Token `TransferChecked`: amount ∥ decimals ∥ memo ∥ signature. Accounts: state (writable), source (writable), mint,
+//! - 3 SPL Token `TransferChecked`, or Token-2022 `TransferCheckedWithFee` with expected fee 0 so the destination receives exactly the amount: amount ∥ decimals ∥ memo ∥ signature. Accounts: state (writable), source (writable), mint,
 //!   destination (writable), token program.
-//! - 4 Token-2022 `TransferCheckedWithFee`, for every checked transfer with the expected fee (0 without a transfer fee): amount ∥ decimals ∥ fee (u64 LE) ∥ memo ∥ signature. Accounts as for 3.
+//! - 4 Token-2022 `TransferCheckedWithFee` with the signed fee: amount ∥ decimals ∥ fee (u64 LE) ∥ memo ∥ signature. Accounts as for 3.
 //!
 //! The token program is SPL Token or Token-2022. The memo may be empty. When it is not, the next account is the SPL Memo
 //! program, which receives the memo just before the transfer, as Token-2022 requires for a destination that requires
@@ -98,7 +98,7 @@ fn transfer(program_id: &Address, accounts: &[AccountView], tag: u8, data: &[u8]
         _ => return Err(ProgramError::NotEnoughAccountKeys),
     };
     if token.is_some_and(|t| match tag {
-        3 => t.address() != &TOKEN,
+        3 => t.address() != &TOKEN && t.address() != &TOKEN_2022,
         4 => t.address() != &TOKEN_2022,
         _ => t.address() != &TOKEN && t.address() != &TOKEN_2022,
     }) {
@@ -155,15 +155,14 @@ fn transfer(program_id: &Address, accounts: &[AccountView], tag: u8, data: &[u8]
         destination.set_lamports(destination.lamports().checked_add(amount).ok_or(ProgramError::ArithmeticOverflow)?);
         return Ok(());
     };
-    let (op, op_len) = match tag {
-        2 => ([3, 0], 1),
-        3 => ([12, 0], 1),
-        _ => ([26, 1], 2),
+    let (op, op_len, data_len) = match tag {
+        2 => ([3, 0], 1, 8),
+        3 if token.address() == &TOKEN => ([12, 0], 1, 9),
+        _ => ([26, 1], 2, 17),
     };
-    // The operation, then the fields and the bytes after them, of which the token program gets the first `fixed`.
     let mut ix_data = [0; 19];
     ix_data[..2].copy_from_slice(&op);
-    ix_data[op_len..][..17].copy_from_slice(&data[..17]);
+    ix_data[op_len..][..fixed].copy_from_slice(fields);
     let head: &[&AccountView] = match mint {
         Some(mint) => &[source, mint, destination],
         None => &[source, destination],
@@ -188,7 +187,7 @@ fn transfer(program_id: &Address, accounts: &[AccountView], tag: u8, data: &[u8]
         let i = head.len() + 1 + i;
         (views[i], metas[i]) = (a, InstructionAccount::new(a.address(), a.is_writable(), false));
     }
-    let ix = InstructionView { program_id: token.address(), accounts: &metas[..count], data: &ix_data[..op_len + fixed] };
+    let ix = InstructionView { program_id: token.address(), accounts: &metas[..count], data: &ix_data[..op_len + data_len] };
     let bump_seed = [bump];
     let seeds = [Seed::from(SEED), Seed::from(&pk), Seed::from(&bump_seed)];
     invoke_signed_with_bounds::<MAX_ACCOUNTS>(&ix, &views[..count], &[Signer::from(&seeds)])
