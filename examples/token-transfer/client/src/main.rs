@@ -1461,6 +1461,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs WALLET_ELF; scripts/sample.sh runs it"]
     fn fee_change_after_signing() {
         let elf = std::env::var("WALLET_ELF").expect("WALLET_ELF");
         let out = "/dev/null";
