@@ -1,10 +1,16 @@
 # Lean proofs
 
-`proofs/` holds a Lean 4 development about B-SLH-DSA-128 verification ([docs/SPEC.md](docs/SPEC.md)): an
-executable specification (`BSlhDsa128/Spec`), theorems about it (`BSlhDsa128/Theorems`), a security bound (`BSlhDsa128/Security`), the
-Rust verifier `verify/src` translated to Lean by Charon and Aeneas (`BSlhDsa128/Extracted`), and the proof that the
-translation computes the specification (`BSlhDsa128/Refine`, `BSlhDsa128/Loop`). The hash function is a parameter
-(`BSlhDsa128.HashModel`): every theorem holds for every hash function, except the SHA-256 examples and the security bound.
+This Lean 4 development covers B-SLH-DSA-128 verification as described in the
+[specification](docs/SPEC.md). It contains an executable specification
+(`BSlhDsa128/Spec`), its theorems (`BSlhDsa128/Theorems`) and a security bound
+(`BSlhDsa128/Security`).
+
+Charon and Aeneas translate the Rust verifier in `verify/src` to Lean
+(`BSlhDsa128/Extracted`). Refinement proofs show that the translation computes
+the specification (`BSlhDsa128/Refine`, `BSlhDsa128/Loop`).
+
+The hash function is a parameter (`BSlhDsa128.HashModel`). Every theorem holds
+for every hash function except the SHA-256 examples and the security bound.
 
 ## What is machine-checked
 
@@ -21,12 +27,13 @@ translation computes the specification (`BSlhDsa128/Refine`, `BSlhDsa128/Loop`).
 3. **Refinement** ([details](#refinement-of-the-rust-verifier)). The Rust `verify`, as translated, never
    panics and returns what `BSlhDsa128.verify` returns for its parameter set (false if not canonically encoded).
 4. **Security** ([details](#security-bound)). Where SHA-256 is a random oracle, an adversary with Q hash
-   queries and at most 2^34 signing queries (about 17.2 billion) outputs a new accepted B_SLH_DSA_128 (context,
+   queries and at most 2^34 signing queries (about 17.2 billion) outputs a new accepted B-SLH-DSA-128 (context,
    message, signature) triple with probability at most (13Q + 3441)/2^130: about 126.3 bits.
 
-`proofs/scripts/check.py` rebuilds the 54 modules from scratch with warnings as errors, refuses `sorry`,
-`axiom`, `native_decide` and similar words, and checks that the 6947 declarations, among them the 281 theorems
-it lists by name (all those cited here), depend on the axioms `propext`, `Classical.choice`, `Quot.sound` only.
+`proofs/scripts/check.py` rebuilds 54 modules with warnings as errors and rejects
+`sorry`, `axiom`, `native_decide` and related shortcuts. It checks 6947 declarations.
+The 281 listed theorems, including those cited here, depend only on `propext`,
+`Classical.choice` and `Quot.sound`.
 
 ## Refinement of the Rust verifier
 
@@ -88,10 +95,11 @@ event, averaged over the q draws, is ε(q) (`BSlhDsa128.Security.epsBin`), as pr
 The three 2^−128 terms per query are a fresh R that meets an input the adversary already asked, a query
 that hits a secret value, and a second preimage of an output of the key.
 
-| | B_SLH_DSA_128 |
+| Measure | B-SLH-DSA-128 |
 | --- | --- |
 | Signing queries q | up to 2^34 (about 17.2 billion) |
-| hashCalls, and ε(q) at most | 430, 2^−130 |
+| Hash calls per accepted verification | 430 |
+| Maximum ε(q) | 2^−130 |
 | Bound | (13Q + 3441) / 2^130 |
 | Theorem | `BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_uniform_pub_tight` |
 | Bound at Q = 2^64 queries | about 2^−62.3 |
@@ -124,19 +132,19 @@ probabilities:
 - For every valid `p`, `BSlhDsa128.Security.prob_unifDigestVec_wots_exact` proves that one WOTS+C trial succeeds with
   probability `digitSumCount p.w p.l p.T / p.w^p.l`. Kernel evaluation (`BSlhDsa128.Security.digitSumCount_16_32_136`)
   gives `1,380,068,283,921,956,377,946,093,925,910,180 / 2^128` (at least `1/2^18`, about `2^−17.91`) for
-  `B_SLH_DSA_128` (`BSlhDsa128.Security.B_SLH_DSA_128_wots_trial_exact`). Over
+  B-SLH-DSA-128 (`BSlhDsa128.Security.B_SLH_DSA_128_wots_trial_exact`). Over
   all keys at `maxWotsCtr = 2^32` (about 4.3 billion), the probability that any WOTS+C search fails is at most
-  `1/2^16348` for `B_SLH_DSA_128` (`2^35 + 2^22` keys, `BSlhDsa128.Security.B_SLH_DSA_128_wots_search_fail_le`).
+  `1/2^16348` for B-SLH-DSA-128 (`2^35 + 2^22` keys, `BSlhDsa128.Security.B_SLH_DSA_128_wots_search_fail_le`).
 - For every valid `p`, `BSlhDsa128.Security.prob_unifDigestVec_zeroOK` proves that one message-counter trial succeeds
   with probability `2^−z`. At `z = 19` and `maxMsgCtr = 2^32` (about 4.3 billion), one message-counter search
   fails with probability at most `1/2^8192` (`BSlhDsa128.Security.B_SLH_DSA_128_msg_ctr_one_fail_le`); across the whole game (single-pass refusal at `outer = 0`), a
-  message-counter search fails with probability at most `Q/2^128 + 1/2^8158` for `B_SLH_DSA_128` at `q ≤ 2^34`
+  message-counter search fails with probability at most `Q/2^128 + 1/2^8158` for B-SLH-DSA-128 at `q ≤ 2^34`
   (about 17.2 billion, `BSlhDsa128.Security.B_SLH_DSA_128_msg_search_fail_le`).
 - In the full specification game `BSlhDsa128.Security.sufCmaGameUniformPubFull`, the following bounds use the
   signing cap above and both search limits set to 2^32 (about 4.3 billion attempts per search).
   - A win or any failed search (`Pr[win ∨ anySearchFailed]`) has probability at most
-    `(13Q + 3441)/2^130 + 1/2^8157` for `B_SLH_DSA_128` (`BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_uniform_pub_or_fail_tight`).
-  - Explicit sum form (`Pr[win] + Pr[anySearchFailed]`): at most `(17Q + 3441)/2^130 + 1/2^8157` for `B_SLH_DSA_128`
+    `(13Q + 3441)/2^130 + 1/2^8157` for B-SLH-DSA-128 (`BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_uniform_pub_or_fail_tight`).
+  - Explicit sum form (`Pr[win] + Pr[anySearchFailed]`): at most `(17Q + 3441)/2^130 + 1/2^8157` for B-SLH-DSA-128
     (`BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_uniform_pub_add_any_fail`), and for WOTS+C search failure alone,
     `BSlhDsa128.Security.B_SLH_DSA_128_suf_cma_uniform_pub_add_wots_fail` (`+ 1/2^16348`).
 - With both limits set to 2^32, one signing query, at most 255 context bytes and no hash queries,
@@ -147,7 +155,7 @@ probabilities:
 is the same game as `BSlhDsa128.Security.sufCmaGameUniformPub`, except that its win check runs the translated Rust
 verifier `b_slh_dsa_128.verify` with `b_slh_dsa_128.sets.B_SLH_DSA_128` on the game's
 realised oracle. The gate pins the type of `BSlhDsa128.Refine.B_SLH_DSA_128_rust_suf_cma_uniform_pub_tight`. For a 16-byte seed and each search limit at most
-2^32, it bounds the win probability for every adversary by (13Q + 3441)/2^130 for B_SLH_DSA_128 at
+2^32, it bounds the win probability for every adversary by (13Q + 3441)/2^130 for B-SLH-DSA-128 at
 q ≤ 2^34 (about 17.2 billion).
 
 The gate also pins `BSlhDsa128.Refine.sufCmaGameUniformPubRust_eq`. For a 16-byte seed and the production

@@ -18,7 +18,7 @@ covered by the security claim.
 | SHA-256 calls per verification | 430 | About 2,100 | About 80% fewer |
 | Compute units per verification | 55,644 | 334,000 to 544,000 | 83% to 90% fewer |
 | Transactions | 1 | 3 to 12 | 67% to 92% fewer |
-| Signing operations per key | 2^34 | 2^64 | Reduced by a factor of 2^30 |
+| Signing operations per key | 2^34 (about 17.2 billion) | 2^64 (about 18 billion billion) | Reduced by a factor of 2^30 |
 | Best known attack (SHA-256 evaluations) | 2^127.8 | 2^127.97 | About 11% less work |
 | Standardization | Independent scheme | FIPS 205 | Separate key and signature formats |
 
@@ -83,8 +83,9 @@ Invalid signatures can fail earlier.
   for a counter that makes 19 digest bits zero, reducing the forest to eight trees of height 15.
 - **WOTS+C** is a one-time signature made of hash chains. The signer searches for a counter
   that leaves exactly 136 steps across 32 base-16 chains for the verifier. This removes the
-  checksum chains. For each FORS tree and the lower hypertree layer, the next key signs the
-  root’s two children directly, saving the hash that would produce the root.
+  checksum chains.
+- **Folded tree tops** let the next key sign a FORS tree’s or lower hypertree layer’s
+  two root children directly, saving the hash that would produce the root.
 - **Parameter binding** ties the public seed to every scheme parameter. The resulting 16-byte
   seed, a 12-byte address identifying the hash operation and the payload form the
   [hash input](docs/SPEC.md#hashing), omitting the 64-byte padding block.
@@ -149,14 +150,20 @@ how much of a block’s capacity a transaction consumes, including execution and
 
 ### Estimated capacity for independent accounts
 
-| Transfer | Block limit (million cost units) | Transaction (bytes) | Compute units | Cost units | Transfers per block | Transfers per second at 200 ms | Transfers per second at 217 ms |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| SOL | 50 | 3,949 | 56,039 | 58,600 | 853 | 4,265 | 3,931 |
-| SPL Token Transfer | 50 | 4,015 | 57,491 | 60,376 | 828 | 4,140 | 3,816 |
-| SPL Token TransferChecked | 50 | 4,049 | 57,617 | 60,502 | 826 | 4,130 | 3,806 |
-| SOL | 100 | 3,949 | 56,039 | 58,600 | 1,706 | 8,530 | 7,862 |
-| SPL Token Transfer | 100 | 4,015 | 57,491 | 60,376 | 1,656 | 8,280 | 7,631 |
-| SPL Token TransferChecked | 100 | 4,049 | 57,617 | 60,502 | 1,652 | 8,260 | 7,613 |
+| Transfer kind | Transaction (bytes) | Compute units | Cost units |
+| --- | ---: | ---: | ---: |
+| SOL | 3,949 | 56,039 | 58,600 |
+| SPL Token Transfer | 4,015 | 57,491 | 60,376 |
+| SPL Token TransferChecked | 4,049 | 57,617 | 60,502 |
+
+| Transfer kind | Block limit (million cost units) | Transfers per block | Transfers per second at 200 ms | Transfers per second at 217 ms |
+| --- | ---: | ---: | ---: | ---: |
+| SOL | 50 | 853 | 4,265 | 3,931 |
+| SPL Token Transfer | 50 | 828 | 4,140 | 3,816 |
+| SPL Token TransferChecked | 50 | 826 | 4,130 | 3,806 |
+| SOL | 100 | 1,706 | 8,530 | 7,862 |
+| SPL Token Transfer | 100 | 1,656 | 8,280 | 7,631 |
+| SPL Token TransferChecked | 100 | 1,652 | 8,260 | 7,613 |
 
 - [Local measurements](examples/token-transfer/localnet.jsonl) cover eight transfers of each
   kind on Agave 4.5.0-rc.1. The table uses median compute and cost units. Every LiteSVM replay
@@ -286,7 +293,7 @@ python3 -I scripts/ref_verify.py vectors/vectors.jsonl
 ```
 
 The independent Python verifier uses only the standard library. In the recorded run it
-accepted six vectors with the expected hash counts and rejected 1,160 changed inputs.
+accepted five vectors with the expected hash counts and rejected 872 changed inputs.
 The first command below regenerates the vector file.
 
 ```sh
