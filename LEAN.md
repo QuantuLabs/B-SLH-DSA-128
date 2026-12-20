@@ -246,7 +246,7 @@ ends with:
 
 The check compares both `Fv/Extracted` header digests with the current verifier sources and compares
 `Fv/Spec/Sets.lean` with the rendering of `verify/src/sets.rs`. It checks this page's backticked
-qualified names and the five run totals shown above.
+names in the `Fv` and `slh_dsa_fv` namespaces and the five run totals shown above.
 
 `Fv/Security/Statements.lean` pins the 11 definitions and 35 theorem types restated there by definitional
 equality. The Aeneas-dependent check in `scripts/Audit.lean.in` pins the three Rust theorem types named
