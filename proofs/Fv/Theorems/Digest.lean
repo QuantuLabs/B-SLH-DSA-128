@@ -3,14 +3,14 @@ import Fv.Theorems.Adrs
 /-! # Digest inputs
 
 The hash inputs are parsed unambiguously. Inputs of two roles differ in their type byte. The WOTS+C digest
-input `PK.seed ∥ ADRS(5) ∥ P_j ∥ counter` determines its key, the signed value and the counter, whatever the
+input `PK.seed′ ∥ ADRS(5) ∥ P_j ∥ counter` determines its key, the signed value and the counter, whatever the
 length of the signed value (the counter is the last 4 bytes). The message digest input
-`PK.seed ∥ ADRS(6) ∥ R ∥ PK.root ∥ 0x00 ∥ len(ctx) ∥ ctx ∥ M ∥ ctr` determines every field: the length byte
+`PK.seed′ ∥ ADRS(6) ∥ R ∥ PK.root ∥ 0x00 ∥ len(ctx) ∥ ctx ∥ M ∥ ctr` determines every field: the length byte
 fixes where `ctx` ends and the counter is the last 4 bytes. -/
 
 namespace Fv
 
-/-- A hash input determines its `PK.seed` (of a given length), its address and its payload. -/
+/-- A hash input determines its seed (of a given length), its encoded address and its payload. -/
 theorem tweakInput_inj' {seed seed' payload payload' : Bytes} {a b : Adrs} (hs : seed.length = seed'.length)
     (h : tweakInput seed a payload = tweakInput seed' b payload') :
     seed = seed' ∧ a.encode = b.encode ∧ payload = payload' := by
@@ -57,8 +57,8 @@ private theorem ofNat_inj {x y : Nat} (hx : x < 256) (hy : y < 256) (h : UInt8.o
   rw [UInt8.toNat_ofNat', UInt8.toNat_ofNat'] at this
   omega
 
-/-- The message digest input determines `PK.seed`, `R`, `PK.root`, the context, the message and the counter,
-for 16-byte `PK.seed`, `R` and `PK.root`, contexts of at most 255 bytes and 4-byte counters. -/
+/-- The message digest input determines `PK.seed′`, `R`, `PK.root`, the context, the message and the counter,
+for 16-byte `PK.seed′`, `R` and `PK.root`, contexts of at most 255 bytes and 4-byte counters. -/
 theorem msgInput_inj {seed root r ctx msg ctr seed' root' r' ctx' msg' ctr' : Bytes}
     (hs : seed.length = 16) (hs' : seed'.length = 16) (hroot : root.length = 16) (hroot' : root'.length = 16)
     (hr : r.length = 16) (hr' : r'.length = 16) (hx : ctx.length ≤ 255) (hx' : ctx'.length ≤ 255)

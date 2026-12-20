@@ -17,8 +17,8 @@ namespace Fv.Refine
 
 /-! ### Pure chain and buffer helpers -/
 
-/-- The 27-byte invariant of each 76-byte half of `uv` before `set_b7`: bytes `0..23` hold
-`PK.seed′ ∥ ADRS(WOTS_HASH, j, g)` and bytes `24..27` are zero (`be 0 3`). -/
+/-- Before `set_b7`, each 76-byte half of `uv` holds `PK.seed′`, type, layer and key index in bytes
+0..23 and zeros in bytes 24..27. Byte 23 is the chain index. -/
 def wotsHalfPre (buf seed : Bytes) (j g : Nat) : Prop :=
   buf.take 23 = seed ++ be 0 1 ++ be j 1 ++ be g 5 ∧ Fv.slice buf 24 3 = be 0 3
 
@@ -314,8 +314,8 @@ private theorem chain_w16_ite_even [HashModel] (seed : Bytes) (j g : Nat) (i : U
     rw [heq, Nat.sub_self, chain_val_zero]
     exact ⟨hu', hv', hval⟩
 
-/-- `chain_w16` never panics for `c < 15`, preserves the 27-byte WOTS prefix of both halves of `uv`, and
-writes `(Fv.chain seed j g i src c (15 - c)).val` into `dst[0..16]`. -/
+/-- `chain_w16` never panics for `c < 15`, preserves the first 23 bytes and zeros at offsets 24–26
+in both halves of `uv`, and writes `(Fv.chain seed j g i src c (15 - c)).val` into `dst[0..16]`. -/
 theorem chain_w16_spec [HashModel] (seed : Bytes) (j g : Nat) (hseed : seed.length = 16)
     (uv : Array U8 152#usize) (src : Array U8 16#usize) (dst : Array U8 32#usize) (i : U8) (c : U64)
     (hc : c.val < 15) (hx : wotsHalfPre (halfX uv) seed j g) (hy : wotsHalfPre (halfY uv) seed j g) :
@@ -562,8 +562,8 @@ theorem chain_into_loop_spec [HashModel] (seed : Bytes) (j g i : Nat) (x : Bytes
   · exact ⟨hcp, hpl, hu, hv, hcur⟩
 
 /-- `chain_into` never panics for any valid WOTS chain (`c ≤ w1`, odd `w1 < 256`, `i < 256`), preserves
-the 27-byte prefix of `uv` and `dst[0..do_off]`, and writes `(Fv.chain seed j g i src[so..so+16] c (w1 - c)).val`
-into `dst[do_off..do_off+16]`. -/
+the first 23 bytes and zeros at offsets 24–26 in both halves of `uv` and the prefix `dst[0..do_off]`,
+and writes `(Fv.chain seed j g i src[so..so+16] c (w1 - c)).val` into `dst[do_off..do_off+16]`. -/
 theorem chain_into_spec [HashModel] (seed : Bytes) (j g : Nat) (hseed : seed.length = 16)
     (uv : Array U8 152#usize) (src : Slice U8) (so i : Usize) (c w1 : U64)
     (dst : Slice U8) (do_off : Usize)

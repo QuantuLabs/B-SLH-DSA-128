@@ -60,7 +60,8 @@ private def blocks (state : Array UInt32) : Nat → List UInt8 → Array UInt32
   | _ + 1, [] => state
   | n + 1, xs => blocks (compress state (xs.take 64)) n (xs.drop 64)
 
-/-- SHA-256, with the output length fixed by its type. -/
+/-- SHA-256 for inputs shorter than `2^64` bits (`2^61` bytes). On longer byte lists this total
+function encodes only the low 64 bits of the bit length. -/
 def hash (input : List UInt8) : Vector UInt8 32 :=
   let padded := input ++ [128] ++ List.replicate ((119 - input.length % 64) % 64) 0 ++ be (input.length * 8) 8
   let state := blocks #[0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,

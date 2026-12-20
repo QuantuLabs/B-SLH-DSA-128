@@ -459,7 +459,8 @@ theorem sufCmaGameRealMsgCtrWithRej_faithful_complete {p : Params} (hv : p.Valid
 /-- **In-game completeness and oracle faithfulness for `sufCmaGameUniformPub`**:
 with probability `1` in `sufCmaGameUniformPubFull`, whenever key generation succeeds (`some`),
 there is one total `HashModel` agreeing with the entire key, all counter searches, and all lazy
-oracle answers under which every signer answer matches `Fv.sign` and is accepted by `Fv.verify`. -/
+oracle answers under which every returned signature matches `Fv.sign` and is accepted by `Fv.verify`.
+This specification allows arbitrary message lengths. Rust slices require `msg.length ≤ Usize.max`. -/
 theorem sufCmaGameUniformPub_faithful_complete {p : Params} (hv : p.Valid) {seed : Bytes}
     (hseed : seed.length = 16) {maxWotsCtr : Nat} (hmaxW : maxWotsCtr ≤ 2 ^ 32)
     (maxMsgCtr Q q : Nat) (A : Bytes → Adv Q q) :
@@ -1087,7 +1088,8 @@ private theorem replayAdv_uniformPub_verifies_pos {p : Params} (hv : p.Valid)
   exact mul_pos_nnq (nnqPow_pos (prob_searchWotsCtr_some_pos hv0 [] 0 0 [] hmaxW1 []) _)
     (prob_sampleCtrTrace_some_pos hv hmaxM1)
 
-/-- For `B34_37C`, `replayAdv ctx msg` (`ctx.length ≤ 255`) receives an accepting signature in
+/-- For `B34_37C`, `replayAdv ctx msg` makes one signing query with `ctx.length ≤ 255` and no hash
+queries. It receives a signature accepted by `Fv.verify` in
 `sufCmaGameUniformPubFull` with strictly positive probability whenever `1 ≤ maxWotsCtr, maxMsgCtr ≤ 2^32`. -/
 theorem B34_37C_replayAdv_uniformPub_verifies_pos {seed : Bytes} (hseed : seed.length = 16)
     {maxWotsCtr maxMsgCtr : Nat} (hmaxW1 : 1 ≤ maxWotsCtr) (hmaxW : maxWotsCtr ≤ 2 ^ 32)
@@ -1101,7 +1103,8 @@ theorem B34_37C_replayAdv_uniformPub_verifies_pos {seed : Bytes} (hseed : seed.l
   replayAdv_uniformPub_verifies_pos ((Params.valid_iff B34_37C).mp (by decide))
     (v0 := validWotsDigest32) (by decide) hseed hmaxW1 hmaxW hmaxM1 hmaxM hctx
 
-/-- For `B32_37`, `replayAdv ctx msg` (`ctx.length ≤ 255`) receives an accepting signature in
+/-- For `B32_37`, `replayAdv ctx msg` makes one signing query with `ctx.length ≤ 255` and no hash
+queries. It receives a signature accepted by `Fv.verify` in
 `sufCmaGameUniformPubFull` with strictly positive probability whenever `1 ≤ maxWotsCtr, maxMsgCtr ≤ 2^32`. -/
 theorem B32_37_replayAdv_uniformPub_verifies_pos {seed : Bytes} (hseed : seed.length = 16)
     {maxWotsCtr maxMsgCtr : Nat} (hmaxW1 : 1 ≤ maxWotsCtr) (hmaxW : maxWotsCtr ≤ 2 ^ 32)

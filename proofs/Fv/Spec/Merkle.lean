@@ -12,7 +12,7 @@ namespace Fv
 
 variable [HashModel]
 
-/-- `Trunc16(SHA-256(PK.seed ∥ ADRS ∥ payload))`. -/
+/-- `Trunc16(SHA-256(seed ∥ ADRS ∥ payload))`. -/
 def th (seed : Bytes) (a : Adrs) (payload : Bytes) : Traced Bytes := do
   let dg ← hash (tweakInput seed a payload)
   pure (dg.take 16)

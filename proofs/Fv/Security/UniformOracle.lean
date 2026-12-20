@@ -446,8 +446,9 @@ def lookupCache (cache : List (Bytes × Bytes × Option SigParts)) (ctx msg : By
 def hasMsgHitInTbl (seed' root ctx msg r : Bytes) (tbl : List (Bytes × Vector UInt8 32)) : Bool :=
   tbl.any fun kv => isMsgInputFor seed' root ctx msg kv.1 && slice kv.1 28 16 == r
 
-/-- Real execution of the adversary with the real bounded message-digest counter search `0 .. maxCtr − 1`
-(drawing only unconditioned `unifDigestVec` and `unifSecret`, never `unifValidDigest`). -/
+/-- Real execution with bounded message-counter search `0 .. maxCtr − 1` and unconditioned draws.
+Each signing query uses one unit of budget. Contexts over 255 bytes are refused, messages have
+arbitrary length, and a cached answer requires no new draw. -/
 def runAdvRealMsgCtr (p : Params) (seed skSeed : Bytes) (Y_pub Y_sec : Adrs → Vector UInt8 32)
     (wctr : Nat → Nat → Bytes → Bytes) (maxCtr : Nat) :
     ∀ {Q q : Nat}, Adv Q q →

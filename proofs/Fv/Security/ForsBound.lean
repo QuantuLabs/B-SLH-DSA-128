@@ -9,22 +9,22 @@ opened in tree `i` at hypertree leaf `idx` — is exact:
 
     Σ_{ℓ < 2^h} 2^(−h) · (∏_{i < k} |S_{ℓ, i}| / 2^a) · 2^(−z).
 
-Averaged uniformly over all `(2^(k·a + h))^q` transcripts of `q` independent uniform signatures, this
-fraction equals the exact Binomial formula:
+Averaged over `q` independent uniform draws of a leaf and its `k` FORS indices, this fraction equals
+the exact Binomial formula:
 
     epsBin(q, h, a, k, z) = 2^(−z) · Σ_{g = 0}^q C(q, g) · (2^(−h))^g · (1 − 2^(−h))^(q − g)
                                      · (1 − (1 − 2^(−a))^g)^k.
 
-The Poisson approximation of `docs/SECURITY.md` and `scripts/params.py` is NOT a universal upper bound on
-`epsBin` (proved by the counterexample `q = 2, h = 1, a = 1, k = 1, z = 0`, where `epsBin = 7/16 > 19/48 >
-1 − e^(−1/2) = epsPois`). Instead, we prove an unconditional, exact algebraic upper bound via Stirling
-numbers of the second kind `S(k, j)` (the Touchard polynomial `E_{Z ~ Pois(q/2^h)}[Z^k]`):
+For `q = 2, h = a = k = 1, z = 0`, Lean proves `epsBin = 7/16 > 19/48`. The alternating series gives
+`1 − e^(−1/2) < 19/48` outside Lean, so the Poisson approximation can underestimate `epsBin`.
+An unconditional algebraic upper bound uses Stirling numbers of the second kind `S(k, j)` and the
+Touchard polynomial `E_{Z ~ Pois(q/2^h)}[Z^k]`:
 
     epsBin(q, h, a, k, z) ≤ epsTouchard(q, h, a, k, z)
                           = 2^(−z − k·a) · Σ_{j = 0}^k S(k, j) · (q / 2^h)^j.
 
-This bound holds for all parameters with no side conditions, agrees within 0.0007 bits on both
-production parameter sets of `verify/src/sets.rs`, and is decidable in the Lean kernel. -/
+The bound holds for all parameters and is decidable in the Lean kernel. It agrees with the binomial
+calculation within 0.0007 bits for both production sets at their respective signing budgets. -/
 
 namespace Fv
 namespace Security
@@ -619,7 +619,7 @@ theorem natProd_natSum_eq_sumTuple (T : Nat) (F : Nat → Nat → Nat) : ∀ k :
 def trOpened (tr : List (Nat × (Nat → Nat))) (ℓ i x : Nat) : Bool :=
   tr.any fun e => e.1 == ℓ && e.2 i == x
 
-/-- Sum `f` over all `(M * T ^ k) ^ q` uniform independent transcripts of length `q`. -/
+/-- Sum `f` over transcripts of `q` independent uniform draws of a leaf and `k` FORS indices. -/
 def sumTranscripts (M T k : Nat) : (q : Nat) → (List (Nat × (Nat → Nat)) → Nat) → Nat
   | 0, f => f []
   | q + 1, f => natSum M fun ℓ => sumTuple T k fun xs =>
@@ -1078,8 +1078,8 @@ theorem fors_avg_binomial_nat (M T k q : Nat) (hM : 1 ≤ M) (hT : 1 ≤ T) :
   rw [natSum_congr hleaf_eq, natSum_const, Nat.mul_assoc]
 
 /-- **Exact Binomial average theorem** in `NNQ`:
-averaged uniformly over all `(2^(k·a + h))^q` transcripts of `q` independent uniform signatures,
-the fixed-transcript hit probability equals `epsBin q p.h p.a p.k p.z`. -/
+averaged over `q` independent uniform index tuples, the fixed-transcript hit probability equals
+`epsBin q p.h p.a p.k p.z`. The bound uses the full signing budget even when requests repeat. -/
 theorem fors_avg_binomial (p : Params) (q : Nat) :
     ofFrac (sumTranscripts (2 ^ p.h) (2 ^ p.a) p.k q (fun tr => hitCount (2 ^ p.h) (2 ^ p.a) p.k (trOpened tr)))
         ((2 ^ p.h * (2 ^ p.a) ^ p.k) ^ q * 2 ^ (p.k * p.a + p.h + p.z))
@@ -1257,10 +1257,8 @@ theorem epsTouchard_mono {q1 q2 h a k z : Nat} (hq : q1 ≤ q2) :
 
 /-! ## Part 2D: Poisson is not a universal upper bound on the Binomial average -/
 
-/-- Counterexample showing the Poisson approximation of `docs/SECURITY.md` and `scripts/params.py` is
-NOT a universal upper bound on the exact Binomial average `epsBin`:
-for `q = 2, h = 1, a = 1, k = 1, z = 0`, `epsBin = 7/16 = 0.4375`, while
-`epsPois = 1 − e^(−1/2) < 1/2 − 1/8 + 1/48 = 19/48 = 0.39583… < 7/16`. -/
+/-- The rational comparison `epsBin 2 1 1 1 0 = 7/16 > 19/48`. The separate alternating-series
+argument outside Lean gives `epsPois = 1 − e^(−1/2) < 1/2 − 1/8 + 1/48 = 19/48`. -/
 theorem epsBin_gt_poisson_example :
     epsBin 2 1 1 1 0 = ofFrac 7 16 (by decide) ∧
     ofFrac 19 48 (by decide) < epsBin 2 1 1 1 0 := by

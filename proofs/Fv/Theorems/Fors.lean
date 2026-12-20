@@ -79,7 +79,7 @@ theorem ForsPart.eq_of {f g : ForsPart} (h1 : f.sk = g.sk) (h2 : f.path = g.path
   simp only at h1 h2
   rw [h1, h2]
 
-/-- With `2·fq < a`, the FORS path has the `16·(a + fq)` bytes of the levels below the top and 16 more. -/
+/-- With `2·fq < a`, the FORS path has `16·(a − 1 + fq)` bytes below the top and 16 more at the top. -/
 theorem fors_pathLen {p : Params} (hfq : 2 * p.fq + 1 ≤ p.a) :
     pathLen (sched p.a p.fq) = pathLen (sched (p.a - 1) p.fq) + 16 := by
   rw [pathLen_sched _ _ (by omega), pathLen_sched _ _ (by omega)]

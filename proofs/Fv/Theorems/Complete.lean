@@ -180,7 +180,10 @@ theorem signFors_wf (p : Params) (seed skSeed : Bytes) (g0 : Nat) (dg : Bytes) :
 theorem signLayers_length (p : Params) (seed skSeed : Bytes) (wctr : Nat → Nat → Bytes → Bytes) (idx : Nat) :
     ∀ (ts : List (Nat × Nat)) (j s : Nat) (P : Bytes), (signLayers p seed skSeed wctr idx j s ts P).length = ts.length
   | [], _, _, _ => rfl
-  | _ :: ts, j, s, P => by simp [signLayers, signLayers_length p seed skSeed wctr idx ts]
+  | [_], _, _, _ => rfl
+  | _ :: t :: ts, j, s, P => by
+    rw [signLayers, List.length_cons, List.length_cons]
+    exact congrArg Nat.succ (signLayers_length p seed skSeed wctr idx (t :: ts) _ _ _)
 
 theorem signLayers_wf (p : Params) (seed skSeed : Bytes) (wctr : Nat → Nat → Bytes → Bytes) (idx : Nat)
     (hwctr : ∀ j g P, (wctr j g P).length = 4)
@@ -191,9 +194,11 @@ theorem signLayers_wf (p : Params) (seed skSeed : Bytes) (wctr : Nat → Nat →
   | (hj, qj) :: ts, j, s, P => by
     obtain ⟨cs, hcs⟩ := Option.isSome_iff_exists.mp (hdig j (idx / 2 ^ s) P)
     simp only [signLayers, List.zip_cons_cons, List.mem_cons, forall_eq_or_imp, hcs, Option.getD_some]
-    exact ⟨⟨hwctr .., by rw [wotsSigValues_length, digits_length hcs],
-      authPath_length seed _ (fun m => wotsPublic_length p seed skSeed j _) _ _ _⟩,
-      signLayers_wf p seed skSeed wctr idx hwctr hdig ts (j + 1) (s + hj) _⟩
+    refine ⟨⟨hwctr .., by rw [wotsSigValues_length, digits_length hcs],
+      authPath_length seed _ (fun m => wotsPublic_length p seed skSeed j _) _ _ _⟩, ?_⟩
+    cases ts with
+    | nil => simp
+    | cons t ts => exact signLayers_wf p seed skSeed wctr idx hwctr hdig (t :: ts) (j + 1) (s + hj) _
 
 /-- The honest value signed at layer `j` along the path of leaf `idx`: `P_0 = forsMsg`, and
 `P_{j+1} = treeTop` of tree `g_{j+1}` at layer `j`. -/

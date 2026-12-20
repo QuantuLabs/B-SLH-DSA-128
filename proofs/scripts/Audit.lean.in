@@ -6,6 +6,35 @@ uninterpreted constant, it is kernel-checked and has no implementation override 
 `Classical.choice` and `Quot.sound` only.
 `audit_listed` checks that each given name is a theorem of one of the given modules. -/
 
+namespace Fv.Refine
+
+open Aeneas Aeneas.Std Result WP
+open Fv.Security Fv.Security.NNQ Fv.Security.Dist
+
+example : ∀ {p : Params}, p.Valid → ∀ {rustSet : Result slh_dsa_fv.Params},
+    (rustSet ⦃ rp => canonical rp = true ∧ toSpec rp = p ⦄) → p.sigLen ≤ Usize.max →
+    ∀ {seed : Bytes}, seed.length = 16 → ∀ (maxWotsCtr maxMsgCtr Q q : Nat) (A : Bytes → Adv Q q),
+    (∀ pk, AdvMsgFitsUsize (A pk)) →
+    prob (sufCmaGameUniformPubRust p rustSet seed maxWotsCtr maxMsgCtr Q q A) (· = true) =
+      prob (sufCmaGameUniformPub p seed maxWotsCtr maxMsgCtr Q q A) (· = true) :=
+  @sufCmaGameUniformPubRust_eq
+
+example : ∀ {seed : Bytes}, seed.length = 16 → ∀ {maxWotsCtr maxMsgCtr Q q : Nat},
+    maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 → q ≤ 2 ^ 34 → ∀ (A : Bytes → Adv Q q),
+    prob (sufCmaGameUniformPubRust Fv.Sets.B34_37C slh_dsa_fv.sets.B34_37C
+        seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
+      ofFrac (13 * Q + 3441) (2 ^ 130) (Nat.two_pow_pos 130) :=
+  @B34_37C_rust_suf_cma_uniform_pub_tight
+
+example : ∀ {seed : Bytes}, seed.length = 16 → ∀ {maxWotsCtr maxMsgCtr Q q : Nat},
+    maxWotsCtr ≤ 2 ^ 32 → maxMsgCtr ≤ 2 ^ 32 → q ≤ 2 ^ 32 → ∀ (A : Bytes → Adv Q q),
+    prob (sufCmaGameUniformPubRust Fv.Sets.B32_37 slh_dsa_fv.sets.B32_37
+        seed maxWotsCtr maxMsgCtr Q q A) (· = true) ≤
+      ofFrac (13 * Q + 3409) (2 ^ 130) (Nat.two_pow_pos 130) :=
+  @B32_37_rust_suf_cma_uniform_pub_tight
+
+end Fv.Refine
+
 open Lean Elab Command in
 elab "audit_owned " mods:str : command => do
   let env ← getEnv

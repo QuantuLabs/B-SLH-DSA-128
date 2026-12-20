@@ -3,9 +3,9 @@ import Fv.Theorems.Basic
 
 /-! # Loop-shaped specification: buffers and the hash primitive
 
-The verifier keeps every tweaked-hash input in a fixed buffer: `PK.seed` in bytes 0..16, `ADRS` in bytes
-16..28 (`PREFIX = 28`), the payload from byte 28 on, and room after it for a 32-byte hash output. The
-functions here are those buffer operations on byte strings: `writeAt` (a write that keeps the length),
+The logical input to a WOTS or tree hash has `PK.seed′` in bytes 0..16, `ADRS` in bytes 16..28
+(`PREFIX = 28`) and the payload from byte 28 on. The parts may come from separate slices. The
+functions here model buffer operations on byte strings: `writeAt` (a write that keeps the length),
 `setB7`/`setB8` (the ADRS writers, proved equal to the extracted ones in `Fv.Refine.Adrs`), `put` (the
 16-byte copy) and `hashTo`, the one hash primitive of the loops.
 

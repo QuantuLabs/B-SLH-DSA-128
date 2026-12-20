@@ -14,9 +14,10 @@ translation computes the specification (`Fv/Refine`, `Fv/Loop`). The hash functi
    states, and rejects 14,188 mutations of them: a bit flipped in each signature byte, each parameter field
    changed by one, a longer message, another or a 256-byte context, a changed first or last key byte, a
    shorter or longer signature.
-2. **Structure** ([table](#specification-theorems)). Hash inputs never repeat within a key; parsing
-   inverts serialising; an accepting verification makes exactly `hashCalls` hash calls; the specified
-   signer is complete; chains, trees, FORS openings and the parameter binding bind their values.
+2. **Structure** ([table](#specification-theorems)). For a fixed seed and valid parameter set, distinct
+   in-domain (address, payload) pairs give distinct hash inputs. Parsing inverts serialising. An accepting
+   verification makes exactly `hashCalls` hash calls. The specified signer is complete, and chains, trees,
+   FORS openings and the parameter binding bind their values.
 3. **Refinement** ([details](#refinement-of-the-rust-verifier)). The Rust `verify`, as translated, never
    panics and returns what `Fv.verify` returns for its parameter set (false if not canonically encoded).
 4. **Security** ([details](#security-bound)). Where SHA-256 is a random oracle, an adversary with Q hash
@@ -25,7 +26,7 @@ translation computes the specification (`Fv/Refine`, `Fv/Loop`). The hash functi
    same form, at 2^32 signing queries (about 4.3 billion).
 
 `proofs/scripts/check.py` rebuilds the 54 modules from scratch with warnings as errors, refuses `sorry`,
-`axiom`, `native_decide` and similar words, and checks that the 6995 declarations, among them the 318 theorems
+`axiom`, `native_decide` and similar words, and checks that the 7004 declarations, among them the 318 theorems
 it lists by name (all those cited here), depend on the axioms `propext`, `Classical.choice`, `Quot.sound` only.
 
 ## Refinement of the Rust verifier
@@ -77,15 +78,16 @@ The game `Fv.Security.sufCmaGameUniformPub` (`proofs/Fv/Security/UniformOracle.l
    signer never returned that triple.
 5. If a WOTS+C search finds no counter below `maxWotsCtr`, the game ends and the adversary loses.
 
-`Fv.Security.rom_suf_cma_security_uniform_pub`: for every valid p, 16-byte PK.seed, `maxWotsCtr` and
-`maxMsgCtr` up to 2^32, and every adversary,
+For every valid p, 16-byte PK.seed and adversary, `Fv.Security.rom_suf_cma_security_uniform_pub`
+bounds the win probability when `maxWotsCtr` and `maxMsgCtr` are each at most 2^32.
 
     Pr[win] ≤ (3Q + 2·hashCalls) / 2^128 + (Q + 1) · ε(q)
 
-where `hashCalls` is the number of hash calls of a verification and ε(q) is `Fv.Security.epsBin`, the ε(q)
-of SPEC "Security", which `Fv.Security.fors_avg_binomial` proves to be the exact average probability of the
-FORS+C event over uniform transcripts. The three 2^−128 terms per query are a fresh R that meets an input
-the adversary already asked, a query that hits a secret value, and a second preimage of an output of the key.
+Here `hashCalls` counts the hash calls of an accepting verification. `Fv.Security.fors_avg_binomial`
+identifies ε(q) (`Fv.Security.epsBin`) as the average FORS+C event probability over q independent uniform
+draws of a leaf and its FORS indices. The bound uses the full signing allowance q even if requests repeat.
+The three 2^−128 terms per query are a fresh R that meets an input the adversary already asked, a query
+that hits a secret value, and a second preimage of an output of the key.
 
 | | B34_37C | B32_37 |
 | --- | --- | --- |
@@ -95,22 +97,26 @@ the adversary already asked, a query that hits a secret value, and a second prei
 | Theorem | `Fv.Security.B34_37C_suf_cma_uniform_pub_tight` | `Fv.Security.B32_37_suf_cma_uniform_pub_tight` |
 | Bound at Q = 2^64 queries | about 2^−62.3 | about 2^−62.3 |
 
-13/2^130 is 2^−126.30: past a few hundred queries the bound is about Q·2^−126.3, 126.3 bits per hash query.
-SPEC estimates that the best known attack needs about 2^127.8 queries, a different kind of statement: about
-126.3 bits proved in this model, against about 127.8 estimated. The estimate counts one 2^−128 term per query.
+The coefficient of Q is 13/2^130, about 2^−126.30. The bounds also include the constant terms shown
+in the table. SPEC estimates that the best known attack needs about 2^127.8 queries. That estimate
+counts one 2^−128 term per query.
 
 The fixed-table game `Fv.Security.sufCmaGame` fixes the oracle's public outputs in advance and programs the
 signer's digests: its bound `Fv.Security.rom_suf_cma_security` has the same form but is not a random-oracle bound.
 
 **Completeness of the uniform game.** `Fv.Security.sufCmaGameUniformPub_faithful_complete`
-(`proofs/Fv/Security/UniformCorrectness.lean`) proves that with probability 1 in `Fv.Security.sufCmaGameUniformPubFull`,
+(`proofs/Fv/Security/UniformCorrectness.lean`) applies to valid parameters, a 16-byte seed and
+`maxWotsCtr ≤ 2^32`. With probability 1 in the full specification game `Fv.Security.sufCmaGameUniformPubFull`,
 whenever key generation succeeds there is a single total oracle agreeing with the key, all WOTS+C and
-message counter searches and all lazy oracle answers, under which every signature returned by the signing
-oracle matches `Fv.sign` and is accepted by `Fv.verify`. `Fv.Security.replayAdv_uniformPub_verifies_eq`,
-`Fv.Security.B34_37C_replayAdv_uniformPub_verifies_pos` and
-`Fv.Security.B32_37_replayAdv_uniformPub_verifies_pos` confirm that for both production sets a replay
-adversary receives an accepted signature with strictly positive probability whenever `1 ≤ maxWotsCtr, maxMsgCtr ≤ 2^32`,
-while `Fv.Security.replayAdv_uniformPub_loses` confirms that replaying it wins with probability 0.
+message counter searches and all lazy oracle answers. Every returned signature matches `Fv.sign` and
+is accepted by `Fv.verify` on that oracle. For the production sets the translated verifier also accepts
+the reply when the signed message fits in a Rust slice (`msg.length ≤ Usize.max`).
+
+With one signing query, at most 255 context bytes and no hash queries, a replay adversary receives
+an accepted signature with strictly positive probability for both production sets whenever
+`1 ≤ maxWotsCtr, maxMsgCtr ≤ 2^32` (`Fv.Security.replayAdv_uniformPub_verifies_eq`,
+`Fv.Security.B34_37C_replayAdv_uniformPub_verifies_pos`, `Fv.Security.B32_37_replayAdv_uniformPub_verifies_pos`).
+Replaying it wins with probability 0 (`Fv.Security.replayAdv_uniformPub_loses`).
 
 **Counter-search failure bounds.** `proofs/Fv/Security/CounterBounds.lean` bounds the probability that any
 WOTS+C or message-counter search fails below `2^32` (about 4.3 billion), from the exact per-trial success
@@ -130,9 +136,9 @@ probabilities:
   message-counter search fails with probability at most `Q/2^128 + 1/2^8158` for `B34_37C` at `q ≤ 2^34`
   (about 17.2 billion, `Fv.Security.B34_37C_msg_search_fail_le`) and at most `Q/2^128 + 1/2^8160` for `B32_37`
   at `q ≤ 2^32` (about 4.3 billion, `Fv.Security.B32_37_msg_search_fail_le`).
-- Combined bounds on `Fv.Security.sufCmaGameUniformPubFull` at `maxWotsCtr = maxMsgCtr = 2^32` (about 4.3 billion)
-  do not count a failed search as an adversary loss:
-  - Counting any failed search as an adversary win (`Pr[win ∨ anySearchFailed]`): at most
+- In the full specification game `Fv.Security.sufCmaGameUniformPubFull`, the following bounds use the
+  signing caps above and both search limits set to 2^32 (about 4.3 billion attempts per search).
+  - A win or any failed search (`Pr[win ∨ anySearchFailed]`) has probability at most
     `(13Q + 3441)/2^130 + 1/2^8157` for `B34_37C` (`Fv.Security.B34_37C_suf_cma_uniform_pub_or_fail_tight`)
     and `(13Q + 3409)/2^130 + 1/2^8159` for `B32_37` (`Fv.Security.B32_37_suf_cma_uniform_pub_or_fail_tight`).
   - Explicit sum form (`Pr[win] + Pr[anySearchFailed]`): at most `(17Q + 3441)/2^130 + 1/2^8157` for `B34_37C`
@@ -140,20 +146,24 @@ probabilities:
     (`Fv.Security.B32_37_suf_cma_uniform_pub_add_any_fail`), and for WOTS+C search failure alone,
     `Fv.Security.B34_37C_suf_cma_uniform_pub_add_wots_fail` (`+ 1/2^16348`) and
     `Fv.Security.B32_37_suf_cma_uniform_pub_add_wots_fail` (`+ 1/2^16350`).
-- Overwhelming completeness at `2^32` (about 4.3 billion): `Fv.Security.B34_37C_replayAdv_uniformPub_verifies_ge`
-  and `Fv.Security.B32_37_replayAdv_uniformPub_verifies_ge` prove that a replay adversary receives an accepting
-  signature with probability at least `1 − 1/2^8191`.
+- With both limits set to 2^32, one signing query, at most 255 context bytes and no hash queries,
+  `Fv.Security.B34_37C_replayAdv_uniformPub_verifies_ge` and `Fv.Security.B32_37_replayAdv_uniformPub_verifies_ge`
+  give a probability of at least `1 − 1/2^8191` that `Fv.verify` accepts the replay.
 
 **From the Rust verifier to the bound.** `Fv.Refine.sufCmaGameUniformPubRust` (`proofs/Fv/Refine/Security.lean`)
 is the same game as `Fv.Security.sufCmaGameUniformPub`, except that its win check runs the translated Rust
 verifier `slh_dsa_fv.verify` with `slh_dsa_fv.sets.B34_37C` (or `slh_dsa_fv.sets.B32_37`) on the game's
-realised oracle. `Fv.Refine.B34_37C_rust_suf_cma_uniform_pub_tight` and
-`Fv.Refine.B32_37_rust_suf_cma_uniform_pub_tight` prove the exact same bounds directly for the Rust verifier:
-(13Q + 3441)/2^130 for B34_37C at q ≤ 2^34 (about 17.2 billion) and (13Q + 3409)/2^130 for B32_37 at
-q ≤ 2^32 (about 4.3 billion). For every adversary whose output message fits in a Rust slice (`≤ Usize.max`),
-`Fv.Refine.sufCmaGameUniformPubRust_eq` proves that the winning probability equals that of
-`Fv.Security.sufCmaGameUniformPub` (and `Fv.Refine.runRustVerify_B34_37C`, `Fv.Refine.runRustVerify_B32_37`
-show the translated verifier never panics).
+realised oracle. The gate pins the types of `Fv.Refine.B34_37C_rust_suf_cma_uniform_pub_tight` and
+`Fv.Refine.B32_37_rust_suf_cma_uniform_pub_tight`. For a 16-byte seed and each search limit at most
+2^32, they bound the win probability for every adversary by (13Q + 3441)/2^130 for B34_37C at
+q ≤ 2^34 (about 17.2 billion) and (13Q + 3409)/2^130 for B32_37 at q ≤ 2^32 (about 4.3 billion).
+
+The gate also pins `Fv.Refine.sufCmaGameUniformPubRust_eq`. For a 16-byte seed and either production
+set, the Rust and specification games have equal winning probabilities if the final output message fits
+in a Rust slice for every public-key byte string and every branch of the answer tree, including unreachable
+branches. This condition leaves signing queries unrestricted. For messages that fit,
+`Fv.Refine.runRustVerify_B34_37C` and `Fv.Refine.runRustVerify_B32_37` show that the translated verifier
+returns the specification's answer without panic.
 
 ## Specification theorems
 
@@ -162,12 +172,12 @@ For every hash function. A collision is two different inputs whose outputs agree
 | SPEC area | Proved | Theorems |
 | --- | --- | --- |
 | Parameters | the sets of `sets.rs` are valid, with their sizes and hash calls; the size formula | `Fv.Sets.checked`, `Fv.Params.sigLen_eq` |
-| Hash inputs | the 12-byte address is injective on valid parameters; different types never share an address; distinct (address, payload) pairs give distinct inputs; no input starts with an HMAC key block | `Fv.Adrs.encode_injective_on_domain`, `Fv.Adrs.encode_ne_of_type_ne`, `Fv.Security.tweakInput_inDomain_inj`, `Fv.tweakInput_ne_hmac` |
+| Hash inputs | the 12-byte address is injective on valid parameters; different types never share an address; for a fixed seed and valid set, distinct in-domain (address, payload) pairs give distinct inputs; no input starts with an HMAC key block | `Fv.Adrs.encode_injective_on_domain`, `Fv.Adrs.encode_ne_of_type_ne`, `Fv.Security.tweakInput_inDomain_inj`, `Fv.tweakInput_ne_hmac` |
 | Parameter binding | ENC is injective on valid sets; the binding input differs from every other input and determines PK.seed and the set; a key's signature accepted under another valid set yields a collision of the two binding inputs or a second preimage of PK.root (deterministic, no probability) | `Fv.Params.enc_injective`, `Fv.tweakInput_ne_bindInput`, `Fv.bindInput_injective`, `Fv.cross_set_forgery` |
 | Signature layout | parsing and serialising are inverse at the right size; any other length is rejected with no hash call | `Fv.parse_bytes`, `Fv.parse_of_wellFormed`, `Fv.verify_wrong_length` |
 | Message digest | indices and zero bits are the digest bits of step 1; an accepted signature has its z bits at 0; the input determines its fields | `Fv.forsIndex_eq_bits`, `Fv.leafIndex_eq_bits`, `Fv.verify_zero_bits`, `Fv.msgInput_inj` |
 | WOTS+C | two accepted digit vectors, one at most the other, are equal; a WOTS+C signature accepted under an honest key has the signed digits, or reveals an honest chain value below the published one, or contains a collision | `Fv.digits_dominance`, `Fv.chain_binding`, `Fv.wots_forgery_signed`, `Fv.wots_forgery_unused` |
-| Trees and FORS | the signer's path climbs to the root for any arity schedule; two different nodes or paths reaching one node or folded top, or two FORS openings giving one P_0, contain a collision | `Fv.climb_authPath`, `Fv.climb_binding_pair`, `Fv.climbTop_binding_pair`, `Fv.forsMsg_binding` |
+| Trees and FORS | the signer's path climbs to the root for any arity schedule; two different well-formed openings at the same position of the same tree, with the same arity schedule and correctly sized paths, yield a collision if they reach the same node or folded top. So do two distinct well-formed FORS openings giving one P_0 for one digest and instance | `Fv.climb_authPath`, `Fv.climb_binding_pair`, `Fv.climbTop_binding_pair`, `Fv.forsMsg_binding` |
 | Verification | an accepting verification makes exactly `hashCalls` hash calls | `Fv.verify_hashCalls` |
 | Signing | the specified signer's signature is accepted, given counters that its searches return | `Fv.sign_complete_honest` |
 | Forgery | a new accepted triple yields a same-address collision, a WOTS or FORS preimage, or the FORS+C event | `Fv.Security.suf_cma_extraction` |
@@ -199,24 +209,26 @@ For every hash function. A collision is two different inputs whose outputs agree
 Prerequisites:
 
 - Lean 4.36.0 via `elan` (`leanprover/lean4:v4.36.0`) and Python 3.
-- The Aeneas Lean library from release `nightly-2026.11.25-fb44cb4` (`backends/lean`), together with its
-  prebuilt build archive (`lean-build-aeneas-arm64-apple-darwin24.6.0.tar.gz`) and built copies of Mathlib
-  at `v4.36.0` (git revision `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`) and the remaining dependencies
-  pinned in Aeneas's `backends/lean/lake-manifest.json` (`batteries`, `Qq`, `aesop`, `proofwidgets`,
-  `importGraph`, `LeanSearchClient`, `plausible`; `Cli` is not needed).
+- The supported Aeneas backend is `backends/lean` from release `nightly-2026.11.25-fb44cb4` with its
+  prebuilt archive for Apple Silicon macOS at
+  `backends/lean/.lake/lean-build-aeneas-arm64-apple-darwin24.6.0.tar.gz`.
+  Use prebuilt copies of Mathlib at `v4.36.0` (git revision `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`)
+  and the remaining dependencies pinned in Aeneas's `backends/lean/lake-manifest.json` (`batteries`,
+  `Qq`, `aesop`, `proofwidgets`, `importGraph`, `LeanSearchClient`, `plausible`). `Cli` is optional.
 - Link those prebuilt copies into `proofs/vendor/` once with:
 
       bash proofs/scripts/link-aeneas.sh AENEAS_BACKEND LAKE_PACKAGES UNPACK_DIR
 
-  The script checks the source digest of `AENEAS_BACKEND` (`backends/lean`), checks the git revision and
-  compiled output of each package in `LAKE_PACKAGES`, unpacks the prebuilt Aeneas build archive into
-  `UNPACK_DIR` after verifying its SHA-256 digest, and symlinks `aeneas-lean`, `aeneas-build` and
-  `lean-packages` read-only into `proofs/vendor/`. The prebuilt archive and checks were produced on Apple
-  Silicon macOS (`arm64-apple-darwin24.6.0`); on other platforms, the Aeneas Lean library and Mathlib at
-  those pinned revisions must be built locally before linking.
-- To also verify extraction from `verify/` (`proofs/scripts/extract.sh --check`), install Charon `0.1.324`
-  (commit `695be3d6292e988eedd8afcb7a709146a0ff4f01`), Aeneas `nightly-2026.11.25-fb44cb4` and Rust
-  `nightly-2026-09-17`.
+  The script checks the source digest of `AENEAS_BACKEND` (`backends/lean`). For each required package
+  in `LAKE_PACKAGES` it checks that the literal `.git/HEAD` text matches the pinned revision and that
+  `.lake/build/lib/lean` exists as a directory. Use ordinary detached checkouts. The package binaries
+  are trusted. For a fresh unpacking, the script verifies the archive's SHA-256 digest and extracts it
+  into an empty `UNPACK_DIR`. For reuse it checks the recorded digest and presence of `lib/lean/Aeneas.olean`.
+  It links `aeneas-lean`, `aeneas-build` and `lean-packages` under `proofs/vendor/`. The proof build only
+  reads through these links. The target permissions are unchanged.
+- To regenerate and compare both extracted files byte for byte, run `proofs/scripts/extract.sh --check`
+  with a clean `verify/`, Charon `0.1.324` (commit `695be3d6292e988eedd8afcb7a709146a0ff4f01`),
+  Aeneas `nightly-2026.11.25-fb44cb4` and Rust `nightly-2026-09-17`.
 
 Run the full check:
 
@@ -227,10 +239,13 @@ It runs one Lean process at a time, compiles the Aeneas-dependent modules direct
 ends with:
 
     PASS 6 vectors, 14188 mutations rejected
-    Audited 6995 declarations in 54 modules; 318 listed theorems depend on propext, Classical.choice, Quot.sound only.
+    Audited 7004 declarations in 54 modules; 318 listed theorems depend on propext, Classical.choice, Quot.sound only.
     LEAN.md matches the run: its names exist, its theorems are in the lists, its counts are these.
     CHECK PASSED
 
-It also checks that `Fv/Extracted` comes from `verify/` as it is (digest of the sources in its header), that
-`Fv/Spec/Sets.lean` matches `verify/src/sets.rs`, that `Fv/Security/Statements.lean` (the main security
-statements, restated, including the `_tight` bounds) builds, and this page against the run.
+The check compares both `Fv/Extracted` header digests with the current verifier sources and compares
+`Fv/Spec/Sets.lean` with the rendering of `verify/src/sets.rs`. It checks this page's names and counts.
+`Fv/Security/Statements.lean` pins the 11 definitions and 35 theorem types restated there by definitional
+equality. The Aeneas-dependent check in `scripts/Audit.lean.in` pins the three Rust theorem types named
+[above](#security-bound), the two `_tight` bounds and the general game equality. Shared dependencies
+can change on both sides of a pin.

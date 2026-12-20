@@ -15,7 +15,7 @@ namespace Fv.Loop
 /-- The buffer that holds the value at position `p` of a loop started at `c`. -/
 def cur (c p : Nat) (u v : Bytes) : Bytes := if (p - c) % 2 = 0 then u else v
 
-/-- The first 24 bytes of a buffer of chain `i` of WOTS key `(j, g)`: `PK.seed`, ADRS type 0 to byte 7. -/
+/-- The first 24 bytes of a buffer of chain `i` of WOTS key `(j, g)`: `PK.seed′`, ADRS type 0 to byte 7. -/
 def chainPre (seed : Bytes) (j g i : Nat) : Bytes := seed ++ be 0 1 ++ be j 1 ++ be g 5 ++ be i 1
 
 /-- What both buffers keep through the loop: 60 bytes, and the first 24 are `pre`. -/

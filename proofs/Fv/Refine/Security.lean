@@ -14,11 +14,12 @@ one kernel-checked theorem per production parameter set:
 - `sufCmaGameUniformPubRust`: the same game as `Fv.Security.sufCmaGameUniformPub`, except that the
   final win check runs the extracted Rust verifier `slh_dsa_fv.verify` with `rustSet` on the game's
   realized oracle `mkHashModel p seed skSeed Y_pub Y_sec wctr st.signed vr.tblFinal`.
-- `sufCmaGameUniformPubRust_eq`: for every adversary whose output message fits in `Usize.max` (every
-  Rust-representable `&[u8]`), `sufCmaGameUniformPubRust` has the exact same winning probability as
-  `sufCmaGameUniformPub` (and never panics).
-- `B34_37C_rust_suf_cma_uniform_pub_tight`: winning probability `≤ (13·Q + 3441) / 2^130` for `q ≤ 2^34`.
-- `B32_37_rust_suf_cma_uniform_pub_tight`: winning probability `≤ (13·Q + 3409) / 2^130` for `q ≤ 2^32`. -/
+- `sufCmaGameUniformPubRust_eq`: winning probabilities agree when the final message fits in a Rust
+  slice for every public-key byte string and every answer branch, including unreachable ones.
+  Signing queries may still use arbitrary messages.
+- With both search limits at most `2^32`, the winning probability is at most
+  `(13·Q + 3441) / 2^130` for `B34_37C` at `q ≤ 2^34` (about 17.2 billion) and
+  `(13·Q + 3409) / 2^130` for `B32_37` at `q ≤ 2^32` (about 4.3 billion). -/
 
 open Aeneas Aeneas.Std Result WP
 open Fv.Security Fv.Security.NNQ Fv.Security.Dist
@@ -31,7 +32,8 @@ namespace Fv.Refine
 
 /-- Run the extracted Rust verifier `rustSet >>= slh_dsa_fv.verify` on byte strings `(pk, ctx, msg, sig)`
 under `[HashModel]`. If any byte string cannot be represented as the Rust input type (`pk.length ≠ 32` or
-a slice length exceeds `Usize.max`), returns `.ok false`. -/
+a slice length exceeds `Usize.max`), returns `.ok false`. In particular, transferring acceptance of
+a signing reply from the specification requires the signed message to fit in a Rust slice. -/
 def runRustVerify [HashModel] (rustSet : Result slh_dsa_fv.Params)
     (pk ctx msg sig : Bytes) : Result Bool :=
   if h : pk.length = 32 ∧ ctx.length ≤ Usize.max ∧ msg.length ≤ Usize.max ∧ sig.length ≤ Usize.max then
@@ -244,7 +246,8 @@ private theorem finishVerify_ok_eq_verify {p : Params} (hv : p.Valid) {seed skSe
 
 /-! ### 4. Equivalence and security bounds for `sufCmaGameUniformPubRust` -/
 
-/-- An adversary whose output message fits in a Rust slice (`msg.length ≤ Usize.max`). -/
+/-- Every final output message fits in a Rust slice, including on unreachable answer branches.
+This imposes no length restriction on messages sent in signing queries. -/
 def AdvMsgFitsUsize : ∀ {Q q : Nat}, Adv Q q → Prop
   | _, _, .output _ msg _ => msg.length ≤ Usize.max
   | _, _, .hashQuery _ k => ∀ v, AdvMsgFitsUsize (k v)
@@ -342,8 +345,8 @@ private theorem expect_eq_of_prob_one_le_one {α : Type} {d : Dist α} {P : α �
     rwa [hn0, add_zero] at h1
   exact nnq_le_antisymm (hle f g hf hfg) (hle g f hg fun a hp => (hfg a hp).symm)
 
-/-- On every adversary whose output message fits in `Usize.max` (every Rust-representable `&[u8]`),
-`sufCmaGameUniformPubRust` has the exact same winning probability as `sufCmaGameUniformPub`. -/
+/-- The two games have equal winning probabilities if the output message fits in a Rust slice
+for every public-key byte string and every branch of the answer tree, including unreachable ones. -/
 theorem sufCmaGameUniformPubRust_eq {p : Params} (hv : p.Valid) {rustSet : Result slh_dsa_fv.Params}
     (hset : rustSet ⦃ rp => canonical rp = true ∧ toSpec rp = p ⦄)
     (hsigMax : p.sigLen ≤ Usize.max)
@@ -390,8 +393,8 @@ theorem sufCmaGameUniformPubRust_eq {p : Params} (hv : p.Valid) {rustSet : Resul
         _ _ hset hsigMax _ _ _ _ hmsg, reducesTo_ok_true, ← hvr] at hok
       exact hok
 
-/-- For every adversary whose forged message fits in `Usize.max`, `sufCmaGameUniformPubRust` for
-`B34_37C` has the exact same winning probability as `sufCmaGameUniformPub`. -/
+/-- For `B34_37C`, the Rust and specification games have equal winning probabilities
+when `AdvMsgFitsUsize` holds for every public-key byte string. -/
 theorem B34_37C_rust_suf_cma_uniform_pub_eq {seed : Bytes} (hseed : seed.length = 16)
     (maxWotsCtr maxMsgCtr Q q : Nat) (A : Bytes → Adv Q q) (hfit : ∀ pk, AdvMsgFitsUsize (A pk)) :
     prob (sufCmaGameUniformPubRust Fv.Sets.B34_37C slh_dsa_fv.sets.B34_37C
@@ -402,8 +405,8 @@ theorem B34_37C_rust_suf_cma_uniform_pub_eq {seed : Bytes} (hseed : seed.length 
   exact sufCmaGameUniformPubRust_eq ((Params.valid_iff _).mp (by decide))
     sets_B34_37C_spec (by omega) hseed maxWotsCtr maxMsgCtr Q q A hfit
 
-/-- For every adversary whose forged message fits in `Usize.max`, `sufCmaGameUniformPubRust` for
-`B32_37` has the exact same winning probability as `sufCmaGameUniformPub`. -/
+/-- For `B32_37`, the Rust and specification games have equal winning probabilities
+when `AdvMsgFitsUsize` holds for every public-key byte string. -/
 theorem B32_37_rust_suf_cma_uniform_pub_eq {seed : Bytes} (hseed : seed.length = 16)
     (maxWotsCtr maxMsgCtr Q q : Nat) (A : Bytes → Adv Q q) (hfit : ∀ pk, AdvMsgFitsUsize (A pk)) :
     prob (sufCmaGameUniformPubRust Fv.Sets.B32_37 slh_dsa_fv.sets.B32_37

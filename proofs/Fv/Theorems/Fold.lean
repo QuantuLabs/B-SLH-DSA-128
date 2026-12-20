@@ -124,10 +124,9 @@ theorem climbTop_authPath (seed : Bytes) (adrs : Nat → Nat → Adrs) {leaf : N
   simp only [List.map_cons, List.map_nil, List.flatten_cons, List.flatten_nil, List.append_nil, Nat.pow_one,
     Nat.add_zero, Nat.mul_comm (q / 2) 2]
 
-/-- Binding of a folded top: two different (node, path) pairs, with paths as long as the verifier reads,
-that give the same two children contain two distinct inputs with the same truncated hash at the same
-step of the two transcripts. The pair is bound whole: the node, every sibling of the levels hashed, and
-the sibling of the top level. -/
+/-- For one tree, arity schedule and starting position, two distinct openings with 16-byte nodes
+and correctly sized paths that give the same folded top yield distinct inputs with the same truncated
+hash at the same step. The path includes the sibling at the top level. -/
 theorem climbTop_binding_pair (seed : Bytes) (adrs : Nat → Nat → Adrs) (bs : List Nat) (pos : Nat)
     (n1 n2 path1 path2 : Bytes) (l1 : n1.length = 16) (l2 : n2.length = 16)
     (p1 : path1.length = pathLen bs + 16) (p2 : path2.length = pathLen bs + 16) (hne : (n1, path1) ≠ (n2, path2))

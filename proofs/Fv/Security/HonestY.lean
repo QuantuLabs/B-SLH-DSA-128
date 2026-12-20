@@ -1122,6 +1122,7 @@ private theorem signLayers_mkHashModel {idx : Nat} (hidx : idx < 2 ^ p.h) :
           rw [hs_next, Nat.pow_add, Nat.div_div_eq_div_mul]
         have hih := ih (j + 1) (by omega)
         rw [← hg_next, hs_next] at hih
+        rw [trees_drop_eq hv hj1_lt] at hih ⊢
         exact hih
   intro j hj
   have h := step (p.d - j) j (by omega)
