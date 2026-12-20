@@ -181,9 +181,8 @@ theorem signLayers_length (p : Params) (seed skSeed : Bytes) (wctr : Nat → Nat
     ∀ (ts : List (Nat × Nat)) (j s : Nat) (P : Bytes), (signLayers p seed skSeed wctr idx j s ts P).length = ts.length
   | [], _, _, _ => rfl
   | [_], _, _, _ => rfl
-  | _ :: t :: ts, j, s, P => by
-    rw [signLayers, List.length_cons, List.length_cons]
-    exact congrArg Nat.succ (signLayers_length p seed skSeed wctr idx (t :: ts) _ _ _)
+  | _ :: t :: ts, _, _, _ =>
+    congrArg Nat.succ (signLayers_length p seed skSeed wctr idx (t :: ts) _ _ _)
 
 theorem signLayers_wf (p : Params) (seed skSeed : Bytes) (wctr : Nat → Nat → Bytes → Bytes) (idx : Nat)
     (hwctr : ∀ j g P, (wctr j g P).length = 4)
