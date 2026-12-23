@@ -1,9 +1,9 @@
 # B-SLH-DSA-128
 
-B-SLH-DSA-128 is a hash-based signature scheme derived from SLH-DSA-SHA2-128s (FIPS 205) for
-onchain verification on Solana. A program verifies a 3,692-byte signature in one transaction
-with about 55,600 compute units (CU), Solana’s measure of execution work. Signing is stateless:
-the signer keeps no record of used tree leaves.
+B-SLH-DSA-128 is a compact, optimized hash-based signature scheme derived from SLH-DSA-SHA2-128s
+(FIPS 205), built for low-resource verification. On Solana, a program verifies a 3,692-byte
+signature in one transaction with about 55,600 compute units (CU), Solana’s measure of execution
+work. Signing is stateless: the signer keeps no record of used tree leaves.
 
 ## The numbers
 
